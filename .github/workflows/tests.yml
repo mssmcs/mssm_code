@@ -47,12 +47,13 @@ jobs:
             wayland-protocols libxkbcommon-dev xorg-dev extra-cmake-modules libglu1-mesa-dev
 
       # CMake 4 rejects PlatformFolders 4.2.0 (libraries/paths) without the policy
-      # setting. PlatformFolders 4.3.0 no longer needs it.
+      # setting. PlatformFolders 4.3.0 no longer needs it. The quotes stop PowerShell
+      # from splitting the argument at the dot.
       - name: Configure
         run: >
           cmake -S tests -B tests/build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
-          -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
 
