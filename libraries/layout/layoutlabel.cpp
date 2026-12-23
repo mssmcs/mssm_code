@@ -19,7 +19,8 @@ LayoutLabel::~LayoutLabel()
 
 void LayoutLabel::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
-    Vec2d tPos = textPos(thisRect(), hAlign, vAlign);
+    const RectI contentRect = shrunk(thisRect(), padding);
+    const Vec2d tPos = textPos(contentRect, hAlign, vAlign);
     if (borderColor.a > 0 || backgroundColor.a > 0) {
         drawRect(g, thisRect(), borderColor, backgroundColor);
     }
