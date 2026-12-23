@@ -204,11 +204,15 @@ TEST_F(HttpFailure, RefusedConnectionSetsError)
     RefusedPort port;
     HttpClient client;
 
+    const auto start = std::chrono::steady_clock::now();
     const HttpResult result = client.get(port.url()).wait();
+    const auto elapsed = std::chrono::steady_clock::now() - start;
 
     EXPECT_EQ(result.status, 0);
     EXPECT_EQ(result.body, "");
     EXPECT_NE(result.error, "");
+    // A refusal is reported right away, not after the 15-second timeout.
+    EXPECT_LT(elapsed, std::chrono::seconds(10));
 }
 
 TEST_F(HttpFailure, DroppedConnectionSetsError)
@@ -240,8 +244,8 @@ TEST_F(HttpFailure, OtherProtocolsAreRejected)
 
 TEST_F(HttpFailure, ClientStillWorksAfterFailure)
 {
+    TestServer server(okResponse); // first, so it cannot be given the refused port
     RefusedPort port;
-    TestServer server(okResponse);
     HttpClient client;
 
     EXPECT_NE(client.get(port.url()).wait().error, "");

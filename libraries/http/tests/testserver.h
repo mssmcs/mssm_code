@@ -64,7 +64,7 @@ private:
 std::string httpResponse(const std::string& status, const std::string& body,
                          const std::string& extraHeaders = "");
 
-// Owns a port that is reserved but not listening, so connections are refused.
+// Provides a port with nothing listening on it, so connections are refused.
 class RefusedPort {
 public:
     RefusedPort();

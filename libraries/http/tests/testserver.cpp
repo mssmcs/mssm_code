@@ -256,11 +256,20 @@ std::string httpResponse(const std::string& status, const std::string& body,
            "\r\nConnection: close\r\n\r\n" + body;
 }
 
-RefusedPort::RefusedPort() : socket_(static_cast<std::uintptr_t>(bindLocalPort(port_))) {}
+RefusedPort::RefusedPort() : socket_(static_cast<std::uintptr_t>(bindLocalPort(port_)))
+{
+#ifdef __APPLE__
+    // macOS ignores connections to a bound port instead of refusing them, so the
+    // port has to be closed. The system is unlikely to reuse it during a test.
+    closeSocket(static_cast<Socket>(socket_));
+#endif
+}
 
 RefusedPort::~RefusedPort()
 {
+#ifndef __APPLE__
     closeSocket(static_cast<Socket>(socket_));
+#endif
 }
 
 std::string RefusedPort::url() const
