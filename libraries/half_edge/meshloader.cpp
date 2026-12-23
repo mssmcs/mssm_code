@@ -150,19 +150,15 @@ void ObjMesh::buildMesh(VMesh &mesh, const std::vector<tinyobj::material_t>& mat
     }
 }
 
-namespace std {
-    template<> struct less<tinyobj::index_t> {
-        bool operator()(const tinyobj::index_t& a, const tinyobj::index_t& b) const {
-            if (a.vertex_index < b.vertex_index) return true;
-            if (a.vertex_index > b.vertex_index) return false;
-            if (a.normal_index < b.normal_index) return true;
-            if (a.normal_index > b.normal_index) return false;
-            if (a.texcoord_index < b.texcoord_index) return true;
-            if (a.texcoord_index > b.texcoord_index) return false;
-            return false;
-        }
-    };
-}
+// A named comparator rather than a std::less specialization: libc++ may compare
+// std::map keys with std::less<void>, which needs an operator<.
+struct IndexLess {
+    bool operator()(const tinyobj::index_t& a, const tinyobj::index_t& b) const {
+        if (a.vertex_index != b.vertex_index) return a.vertex_index < b.vertex_index;
+        if (a.normal_index != b.normal_index) return a.normal_index < b.normal_index;
+        return a.texcoord_index < b.texcoord_index;
+    }
+};
 
 void loadMesh(VMesh& mesh, const std::string& filename, bool triangulate, std::function<void(VMeshFace&, std::optional<const tinyobj::material_t*>)> populator)
 {
@@ -195,7 +191,7 @@ void loadMesh(VMesh& mesh, const std::string& filename, bool triangulate, std::f
         return;
     }
 
-    std::map<tinyobj::index_t, ObjVert*> unique_vertices;
+    std::map<tinyobj::index_t, ObjVert*, IndexLess> unique_vertices;
 
     for (size_t s = 0; s < shapes.size(); s++) {
         objMesh.startShape(shapes[s].name, shapes[s].mesh.num_face_vertices.size());
