@@ -27,7 +27,7 @@ class VulkSurfaceRenderManager;
 class VulkBoundPipeline
 {
 public:
-    VulkPipeline* pipeline;
+    VulkPipeline* pipeline{};
     std::vector<VulkSmartBufferBase*> buffers;
 public:
     VulkBoundPipeline() {}
@@ -73,6 +73,11 @@ public:
     }
 
     void cmdBindPipeline(VulkBoundPipeline& pipeline, VulkPipelineDescriptorSets& pds) {
+        // must come before the currPipeline check, since currPipeline also starts out null
+        if (!pipeline.pipeline) {
+            throw std::logic_error("trying to bind a pipeline that was never created");
+        }
+
         if (pipeline.pipeline == currPipeline) {
              return;
         }
