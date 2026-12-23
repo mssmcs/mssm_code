@@ -3,6 +3,7 @@
 
 #include <string>
 #include <algorithm>
+#include <cstdlib>
 
 class TextEditLine
 {

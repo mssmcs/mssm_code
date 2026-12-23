@@ -58,7 +58,7 @@ jobs:
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
 
       - name: Build
-        run: cmake --build tests/build/ci --target all
+        run: cmake --build tests/build/ci --target all -- -k 0 # report every error, not just the first
 
       - name: Test
         run: ctest --test-dir tests/build/ci --output-on-failure --no-tests=error
