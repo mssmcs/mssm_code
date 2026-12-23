@@ -7,24 +7,24 @@ A **bundle** is a top-level folder under `mssm_code` that you open as **one CMak
 | Bundle | Path | What it builds |
 |--------|------|----------------|
 | **apps** | [`apps/`](../apps/) | Student and course applications |
-| **examples** | [`examples/`](../examples/) | Teaching and library demos (`layout_example`, …) |
+| **examples** | `examples/` | Teaching and library demos (`layout_example`, …) |
 | **tests** | [`tests/`](../tests/) | Library unit tests only (no apps) |
 
 Each bundle has its **own** build directory (for example `examples/build/Desktop_Qt_6_11_0_MinGW_64_bit-Debug`). Bundles do not share build trees.
 
 ## Git: workspace layout vs `mssm_code` repo
 
-The **`mssm_code` repo** ([`.gitignore`](../.gitignore)) uses opt-in at the root: only whitelisted top-level trees are tracked (`libraries/`, `assets/`, `docs/`, `tests/`, …). **Any other folder** in the workspace — including cloned bundle repos — is ignored automatically. No bundle names appear in the root `.gitignore`.
+The **`mssm_code` repo** ([`.gitignore`](../.gitignore)) uses opt-in at the root: only whitelisted top-level trees are tracked (`libraries/`, `assets/`, `docs/`, `apps/`, `tests/`, …). **Any other folder** in the workspace — including cloned bundle repos such as `examples/` — is ignored automatically, so cloned bundles need no entry in the root `.gitignore`.
 
 | Folder | Git home | Role |
 |--------|----------|------|
 | `libraries/`, `assets/`, `shared/`, … | **`mssm_code`** | Core libraries and shared assets |
 | [`tests/`](../tests/) | **`mssm_code`** | In-repo CMake/`ctest` harness; test sources live under `libraries/<lib>/tests/` |
-| [`apps/`](../apps/) | **Separate repo** | Clone beside `mssm_code`; not tracked by `mssm_code` |
-| [`examples/`](../examples/) | **[`mssmcs/mssm_examples`](https://github.com/mssmcs/mssm_examples)** | Clone beside `mssm_code` |
-| [`grading/`](../grading/) | **[`mssmcs/grading`](https://github.com/mssmcs/grading)** | Clone beside `mssm_code` |
+| [`apps/`](../apps/) | **`mssm_code`** | Aggregator files and `new_app` scripts only; app subfolders are ignored by [`apps/.gitignore`](../apps/.gitignore) |
+| `examples/` | **[`mssmcs/mssm_examples`](https://github.com/mssmcs/mssm_examples)** | Clone into `mssm_code/examples/` |
+| `grading/` | **[`mssmcs/grading`](https://github.com/mssmcs/grading)** | Clone into `mssm_code/grading/` |
 
-Each cloned bundle uses its own `.gitignore` (for example [`apps/.gitignore`](../apps/.gitignore)) to opt in only shared scaffolding and ignore student projects and `build/` output.
+Each bundle uses its own `.gitignore` (for example [`apps/.gitignore`](../apps/.gitignore)) to opt in only shared scaffolding and ignore student projects and `build/` output.
 
 ## Thin `CMakeLists.txt`
 
@@ -39,7 +39,7 @@ project(${MSSM_BUNDLE_NAME} LANGUAGES CXX C)
 
 # Optional: skip subfolders that are not part of this bundle
 set(MSSM_AGGREGATE_EXCLUDE_SUBDIRS
-    opencv_demo
+    some_folder
 )
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../libraries/cmake/MssmAggregateRoot.cmake")
@@ -83,5 +83,4 @@ No edit to the root [`.gitignore`](../.gitignore) is required — cloned bundle 
 
 - [`libraries/TESTING.md`](../libraries/TESTING.md) — unit test tiers, `MSSM_BUILD_TESTS`, `ctest`
 - [`apps/README.md`](../apps/README.md) — apps bundle specifics (packaging, scaffolding)
-- [`examples/README.md`](../examples/README.md) — examples bundle
 - [`tests/README.md`](../tests/README.md) — tests bundle
