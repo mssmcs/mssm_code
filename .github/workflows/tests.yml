@@ -1,0 +1,64 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (GCC)
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+          - name: Windows (MinGW)
+            os: windows-latest
+            cc: gcc
+            cxx: g++
+          - name: macOS (Apple Clang)
+            os: macos-latest
+            cc: clang
+            cxx: clang++
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # The layout library builds GLFW and GLEW; the http library needs OpenSSL.
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libssl-dev libwayland-dev libwayland-bin \
+            wayland-protocols libxkbcommon-dev xorg-dev extra-cmake-modules libglu1-mesa-dev
+
+      # CMake 4 rejects PlatformFolders 4.2.0 (libraries/paths) without the policy
+      # setting. PlatformFolders 4.3.0 no longer needs it. The quotes stop PowerShell
+      # from splitting the argument at the dot.
+      - name: Configure
+        run: >
+          cmake -S tests -B tests/build/ci -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+
+      - name: Build
+        run: cmake --build tests/build/ci --target all -- -k 0 # report every error, not just the first
+
+      - name: Test
+        run: ctest --test-dir tests/build/ci --output-on-failure --no-tests=error

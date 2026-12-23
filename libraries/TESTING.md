@@ -7,7 +7,7 @@ GoogleTest is the standard framework. Tests are **opt-in** at configure time so 
 | Tier | What | Typical deps | Examples |
 |------|------|--------------|----------|
 | **T1 — Pure unit** | Functions with no I/O | None or a single `.cpp` from the library | `SizeBound`, `distributeSizes` |
-| **T2 — Library unit** | One library, small fakes | Static lib or header-only helpers | `Event` mouse bitmask helpers |
+| **T2 — Library unit** | One library, small fakes | Static lib or header-only helpers | `Event` mouse bitmask helpers; `http` against a local server |
 | **T3 — App integration** | One executable’s wiring | App `LIBRARIES` + gtest | Parsers, loaders on sample files |
 | **T4 — Interactive** | Manual or future golden | GLFW, NanoVG, Qt | `layout_example` (not in `ctest` yet) |
 
@@ -25,7 +25,7 @@ Default new work: **T1 and T2**. Keep teaching examples as demos, not the primar
 Defined in [`cmake/MssmAggregateRoot.cmake`](cmake/MssmAggregateRoot.cmake):
 
 - **`MSSM_BUILD_TESTS`** (default `OFF`) — enables `enable_testing()`, includes [`MssmTest.cmake`](cmake/MssmTest.cmake), appends `googletest` and **`MSSM_TEST_LIBRARIES`** to the library build list.
-- **`MSSM_TEST_LIBRARIES`** (default `layout`) — libraries that expose a `tests/` subdirectory.
+- **`MSSM_TEST_LIBRARIES`** (default `layout;http`) — libraries that expose a `tests/` subdirectory.
 
 Each library enables its tests at the bottom of its `CMakeLists.txt`:
 
@@ -95,7 +95,7 @@ In Qt Creator: open the **`tests`** project → **Build** → **Build All** (sam
 & "C:/github/mssm_code/tests/build/Desktop_Qt_6_11_0_MinGW_64_bit-Debug/local_library/layout/tests/layout_sizebound_tests.exe"
 ```
 
-There are **two** gtest executables in the layout library (`layout_sizebound_tests`, `window_event_mask_tests`). Running one exe reports 9 tests; **`ctest` runs all 12** discovered cases.
+There are **two** gtest executables in the layout library (`layout_sizebound_tests`, `window_event_mask_tests`) and one in the http library (`http_tests`). Running one exe reports only its own tests; **`ctest` runs all** discovered cases.
 
 ### Qt Creator: run all tests with `ctest`
 
@@ -139,11 +139,21 @@ Exact exe paths depend on kit; use the link line from the build log if the kit f
 - Targets: `layout_sizebound_tests` (compiles `sizebound.cpp` only), `window_event_mask_tests` (header helpers in `windowevents.h`)
 - See [`layout/ARCHITECTURE.md`](layout/ARCHITECTURE.md) for layout-specific notes.
 
+## Reference: http tests
+
+- Sources: [`http/tests/`](http/tests/)
+- Target: `http_tests` (links the `http` library, which builds libcurl; Linux needs `libssl-dev`)
+- `testserver.h` is a small HTTP server on `127.0.0.1` with a free port. Tests never use the public internet, and can hold back a response or drop a connection on purpose.
+
+## Automatic checks
+
+[`.github/workflows/tests.yml`](../.github/workflows/tests.yml) builds the `tests/` bundle and runs `ctest` on Linux (GCC), Windows (MinGW) and macOS (Apple Clang) for every pull request and every push to `main`.
+
 ## Adding tests to another library
 
 1. Add `libraries/<lib>/tests/` with `CMakeLists.txt` calling `mssm_add_gtest`.
 2. Add `if(MSSM_BUILD_TESTS) add_subdirectory(tests)` to `libraries/<lib>/CMakeLists.txt`.
-3. Append `<lib>` to `MSSM_TEST_LIBRARIES` in `MssmAggregateRoot.cmake` (or override the cache variable when configuring).
+3. Append `<lib>` to `MSSM_TEST_LIBRARIES` in `MssmAggregateRoot.cmake` (or override the cache variable when configuring). Existing build directories keep their cached list, so clear `MSSM_TEST_LIBRARIES` there or start a new build directory.
 
 ## Related docs
 
