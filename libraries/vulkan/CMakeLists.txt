@@ -10,6 +10,9 @@ CPMAddPackage(
     GIT_TAG v1.3.298
     GIT_SHALLOW     TRUE
     EXCLUDE_FROM_ALL TRUE
+    # We only use the C headers. The optional C++ module (on by default with GCC 14+)
+    # makes CMake fail with generators that lack module support, like MinGW Makefiles.
+    OPTIONS "VULKAN_HEADERS_ENABLE_MODULE OFF"
 )
 
 
