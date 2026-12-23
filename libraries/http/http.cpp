@@ -185,6 +185,10 @@ std::optional<HttpResult> HttpRequest::takeResult()
 
 HttpResult HttpRequest::wait()
 {
+    // Calling get() on an empty future is undefined, and crashes with libc++.
+    if (!result_.valid()) {
+        throw std::future_error(std::future_errc::no_state);
+    }
     return result_.get();
 }
 

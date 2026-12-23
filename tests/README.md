@@ -30,6 +30,7 @@ Build **all** to compile every enabled test target.
 |--------|---------|--------|
 | `layout_sizebound_tests` | `layout` | `SizeBound` / `distributeSizes` (minimal link: `sizebound.cpp`) |
 | `window_event_mask_tests` | `window` (headers) | `Event` mouse-move button bitmask helpers |
+| `http_tests` | `http` | Requests to a local test server (Linux needs `libssl-dev`) |
 
 When more libraries add `tests/` subdirectories, append their names to `MSSM_TEST_LIBRARIES` in [`libraries/cmake/MssmAggregateRoot.cmake`](../libraries/cmake/MssmAggregateRoot.cmake).
 
