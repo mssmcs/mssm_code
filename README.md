@@ -7,7 +7,7 @@ mssm_code uses **project bundles** — top-level folders you open as one CMake p
 | Bundle | Purpose |
 |--------|---------|
 | [`apps/`](apps/) | Student and course applications |
-| [`examples/`](examples/) | Teaching and library demos |
+| `examples/` | Teaching and library demos (separate repo, cloned here; see [`docs/BUNDLES.md`](docs/BUNDLES.md)) |
 | [`tests/`](tests/) | Library unit tests (`ctest`; no apps) |
 
 All bundles share [`libraries/cmake/MssmAggregateRoot.cmake`](libraries/cmake/MssmAggregateRoot.cmake). See [`docs/BUNDLES.md`](docs/BUNDLES.md).
@@ -123,7 +123,8 @@ On Windows, each package target can produce `ZIP` and `NSIS` outputs.
 
 ## Notes
 
-- **`apps/`**, **`examples/`**, and **`grading/`** are separate git repos cloned beside `mssm_code`; they are not tracked by the `mssm_code` repo. See [`docs/BUNDLES.md`](docs/BUNDLES.md).
+- **`apps/`** is part of `mssm_code`, but only its aggregator files and `new_app` scripts are tracked. The app folders you create inside it are ignored (`apps/.gitignore`).
+- **`examples/`** and **`grading/`** are separate git repos cloned into the `mssm_code` folder; they are not tracked by the `mssm_code` repo. See [`docs/BUNDLES.md`](docs/BUNDLES.md).
 - **`tests/`** is part of `mssm_code` — a thin CMake/`ctest` entry point; library test sources live under `libraries/<lib>/tests/`.
 - Shared packaging assets live under `shared/packaging/`.
 
@@ -199,19 +200,16 @@ OpenCV library behavior:
   Qt Creator/CLI runs do not depend on OpenCV DLL path setup
 - optional strict Windows behavior (disable source-build fallback):
   - `-DMSSM_OPENCV_ALLOW_CPM_ON_WINDOWS=OFF`
-- reference example app: `apps/opencv_demo`
 
 OpenCV bridge library:
 
 - add `opencv_bridge` to your app `set(LIBRARIES ...)` for conversion helpers
 - key APIs in `libraries/opencv_bridge/opencv_bridge.h`:
-  - `toMatBGR(const mssm::Image&)`
-  - `toMatRGBA(const mssm::Image&)`
+  - `toMatBGR(mssm::Image&)`
+  - `toMatRGBA(mssm::Image&)`
   - `fromMat(const cv::Mat&, mssm::Image&)`
   - `applyMatToImage(const cv::Mat&, mssm::Image&)`
   - `rgbBufferToMat(const uint8_t* rgb, int width, int height)` (OpenPnP-style RGB buffer)
-- `apps/opencv_demo` shows a full roundtrip:
-  - synthetic RGB buffer -> OpenCV processing -> `mssm::Image` update -> output PNG
 
 Library discovery is automatic from `libraries/*/CMakeLists.txt` (no library CSV).
 You can list discovered libraries with:
