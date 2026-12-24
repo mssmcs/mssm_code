@@ -49,11 +49,15 @@ jobs:
       # CMake 4 rejects PlatformFolders 4.2.0 (libraries/paths) without the policy
       # setting. PlatformFolders 4.3.0 no longer needs it. The quotes stop PowerShell
       # from splitting the argument at the dot.
+      # NanoVG has no tests, but this checks that it compiles. The C flag gives every
+      # compiler an error that GCC 14 and later have by default.
       - name: Configure
         run: >
           cmake -S tests -B tests/build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+          -DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg
+          -DCMAKE_C_FLAGS=-Werror=implicit-function-declaration
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
 

@@ -102,6 +102,10 @@ foreach(topdir ${TOP_LEVEL_DIRS})
     endforeach()
 endforeach()
 
+# For libraries that no project here uses, so that the build still compiles them
+set(MSSM_EXTRA_LIBRARIES "" CACHE STRING "Libraries to build as well as the ones that projects and tests use")
+list(APPEND ALL_LIBRARIES ${MSSM_EXTRA_LIBRARIES})
+
 if(MSSM_BUILD_TESTS)
     enable_testing()
     include("${CMAKE_SOURCE_DIR}/../libraries/cmake/MssmTest.cmake")
