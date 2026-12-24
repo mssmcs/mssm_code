@@ -6,7 +6,8 @@ layout(location = 1) in vec2 fragTexCoord;
 layout(location = 2) flat in uint fragTexIndex;
 
 layout(location = 0) out vec4 outColor;
-layout(set=0, binding = 1) uniform sampler2D texSampler[2];
+// size must match VulkSurfaceRenderManager::MaxImages
+layout(set=0, binding = 1) uniform sampler2D texSampler[60];
 
 void main() {
     outColor = texture(texSampler[fragTexIndex], fragTexCoord) * fragColor;

@@ -194,6 +194,24 @@ TEST_F(CanvasRenderer3dTest, MeshLivesUntilItIsDrawn)
     EXPECT_TRUE(backend.meshes.empty());
 }
 
+TEST_F(CanvasRenderer3dTest, MeshLookIsForOneDraw)
+{
+    mat4x4 model;
+    mat4x4_identity(model);
+    StaticMesh mesh{loader, triangle()};
+    canvas->drawMesh(mesh, model, {ORANGE, true});
+    canvas->drawMesh(mesh, model);
+    canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, WHITE);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 3u);
+    EXPECT_EQ(draws[0].tint, ORANGE);
+    EXPECT_TRUE(draws[0].glows);
+    for (int i : {1, 2}) {
+        EXPECT_EQ(draws[i].tint, WHITE);
+        EXPECT_FALSE(draws[i].glows);
+    }
+}
+
 TEST_F(CanvasRenderer3dTest, MeshKeepsItsTexture)
 {
     mat4x4 model;

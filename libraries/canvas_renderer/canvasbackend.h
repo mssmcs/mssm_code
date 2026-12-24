@@ -84,6 +84,9 @@ struct CanvasDraw3d {
     Vec3f      cameraPosition;
     Vec3f      lightPosition;
     Color      lightColor;
+
+    Color      tint{WHITE};  // the color is multiplied by this
+    bool       glows{false}; // light doesn't change the color
 };
 
 // Everything there is to draw in one frame

@@ -346,6 +346,35 @@ TEST_F(WebGpuCanvas3dTest, LightDependsOnAngleAndHasAColor)
     EXPECT_NEAR(at(52, 28).r, 255 * (0.1 + 0.7 * std::sqrt(0.5) + std::pow(cosToCamera, 32)), 2);
 }
 
+TEST_F(WebGpuCanvas3dTest, LookChangesAMeshButNotLaterShapes)
+{
+    CanvasMeshLoader loader{*backend};
+    canvas->setLightParams({0, 0, 100000}, GREEN);
+    StaticMesh mesh{loader, square(-20, 0, 10, 0, Color(255, 100, 100))};
+    canvas->drawMesh(mesh, model, {Color(255, 255, 0), true});
+    mat4x4_translate(model, 20, 0, 0);
+    canvas->drawMesh(mesh, model, {Color(255, 255, 0)});
+    drawSquare(0, -20, 10, 0, Color(100, 100, 100));
+    finish();
+    EXPECT_EQ(at(35, 25), Color(255, 100, 0)); // glowing, so the green light doesn't matter
+    EXPECT_EQ(at(55, 25).r, 0);
+    EXPECT_GT(at(55, 25).g, 70);
+    EXPECT_EQ(at(55, 25).b, 0);
+    EXPECT_EQ(at(55, 45).r, 0);
+    EXPECT_GT(at(55, 45).g, 70);
+}
+
+TEST_F(WebGpuCanvas3dTest, LightFromBehindASurfaceDoesntShineOnIt)
+{
+    // Both are almost level with the square. The camera is a bit in front of it on the right,
+    // and the light is a bit behind it on the left.
+    canvas->setCameraParams({10, 0, 1}, {0, 0, 0}, {0, 1, 0}, 0.1, 1000);
+    canvas->setLightParams({-10, 0, -1}, WHITE);
+    drawSquare(-20, -20, 40, 0, WHITE);
+    finish();
+    EXPECT_NEAR(at(50, 30).r, 25, 1); // 0.1
+}
+
 TEST_F(WebGpuCanvas3dTest, StretchedAndMirroredMeshesAreLitRight)
 {
     CanvasMeshLoader loader{*backend};

@@ -147,7 +147,7 @@ void CanvasRenderer::setLightParams(Vec3d pos, Color color)
     settingsChanged3d = true;
 }
 
-void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model)
+void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const MeshLook& look)
 {
     auto* canvasMesh = dynamic_cast<const CanvasMesh*>(mesh.internal.get());
     if (!canvasMesh) {
@@ -155,6 +155,8 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model)
     }
     if (auto* draw = startDraw3d(model)) {
         draw->mesh = canvasMesh->id();
+        draw->tint = look.tint;
+        draw->glows = look.glows;
         if (auto* texture = canvasMesh->getTexture()) {
             draw->texture = texture->textureIndex();
         }

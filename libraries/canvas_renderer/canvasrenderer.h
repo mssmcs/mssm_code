@@ -147,7 +147,7 @@ public:
     void setLightParams(Vec3d pos, Color color) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end
-    void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix) override;
+    void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override;
 
     // Draws when finish() is called. It must not outlive the canvas.
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override;

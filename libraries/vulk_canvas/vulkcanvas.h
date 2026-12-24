@@ -72,14 +72,18 @@ public:
     }
 };
 
+// The same as in the shaders. The 2D ones only use the model matrix.
 struct PushConstant {
     mat4x4 model;
-    alignas(4) int textureId;
+    int    textureId{0};
+    int    glows{0};
+    alignas(16) float tint[4]{1, 1, 1, 1};
+    PushConstant() { mat4x4_identity(model); }
 };
 
 class VulkCanvas : public VulkCanvasBase, public mssm::Canvas3d
 {
-    uint32_t maxNumTextures = 20;
+    static constexpr uint32_t maxNumTextures = VulkSurfaceRenderManager::MaxImages;
 
     bool daniel{false};
 
@@ -136,6 +140,8 @@ public:
 
     mssm::CameraParams cameraParams;
     Vec3f lightPosition;
+    Vec3f lightColor{1, 1, 1};
+    PushConstant pushConstant; // for everything except meshes
 
 
     void initializePipelines() override;
@@ -155,6 +161,7 @@ public:
 protected:
 
     void setModelMatrixRotate(Vec2d center, double angle);
+    void updateUniforms(); // the camera and the light
 
     template<typename T>
     void t_polygon(T points, mssm::Color border, mssm::Color fill);
@@ -342,7 +349,7 @@ protected:
         return std::make_unique<TriWriter<Vertex3dUV>>(dc, *vBuff3dUV, triCount);
 	}
 
-    void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix) override;
+    void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const mssm::MeshLook& look = {}) override;
 
     // Canvas2d interface
 public:

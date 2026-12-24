@@ -50,6 +50,8 @@ struct Settings {
     cameraPosition: vec3f,
     lightPosition: vec3f,
     lightColor: vec3f,
+    glows: f32, // 1 if light doesn't change the color
+    tint: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -89,7 +91,7 @@ fn transform(input: VertexInput) -> Vertex {
     let mirrored = dot(x, cross(y, z)) < 0.0;
     let worldNormal = direction(normalMatrix * input.normal) * select(1.0, -1.0, mirrored);
 
-    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, input.color);
+    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, input.color * settings.tint);
 }
 
 @vertex
@@ -104,10 +106,13 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let toLight = direction(settings.lightPosition - vertex.worldPosition);
     let toCamera = direction(settings.cameraPosition - vertex.worldPosition);
 
+    // The Vulkan shaders do the same, so a program looks the same with both
     let ambient = 0.1;
-    let diffuse = 0.7 * max(dot(normal, toLight), 0.0);
-    let shine = pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0);
-    return vec4f(color.rgb * settings.lightColor * (ambient + diffuse + shine), color.a);
+    let facing = max(dot(normal, toLight), 0.0);
+    let diffuse = 0.7 * facing;
+    let shine = select(0.0, pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0), facing > 0.0);
+    let light = mix(settings.lightColor * (ambient + diffuse + shine), vec3f(1.0), settings.glows);
+    return vec4f(color.rgb * light, color.a);
 }
 
 // Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on
@@ -132,8 +137,10 @@ struct alignas(256) Settings3d {
     alignas(16) float cameraPosition[3];
     alignas(16) float lightPosition[3];
     alignas(16) float lightColor[3];
+    float glows;
+    alignas(16) float tint[4];
 };
-constexpr uint64_t SettingsSize = offsetof(Settings3d, lightColor) + 16;
+constexpr uint64_t SettingsSize = offsetof(Settings3d, tint) + 16;
 
 WGPUStringView view(const char* text)
 {
@@ -533,6 +540,8 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         copy(s.cameraPosition, draw.cameraPosition);
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
+        s.glows = draw.glows ? 1.0f : 0.0f;
+        draw.tint.setRealArrayRGBA(s.tint);
     }
 
     bool isNew = upload(settingsBuffer, WGPUBufferUsage_Uniform, settings.data(), settings.size() * sizeof(Settings3d));

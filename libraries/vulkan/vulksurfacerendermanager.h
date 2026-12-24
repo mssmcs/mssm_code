@@ -126,6 +126,9 @@ class VulkSurfaceRenderManager : public mssm::ImageLoader, public MeshLoader
 {
 public:
     std::vector<float> timeStats;
+
+    // The size of texSampler in the shaders. Some GPUs allow 64 textures, and the font uses one.
+    static constexpr uint32_t MaxImages = 60;
 private:
 
     int maxFramesInFlight{0};
@@ -152,7 +155,10 @@ private:
     //std::vector<std::unique_ptr<VulkFrameBuffer>> framebuffersWithDepth;
 
     bool imagesDirty{true};
-    std::vector<std::shared_ptr<VulkImageInternal>> images;
+    std::vector<std::shared_ptr<VulkImageInternal>> images; // the index is the image's textureIndex
+
+    // What the program deleted has to stay until the GPU is done with the frame that used it
+    uint64_t numFramesStarted{0};
     std::vector<std::pair<uint64_t, std::shared_ptr<StaticMeshInternal>>> meshDestructionQueue;
     std::vector<std::pair<uint64_t, std::shared_ptr<mssm::ImageInternal>>> imageDestructionQueue;
 
@@ -247,6 +253,8 @@ protected:
     bool beforeDrawCommands(uint32_t &imageIndexOut);
     bool processDrawCommands(uint32_t imageIndex);
     void recreateSwapChain();
+    uint32_t freeImageIndex();
+    void addImage(std::shared_ptr<VulkImageInternal> img);
 
     VkFramebuffer activeFramebuffer() const {
         if (framebuffers.empty()) {

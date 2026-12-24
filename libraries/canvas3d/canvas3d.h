@@ -48,6 +48,12 @@ public:
 };
 
 
+// How to change the look of a mesh each time it's drawn
+struct MeshLook {
+    Color tint{WHITE};  // the mesh's colors are multiplied by this
+    bool  glows{false}; // true shows its full color without any light, for a lamp or the sun
+};
+
 class Canvas3d : public Canvas2d {
 public:
 
@@ -61,7 +67,7 @@ public:
     virtual void setCameraParams(const CameraParams& params) = 0;
     virtual void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) = 0;
     virtual void setLightParams(Vec3d pos, Color color) = 0;
-    virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix) = 0;
+    virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
     virtual std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) = 0;
 };
@@ -138,7 +144,7 @@ public:
     void setCameraParams(const mssm::CameraParams& params) override { canvas->setCameraParams(params);}
     void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) override { canvas->setCameraParams(eye, target, up, near, far); }
     void setLightParams(Vec3d pos, Color color) override { canvas->setLightParams(pos, color); }
-    void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix) override { canvas->drawMesh(mesh, modelMatrix); }
+    void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
 
     // Canvas2d interface
