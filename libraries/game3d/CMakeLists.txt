@@ -8,6 +8,9 @@ rotation.h rotation.cpp
 model.h model.cpp
 modelshapes.h modelshapes.cpp
 modelfile.h modelfile.cpp
+matrix3d.h matrix3d.cpp
+skeleton.h skeleton.cpp
+animator.h animator.cpp
 object3d.h object3d.cpp
 shapes3d.h shapes3d.cpp
 orbitcamera.h orbitcamera.cpp

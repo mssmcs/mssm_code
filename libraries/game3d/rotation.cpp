@@ -31,6 +31,31 @@ Rotation Rotation::around(Vec3d axis, double angle)
     return {std::cos(angle / 2), axis.x * s, axis.y * s, axis.z * s};
 }
 
+Rotation Rotation::between(const Rotation& a, const Rotation& b, double part)
+{
+    // A quaternion and its negative are the same rotation, but only one is the shorter way
+    double cosine = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z;
+    double sign = cosine < 0 ? -1 : 1;
+    double angle = std::acos(std::min(std::abs(cosine), 1.0));
+
+    double fromA = 1 - part;
+    double fromB = part;
+    if (angle > 1e-4) { // closer together, a straight line is as good, and doesn't divide by zero
+        fromA = std::sin((1 - part) * angle) / std::sin(angle);
+        fromB = std::sin(part * angle) / std::sin(angle);
+    }
+    fromB *= sign;
+    return {fromA * a.w + fromB * b.w, fromA * a.x + fromB * b.x, fromA * a.y + fromB * b.y, fromA * a.z + fromB * b.z};
+}
+
+Rotation Rotation::fromQuaternion(double w, double x, double y, double z)
+{
+    if (w == 0 && x == 0 && y == 0 && z == 0) {
+        throw std::invalid_argument("Rotation::fromQuaternion needs at least one number that isn't 0");
+    }
+    return {w, x, y, z};
+}
+
 double Rotation::yaw() const
 {
     Vec3d forward = *this * Vec3d{0, 0, -1};

@@ -1,10 +1,12 @@
 #ifndef OBJECT3D_H
 #define OBJECT3D_H
 
+#include "animator.h"
 #include "model.h"
 #include "rotation.h"
 #include "shapes3d.h"
 
+#include <string>
 #include <vector>
 
 namespace mssm {
@@ -12,7 +14,8 @@ namespace mssm {
 // A model at a place. Objects can be copied, so a vector<Object3d> works.
 class Object3d
 {
-    Model model;
+    Model    model;
+    Animator animator;
 public:
     Vec3d    pos;          // the center
     Vec3d    velocity;     // units per second
@@ -21,10 +24,12 @@ public:
     Color    tint{WHITE};  // the model's colors are multiplied by this
     double   hitScale{1};  // less than 1 makes box and sphere smaller, but then it sinks into the ground a bit
     bool     glows{false}; // true shows its full color without any light, for a lamp or the sun
+    double   animationSpeed{1}; // 2 plays animations twice as fast, 0 stops them, and -1 plays them backward
 
     explicit Object3d(const Model& model, Vec3d pos = {0, 0, 0});
 
-    // Moves it. seconds is the time since the last frame, from g.elapsedSeconds().
+    // Moves it, and its animation. seconds is the time since the last frame, from
+    // g.elapsedSeconds().
     void update(double seconds);
 
     // The same, but walls stop it, and it slides along them. The ground is a wall too. Says
@@ -33,6 +38,19 @@ public:
     Sides3d update(double seconds, const std::vector<Cuboid>& walls);
 
     void draw(Canvas3d& g) const;
+
+    // For a model from a file with animations. play repeats one, and changes to it smoothly.
+    // It's fine to call it in every frame, because it goes on if it's already playing:
+    //
+    //     player.play(isWalking ? "Walk" : "Idle");
+    //
+    // playOnce starts one from the beginning, for a hit or a wave, so only call it when that
+    // happens. After it, the one from play goes on. If there isn't one, it stays at its end.
+    //
+    // The names come from the file. A wrong name is an error that lists the right ones.
+    void play(const std::string& animation);
+    void playOnce(const std::string& animation);
+    bool isPlayingOnce() const; // false when it's done
 
     // These turn it relative to the way it faces now. The angles are in radians, and a negative
     // one turns the other way.

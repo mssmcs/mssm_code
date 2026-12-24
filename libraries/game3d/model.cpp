@@ -123,40 +123,94 @@ Model Model::load(Loader3d g, const std::string& file, double longestSide)
     return Model(loadParts(g, file, longestSide));
 }
 
-std::shared_ptr<const Model::Parts> Model::loadParts(Loader3d g, const std::string& file, std::optional<double> longestSide)
+Model Model::load(Loader3d g, const std::string& file, double longestSide, const std::string& animation)
 {
-    auto fileParts = readModelFile(Paths::findAsset(file));
+    checkSizes("load", {longestSide});
+    return Model(loadParts(g, file, longestSide, animation));
+}
 
+std::shared_ptr<const Model::Parts> Model::loadParts(Loader3d g, const std::string& file, std::optional<double> longestSide,
+                                                     const std::string& startOf)
+{
+    auto [fileParts, skeleton] = readModelFile(Paths::findAsset(file));
+    if (!startOf.empty() && !skeleton) {
+        throw std::invalid_argument("Model::load can't use " + startOf + ", because " + file + " has no animations");
+    }
+
+    // Where all of the corners are when nothing is playing
+    auto           made = std::make_shared<Parts>();
+    Skeleton::Pose pose;
+    if (skeleton) {
+        pose = startOf.empty() ? skeleton->rest : skeleton->poseAt(skeleton->findAnimation(startOf), 0);
+        made->bones = skeleton->matrices(pose);
+    }
     BoxAround box;
     for (const auto& part : fileParts) {
         for (const auto& vertex : part.triangles.vertices) {
-            box.add(Vec3d{vertex.pos});
+            made->corners.push_back(vertex.pos);
+        }
+        for (const auto& vertex : part.skinned.vertices) {
+            made->corners.push_back(bend(vertex, made->bones).pos);
         }
     }
+    for (const auto& corner : made->corners) {
+        box.add(Vec3d{corner});
+    }
+
+    // Center it, and resize it
     Vec3d  size = box.size();
     double longest = std::max({size.x, size.y, size.z});
     double scale = longestSide && longest > 0 ? *longestSide / longest : 1;
-
-    auto made = std::make_shared<Parts>();
+    auto   fit = [&](const Vec3f& corner) { return Vec3f{(Vec3d{corner} - box.center()) * scale}; };
+    std::ranges::transform(made->corners, made->corners.begin(), fit);
     for (auto& part : fileParts) {
         for (auto& vertex : part.triangles.vertices) {
-            vertex.pos = Vec3f{(Vec3d{vertex.pos} - box.center()) * scale};
-            made->corners.push_back(vertex.pos);
+            vertex.pos = fit(vertex.pos);
         }
+    }
+    if (skeleton) {
+        auto  s = static_cast<float>(scale);
+        Vec3f middle = fit({0, 0, 0});
+        skeleton->toModel = ModelMatrix{s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, middle.x, middle.y, middle.z, 1} * skeleton->toModel;
+        made->bones = skeleton->matrices(pose);
+        made->skeleton = std::make_shared<const Skeleton>(std::move(*skeleton));
+    }
+
+    for (auto& part : fileParts) {
+        std::optional<Image> picture;
         if (!part.pictureFile.empty()) {
-            Image picture(g.images, part.pictureFile);
-            made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles, picture));
+            picture.emplace(g.images, part.pictureFile);
         }
         else if (part.picture) {
-            Image picture(g.images);
-            picture.img = g.images.initImg(part.picture->width, part.picture->height, part.picture->pixels.release(), false);
-            made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles, picture));
+            picture.emplace(g.images);
+            picture->img = g.images.initImg(part.picture->width, part.picture->height, part.picture->pixels.release(), false);
+        }
+
+        if (made->skeleton) {
+            if (!picture) {
+                picture.emplace(g.images, 1, 1, WHITE); // meshes with bones always have one
+            }
+            made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.skinned, *picture));
+        }
+        else if (picture) {
+            made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles, *picture));
         }
         else {
             made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles));
         }
     }
     return made;
+}
+
+std::vector<std::string> Model::animations() const
+{
+    std::vector<std::string> names;
+    if (parts->skeleton) {
+        for (const auto& animation : parts->skeleton->animations) {
+            names.push_back(animation.name);
+        }
+    }
+    return names;
 }
 
 Model Model::turned(double yaw) const
@@ -170,8 +224,12 @@ void Model::draw(Canvas3d& g, const mat4x4& modelMatrix, const MeshLook& look) c
     Rotation::yawPitchRoll(yaw, 0).toMatrix(turn);
     mat4x4 matrix;
     mat4x4_mul(matrix, modelMatrix, turn);
+    MeshLook meshLook = look;
+    if (look.bones.empty()) {
+        meshLook.bones = parts->bones;
+    }
     for (const auto& mesh : parts->meshes) {
-        g.drawMesh(*mesh, matrix, look);
+        g.drawMesh(*mesh, matrix, meshLook);
     }
 }
 

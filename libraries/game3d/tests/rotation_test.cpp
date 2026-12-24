@@ -73,6 +73,23 @@ TEST(RotationTest, MatrixDoesTheSame)
     EXPECT_EQ(result[3], 1);
 }
 
+TEST(RotationTest, BetweenTakesTheShorterWay)
+{
+    auto a = Rotation::yawPitchRoll(3, 0);
+    auto b = Rotation::yawPitchRoll(-3, 0); // 0.28 further left
+    EXPECT_NEAR(Rotation::between(a, b, 0).yaw(), 3, 1e-9);
+    EXPECT_NEAR(Rotation::between(a, b, 0.25).yaw(), 3 + (2 * pi - 6) / 4, 1e-9);
+    EXPECT_NEAR(Rotation::between(a, b, 1).yaw(), -3, 1e-9);
+    EXPECT_NEAR(Rotation::between(a, a, 0.5).yaw(), 3, 1e-9);
+    EXPECT_NEAR(Rotation::between(a, Rotation::yawPitchRoll(3 + 1e-6, 0), 0.5).yaw(), 3 + 5e-7, 1e-9);
+}
+
+TEST(RotationTest, FromQuaternion)
+{
+    expectNear(Rotation::fromQuaternion(2, 0, 2, 0) * Vec3d{0, 0, -1}, {-1, 0, 0}); // a quarter turn left
+    EXPECT_THROW(Rotation::fromQuaternion(0, 0, 0, 0), std::invalid_argument);
+}
+
 TEST(RotationTest, ManySmallTurnsDontStretchAnything)
 {
     Rotation r;

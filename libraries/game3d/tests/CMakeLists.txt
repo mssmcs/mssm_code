@@ -10,6 +10,7 @@ mssm_add_gtest(game3d_tests
         pointing_test.cpp
         shapes3d_test.cpp
         modelfile_test.cpp
+        skeleton_test.cpp
         testloader.h
         expectnear.h
         ${LIBRARY_ABSOLUTE_PATH}/canvas_renderer/tests/softwarebackend.h

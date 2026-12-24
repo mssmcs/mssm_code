@@ -4,13 +4,14 @@
 
 namespace mssm {
 
-Object3d::Object3d(const Model& model, Vec3d pos) : model{model}, pos{pos}
+Object3d::Object3d(const Model& model, Vec3d pos) : model{model}, animator{model.parts->skeleton}, pos{pos}
 {
 }
 
 void Object3d::update(double seconds)
 {
     pos += velocity * seconds;
+    animator.update(seconds, animationSpeed);
 }
 
 Sides3d Object3d::update(double seconds, const std::vector<Cuboid>& walls)
@@ -18,6 +19,7 @@ Sides3d Object3d::update(double seconds, const std::vector<Cuboid>& walls)
     Cuboid  moved = box();
     Sides3d stopped = move(moved, velocity * seconds, walls);
     pos = moved.center;
+    animator.update(seconds, animationSpeed);
 
     if (stopped.left || stopped.right) {
         velocity.x = 0;
@@ -54,7 +56,23 @@ void Object3d::draw(Canvas3d& g) const
     matrix[3][0] = static_cast<float>(pos.x);
     matrix[3][1] = static_cast<float>(pos.y);
     matrix[3][2] = static_cast<float>(pos.z);
-    model.draw(g, matrix, {tint, glows});
+    auto bones = animator.matrices();
+    model.draw(g, matrix, {.tint = tint, .glows = glows, .bones = bones});
+}
+
+void Object3d::play(const std::string& animation)
+{
+    animator.play(animation);
+}
+
+void Object3d::playOnce(const std::string& animation)
+{
+    animator.playOnce(animation);
+}
+
+bool Object3d::isPlayingOnce() const
+{
+    return animator.isPlayingOnce();
 }
 
 void Object3d::turnLeft(double angle)

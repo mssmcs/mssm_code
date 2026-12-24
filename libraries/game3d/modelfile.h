@@ -3,6 +3,7 @@
 
 #include "color.h"
 #include "modelshapes.h"
+#include "skeleton.h"
 
 #include <memory>
 #include <optional>
@@ -20,14 +21,20 @@ struct PictureData {
 
 // The triangles of a model that have the same picture, or none
 struct ModelPart {
-    Triangles                  triangles;
-    std::string                pictureFile; // empty if there is none, or if it's in picture
-    std::optional<PictureData> picture;
+    Triangles                     triangles; // empty if they're in skinned
+    TriangularMesh<SkinnedVertex> skinned;   // for the skeleton to move
+    std::string                   pictureFile; // empty if there is none, or if it's in picture
+    std::optional<PictureData>    picture;
+};
+
+struct ModelFile {
+    std::vector<ModelPart>  parts;
+    std::optional<Skeleton> skeleton; // only if the file has animations, and then every part is skinned
 };
 
 // Reads an OBJ or glTF file. The result has at least one triangle, and faces toward negative
 // z if the file's model faces toward positive z, as most do. Model::load uses this.
-std::vector<ModelPart> readModelFile(const std::string& path);
+ModelFile readModelFile(const std::string& path);
 
 } // namespace mssm
 

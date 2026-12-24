@@ -1,6 +1,7 @@
 #include "modelfile.h"
 
 #include "cgltf.h"
+#include "matrix3d.h"
 #include "stb_image.h"
 #include "tiny_obj_loader.h"
 
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <utility>
 
@@ -38,26 +40,27 @@ std::string findPicture(const fs::path& modelPath, std::string name)
 }
 
 // For a corner without a normal, use the direction that its triangle faces
-void fixNormals(Vertex3dUV (&corners)[3])
+void fixNormals(Vertex3dUV& a, Vertex3dUV& b, Vertex3dUV& c)
 {
-    Vec3d side = crossProduct(Vec3d{corners[1].pos - corners[0].pos}, Vec3d{corners[2].pos - corners[0].pos});
-    for (auto& corner : corners) {
-        double length = Vec3d{corner.normal}.magnitude();
+    Vec3d side = crossProduct(Vec3d{b.pos - a.pos}, Vec3d{c.pos - a.pos});
+    for (auto* corner : {&a, &b, &c}) {
+        double length = Vec3d{corner->normal}.magnitude();
         if (length > 0) {
-            corner.normal = Vec3f{Vec3d{corner.normal} / length};
+            corner->normal = Vec3f{Vec3d{corner->normal} / length};
         }
         else if (side.magnitude() > 0) {
-            corner.normal = Vec3f{side / side.magnitude()};
+            corner->normal = Vec3f{side / side.magnitude()};
         }
     }
 }
 
-void addTriangle(Triangles& triangles, const Vertex3dUV (&corners)[3])
+// Turns a model from positive z to negative z
+constexpr ModelMatrix HalfTurn{-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1};
+
+template <typename TVertex>
+void addTriangle(TriangularMesh<TVertex>& triangles, const TVertex (&corners)[3])
 {
-    for (auto corner : corners) {
-        // Turn it to face toward negative z
-        corner.pos = Vec3f{-corner.pos.x, corner.pos.y, -corner.pos.z};
-        corner.normal = Vec3f{-corner.normal.x, corner.normal.y, -corner.normal.z};
+    for (const auto& corner : corners) {
         triangles.indices.push_back(static_cast<uint32_t>(triangles.vertices.size()));
         triangles.vertices.push_back(corner);
     }
@@ -127,7 +130,10 @@ std::vector<ModelPart> readObj(const fs::path& path)
                     corner.uv = Vec2f{uv[0], 1 - uv[1]}; // in OBJ files, v goes up
                 }
             }
-            fixNormals(corners);
+            fixNormals(corners[0], corners[1], corners[2]);
+            for (auto& corner : corners) {
+                transform(corner, HalfTurn);
+            }
             addTriangle(partWith(look.picture).triangles, corners);
         }
     }
@@ -135,47 +141,6 @@ std::vector<ModelPart> readObj(const fs::path& path)
 }
 
 // --------------------------------------------------------------------- glTF
-
-// The same layout as cgltf's: by column
-using Matrix = std::array<float, 16>;
-
-Matrix multiply(const Matrix& a, const Matrix& b)
-{
-    Matrix result{};
-    for (int column = 0; column < 4; column++) {
-        for (int row = 0; row < 4; row++) {
-            for (int i = 0; i < 4; i++) {
-                result[column * 4 + row] += a[i * 4 + row] * b[column * 4 + i];
-            }
-        }
-    }
-    return result;
-}
-
-Vec3d column(const Matrix& m, int i)
-{
-    return {m[i * 4], m[i * 4 + 1], m[i * 4 + 2]};
-}
-
-void transform(Vertex3dUV& vertex, const Matrix& m)
-{
-    Vec3d x = column(m, 0);
-    Vec3d y = column(m, 1);
-    Vec3d z = column(m, 2);
-    Vec3d p{vertex.pos};
-    Vec3d n{vertex.normal};
-    vertex.pos = Vec3f{x * p.x + y * p.y + z * p.z + column(m, 3)};
-
-    // This keeps normals at a right angle to the surface when the model is stretched. Swapping
-    // a mirrored triangle's corners is up to the caller.
-    double mirrored = dot(x, crossProduct(y, z)) < 0 ? -1 : 1;
-    vertex.normal = Vec3f{(crossProduct(y, z) * n.x + crossProduct(z, x) * n.y + crossProduct(x, y) * n.z) * mirrored};
-}
-
-bool isMirrored(const Matrix& m)
-{
-    return dot(column(m, 0), crossProduct(column(m, 1), column(m, 2))) < 0;
-}
 
 // glTF stores how much light there is, and not how bright it looks on the screen
 float toScreenColor(float light)
@@ -208,6 +173,10 @@ class GltfReader
     std::vector<ModelPart>                            parts;
     std::vector<const cgltf_image*>                   images; // the one of each part
 
+    Skeleton                                          skeleton;
+    std::map<const cgltf_node*, int>                  jointNumbers;
+    std::map<const void*, uint16_t>                   firstBones; // of each skin, and of each node that moves a whole mesh
+
 public:
     explicit GltfReader(const fs::path& path) : path{path}
     {
@@ -230,8 +199,19 @@ public:
         check(cgltf_validate(data.get()));
     }
 
-    std::vector<ModelPart> read()
+    ModelFile read()
     {
+        addJoints();
+        for (size_t i = 0; i < data->animations_count; i++) {
+            Skeleton::Animation animation = readAnimation(data->animations[i]);
+            if (animation.name.empty()) {
+                animation.name = "Animation " + std::to_string(i + 1);
+            }
+            if (!animation.tracks.empty()) {
+                skeleton.animations.push_back(std::move(animation));
+            }
+        }
+
         const cgltf_scene* scene = data->scene ? data->scene : data->scenes_count > 0 ? data->scenes : nullptr;
         if (scene) {
             for (size_t i = 0; i < scene->nodes_count; i++) {
@@ -245,7 +225,11 @@ public:
                 }
             }
         }
-        return std::move(parts);
+        if (skeleton.animations.empty()) {
+            stopMoving();
+            return {std::move(parts), {}};
+        }
+        return {std::move(parts), std::move(skeleton)};
     }
 
 private:
@@ -259,11 +243,8 @@ private:
     void addNode(const cgltf_node& node)
     {
         if (node.mesh) {
-            Matrix world;
-            cgltf_node_transform_world(&node, world.data());
-            auto joints = node.skin ? jointMatrices(*node.skin) : std::vector<Matrix>{};
             for (size_t i = 0; i < node.mesh->primitives_count; i++) {
-                addPrimitive(node.mesh->primitives[i], world, joints);
+                addPrimitive(node.mesh->primitives[i], node);
             }
         }
         for (size_t i = 0; i < node.children_count; i++) {
@@ -271,19 +252,134 @@ private:
         }
     }
 
-    // How each bone moves the skin from where it was made to where the bone is now
-    static std::vector<Matrix> jointMatrices(const cgltf_skin& skin)
+    // ------------------------------------------------- joints and animations
+
+    // One for each node in the file
+    void addJoints()
     {
-        std::vector<Matrix> matrices(skin.joints_count);
-        for (size_t i = 0; i < matrices.size(); i++) {
-            cgltf_node_transform_world(skin.joints[i], matrices[i].data());
-            Matrix inverseBind;
-            if (skin.inverse_bind_matrices && cgltf_accessor_read_float(skin.inverse_bind_matrices, i, inverseBind.data(), 16)) {
-                matrices[i] = multiply(matrices[i], inverseBind);
+        skeleton.toModel = HalfTurn;
+        for (size_t i = 0; i < data->nodes_count; i++) {
+            if (!data->nodes[i].parent) {
+                addJoint(data->nodes[i], -1);
             }
         }
-        return matrices;
     }
+
+    void addJoint(const cgltf_node& node, int parent)
+    {
+        Skeleton::Joint joint{parent, {}};
+        if (node.has_matrix) {
+            std::ranges::copy(node.matrix, joint.matrix.emplace().begin());
+        }
+        Skeleton::Place place;
+        if (node.has_translation) {
+            place.pos = {node.translation[0], node.translation[1], node.translation[2]};
+        }
+        if (node.has_rotation) {
+            place.rotation = Rotation::fromQuaternion(node.rotation[3], node.rotation[0], node.rotation[1], node.rotation[2]);
+        }
+        if (node.has_scale) {
+            place.scale = {node.scale[0], node.scale[1], node.scale[2]};
+        }
+        int number = static_cast<int>(skeleton.joints.size());
+        jointNumbers[&node] = number;
+        skeleton.joints.push_back(joint);
+        skeleton.rest.push_back(place);
+        for (size_t i = 0; i < node.children_count; i++) {
+            addJoint(*node.children[i], number);
+        }
+    }
+
+    Skeleton::Animation readAnimation(const cgltf_animation& animation) const
+    {
+        Skeleton::Animation result;
+        result.name = animation.name ? animation.name : "";
+        for (size_t i = 0; i < animation.channels_count; i++) {
+            const cgltf_animation_channel& channel = animation.channels[i];
+            const cgltf_animation_sampler& sampler = *channel.sampler;
+
+            Skeleton::Track track;
+            switch (channel.target_path) {
+            case cgltf_animation_path_type_translation: track.changes = Skeleton::Track::Changes::pos; break;
+            case cgltf_animation_path_type_rotation:    track.changes = Skeleton::Track::Changes::rotation; break;
+            case cgltf_animation_path_type_scale:       track.changes = Skeleton::Track::Changes::scale; break;
+            default:                                    continue; // changes of shape aren't supported
+            }
+            switch (sampler.interpolation) {
+            case cgltf_interpolation_type_step:         track.steps = Skeleton::Track::Steps::jump; break;
+            case cgltf_interpolation_type_cubic_spline: track.steps = Skeleton::Track::Steps::smooth; break;
+            default:                                    track.steps = Skeleton::Track::Steps::linear; break;
+            }
+            size_t valuesPerTime = track.steps == Skeleton::Track::Steps::smooth ? 3 : 1;
+            if (!channel.target_node || sampler.input->count == 0 || sampler.output->count < sampler.input->count * valuesPerTime) {
+                continue;
+            }
+            track.joint = jointNumbers.at(channel.target_node);
+            track.times.resize(sampler.input->count);
+            for (size_t k = 0; k < track.times.size(); k++) {
+                cgltf_accessor_read_float(sampler.input, k, &track.times[k], 1);
+            }
+            track.values.resize(track.times.size() * valuesPerTime);
+            for (size_t k = 0; k < track.values.size(); k++) {
+                cgltf_accessor_read_float(sampler.output, k, track.values[k].data(), 4);
+            }
+            result.length = std::max<double>(result.length, track.times.back());
+            result.tracks.push_back(std::move(track));
+        }
+        return result;
+    }
+
+    // Without animations, the triangles can be where the bones are once and for all
+    void stopMoving()
+    {
+        auto matrices = skeleton.matrices(skeleton.rest);
+        for (ModelPart& part : parts) {
+            for (const SkinnedVertex& vertex : part.skinned.vertices) {
+                Vertex3dUV corner = bend(vertex, matrices);
+                double     length = Vec3d{corner.normal}.magnitude();
+                if (length > 0) {
+                    corner.normal = Vec3f{Vec3d{corner.normal} / length};
+                }
+                part.triangles.vertices.push_back(corner);
+            }
+            part.triangles.indices = std::move(part.skinned.indices);
+            part.skinned = {};
+        }
+    }
+
+    // The number of a skin's first bone. The others follow it.
+    uint16_t bonesOf(const cgltf_skin& skin)
+    {
+        return addBones(&skin, skin.joints_count, [&](size_t i) {
+            Skeleton::Bone bone{jointNumbers.at(skin.joints[i])};
+            if (skin.inverse_bind_matrices) {
+                cgltf_accessor_read_float(skin.inverse_bind_matrices, i, bone.fromMesh.data(), 16);
+            }
+            return bone;
+        });
+    }
+
+    // For a mesh that doesn't bend, such as a helmet. It moves with one bone, which is its node.
+    uint16_t boneOf(const cgltf_node& node)
+    {
+        return addBones(&node, 1, [&](size_t) { return Skeleton::Bone{jointNumbers.at(&node)}; });
+    }
+
+    uint16_t addBones(const void* owner, size_t count, auto makeBone)
+    {
+        auto [found, isNew] = firstBones.try_emplace(owner, static_cast<uint16_t>(skeleton.bones.size()));
+        if (isNew) {
+            if (skeleton.bones.size() + count > 65535) {
+                throw problem(path, "it has too many bones");
+            }
+            for (size_t i = 0; i < count; i++) {
+                skeleton.bones.push_back(makeBone(i));
+            }
+        }
+        return found->second;
+    }
+
+    // ----------------------------------------------------- pictures and triangles
 
     ModelPart& partWith(const cgltf_image* image)
     {
@@ -335,7 +431,7 @@ private:
         }
     }
 
-    void addPrimitive(const cgltf_primitive& primitive, const Matrix& world, const std::vector<Matrix>& joints)
+    void addPrimitive(const cgltf_primitive& primitive, const cgltf_node& node)
     {
         bool isStrip = primitive.type == cgltf_primitive_type_triangle_strip;
         bool isFan = primitive.type == cgltf_primitive_type_triangle_fan;
@@ -381,10 +477,16 @@ private:
         const cgltf_accessor* bones = cgltf_find_accessor(&primitive, cgltf_attribute_type_joints, 0);
         const cgltf_accessor* weights = cgltf_find_accessor(&primitive, cgltf_attribute_type_weights, 0);
 
-        std::vector<Vertex3dUV> vertices(positions->count);
-        bool                    mirrored = joints.empty() && isMirrored(world);
+        // A skin goes where its bones are, and the place of its own node doesn't count
+        bool     bends = node.skin && bones && weights;
+        uint16_t firstBone = bends ? bonesOf(*node.skin) : boneOf(node);
+        ModelMatrix   world;
+        cgltf_node_transform_world(&node, world.data());
+        bool     mirrored = !bends && isMirrored(world);
+
+        std::vector<SkinnedVertex> vertices(positions->count);
         for (size_t i = 0; i < vertices.size(); i++) {
-            auto& vertex = vertices[i];
+            auto& vertex = vertices[i].corner;
             float v[4] = {0, 0, 0, 1};
             cgltf_accessor_read_float(positions, i, v, 3);
             vertex.pos = Vec3f{v[0], v[1], v[2]};
@@ -407,40 +509,47 @@ private:
                 vertex.color = Vec4f{color.x * toScreenColor(v[0]), color.y * toScreenColor(v[1]), color.z * toScreenColor(v[2]), 1.0f};
             }
 
-            Matrix matrix = world;
-            if (!joints.empty() && bones && weights) {
+            vertices[i].bones.fill(firstBone);
+            if (bends) {
                 cgltf_uint bone[4] = {};
                 float      weight[4] = {};
                 cgltf_accessor_read_uint(bones, i, bone, 4);
                 cgltf_accessor_read_float(weights, i, weight, 4);
-                matrix.fill(0);
+                float total = 0;
                 for (int b = 0; b < 4; b++) {
-                    if (weight[b] > 0 && bone[b] < joints.size()) {
-                        for (int k = 0; k < 16; k++) {
-                            matrix[k] += weight[b] * joints[bone[b]][k];
-                        }
+                    if (bone[b] >= node.skin->joints_count) {
+                        weight[b] = 0;
+                    }
+                    total += weight[b];
+                }
+                for (int b = 0; b < 4 && total > 0; b++) {
+                    vertices[i].weights[b] = weight[b] / total;
+                    if (weight[b] > 0) {
+                        vertices[i].bones[b] = static_cast<uint16_t>(firstBone + bone[b]);
                     }
                 }
             }
-            transform(vertex, matrix);
         }
 
         // The triangles
-        auto&  triangles = partWith(image).triangles;
+        auto&  triangles = partWith(image).skinned;
         size_t count = primitive.indices ? primitive.indices->count : vertices.size();
         auto   corner = [&](size_t i) { return vertices.at(primitive.indices ? cgltf_accessor_read_index(primitive.indices, i) : i); };
         for (size_t i = 0; i + 2 < count; i += isStrip || isFan ? 1 : 3) {
-            Vertex3dUV corners[3] = {corner(isFan ? 0 : i), corner(i + 1), corner(i + 2)};
-            if (mirrored != (isStrip && i % 2 == 1)) { // every second triangle of a strip goes the other way around
+            SkinnedVertex corners[3] = {corner(isFan ? 0 : i), corner(i + 1), corner(i + 2)};
+            if (isStrip && i % 2 == 1) { // every second triangle of a strip goes the other way around
                 std::swap(corners[1], corners[2]);
             }
-            fixNormals(corners);
+            fixNormals(corners[0].corner, corners[1].corner, corners[2].corner);
+            if (mirrored) {
+                std::swap(corners[1], corners[2]);
+            }
             addTriangle(triangles, corners);
 
             if (primitive.material && primitive.material->double_sided) {
                 std::swap(corners[1], corners[2]);
                 for (auto& c : corners) {
-                    c.normal = Vec3f{-c.normal.x, -c.normal.y, -c.normal.z};
+                    c.corner.normal = Vec3f{-c.corner.normal.x, -c.corner.normal.y, -c.corner.normal.z};
                 }
                 addTriangle(triangles, corners);
             }
@@ -450,7 +559,7 @@ private:
 
 } // namespace
 
-std::vector<ModelPart> readModelFile(const std::string& file)
+ModelFile readModelFile(const std::string& file)
 {
     fs::path path = file;
     if (!fs::is_regular_file(path)) {
@@ -460,21 +569,21 @@ std::vector<ModelPart> readModelFile(const std::string& file)
     std::string type = path.extension().string();
     std::ranges::transform(type, type.begin(), [](unsigned char c) { return std::tolower(c); });
 
-    std::vector<ModelPart> parts;
+    ModelFile model;
     if (type == ".obj") {
-        parts = readObj(path);
+        model.parts = readObj(path);
     }
     else if (type == ".glb" || type == ".gltf") {
-        parts = GltfReader(path).read();
+        model = GltfReader(path).read();
     }
     else {
         throw problem(path, "its type should be .glb, .gltf or .obj");
     }
-    std::erase_if(parts, [](const ModelPart& part) { return part.triangles.indices.empty(); });
-    if (parts.empty()) {
+    std::erase_if(model.parts, [](const ModelPart& part) { return part.triangles.indices.empty() && part.skinned.indices.empty(); });
+    if (model.parts.empty()) {
         throw problem(path, "it has no triangles");
     }
-    return parts;
+    return model;
 }
 
 } // namespace mssm

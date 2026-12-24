@@ -4,6 +4,7 @@
 #include "canvas3d.h"
 #include "color.h"
 #include "image.h"
+#include "skeleton.h"
 #include "staticmesh.h"
 #include "vec3d.h"
 
@@ -56,6 +57,8 @@ class Model
     struct Parts {
         std::vector<std::unique_ptr<const StaticMesh>> meshes; // one for each picture
         std::vector<Vec3f>                             corners;
+        std::shared_ptr<const Skeleton>                skeleton; // empty if the model has no animations
+        std::vector<BoneMatrix>                        bones;    // for when nothing is playing
     };
 
     std::shared_ptr<const Parts> parts;
@@ -64,7 +67,9 @@ class Model
 
     Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint);
     explicit Model(std::shared_ptr<const Parts> parts, double yaw = 0);
-    static std::shared_ptr<const Parts> loadParts(Loader3d g, const std::string& file, std::optional<double> longestSide);
+    static std::shared_ptr<const Parts> loadParts(Loader3d g, const std::string& file, std::optional<double> longestSide,
+                                                  const std::string& startOf = "");
+    friend class Object3d; // plays the animations
 public:
     static Model box(Loader3d g, Vec3d size, const Paint& paint = WHITE); // a picture is on all six sides
     static Model sphere(Loader3d g, double radius, const Paint& paint = WHITE); // a map of the world fits around it
@@ -88,9 +93,17 @@ public:
     //     Model knight = Model::load(g, "knight.glb", 1.8);
     //
     // The file goes in the assets folder, together with any .mtl, .bin and picture files that
-    // came with it. longestSide resizes the model. A character with bones stands still.
+    // came with it. longestSide resizes the model. If the file has animations,
+    // an Object3d can play them.
     static Model load(Loader3d g, const std::string& file);
     static Model load(Loader3d g, const std::string& file, double longestSide);
+
+    // Characters often have their arms straight out to the sides until an animation plays, and
+    // that makes their size too wide for collisions. With the name of an animation, the model
+    // looks like the start of that one instead, and has its size:
+    //
+    //     Model knight = Model::load(g, "knight.glb", 1.8, "Idle");
+    static Model load(Loader3d g, const std::string& file, double longestSide, const std::string& animation);
 
     // The same model, but it faces another way when its object isn't turned. A positive yaw
     // turns it left. Files usually have a model's front toward positive z, and load turns it
@@ -99,6 +112,8 @@ public:
     Model turned(double yaw) const;
 
     Vec3d size() const { return sizeOfBox; } // of the box that it fits in
+
+    std::vector<std::string> animations() const; // the names of the ones that came with the file
 
     // An Object3d is easier to draw
     void draw(Canvas3d& g, const mat4x4& modelMatrix, const MeshLook& look = {}) const;

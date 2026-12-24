@@ -30,6 +30,15 @@ public:
     // Counterclockwise when the axis points at you. The axis can have any length except 0.
     static Rotation around(Vec3d axis, double angle);
 
+    // Part of the way from one to another, the shorter way around. 0 is a, and 1 is b. This
+    // turns something bit by bit:
+    //
+    //     ship.rotation = Rotation::between(ship.rotation, wanted, 0.1);
+    static Rotation between(const Rotation& a, const Rotation& b, double part);
+
+    // For numbers from a file or another library. They're scaled to a length of 1.
+    static Rotation fromQuaternion(double w, double x, double y, double z);
+
     // The angles that yawPitchRoll would need
     double yaw() const;   // -pi to pi
     double pitch() const; // -pi/2 to pi/2

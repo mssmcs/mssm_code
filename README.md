@@ -264,7 +264,7 @@ y points up, angles are in radians, and an object that hasn't been turned faces 
 
 ### Model files, walls and a camera that follows
 
-`Model::load` reads glTF (`.glb` or `.gltf`) and OBJ files. Put them in the app's `assets` folder, together with any `.mtl`, `.bin` and picture files that came with them. Characters with bones stand still for now.
+`Model::load` reads glTF (`.glb` or `.gltf`) and OBJ files. Put them in the app's `assets` folder, together with any `.mtl`, `.bin` and picture files that came with them. Characters can move with the animations that came in a glTF file.
 
 ```cpp
 Object3d player(Model::load(g, "knight.glb", 2), {0, 1, 0}); // 2 units along its longest side
@@ -287,6 +287,24 @@ while (g.draw()) {
 ```
 
 `player.touches(crate)` checks for a collision, and `pushOut(ball.sphere(), wall)` says how far to move something so that it no longer overlaps. Boxes don't turn with their objects. For a wall that goes the other way, use `wallModel.turned(numbers::pi / 2)`, which turns its size too. See `gem_hunt` in the examples repo.
+
+### Animated characters
+
+A glTF file can have animations. `play` repeats one, and changes to it smoothly from what came before. Call it in every frame, because it goes on if it's already playing. `playOnce` is for something that happens once, such as a hit, and then the one from `play` goes on:
+
+```cpp
+player.update(seconds, walls); // moves the animation too
+player.play(isWalking ? "Walking_A" : "Idle");
+if (g.onKeyPress(Key::H)) {
+    player.playOnce("Hit_A");
+}
+```
+
+The names come from the file, and `model.animations()` lists them. Set `player.animationSpeed` so that the feet match the ground. A negative one plays it backward.
+
+Many characters hold their arms straight out to the sides until something plays, which also makes `box()` too wide. `Model::load(g, "knight.glb", 2, "Idle")` uses the size and the pose at the start of an animation instead. See `gem_hunt` in the examples repo, and [KayKit](https://kaylousberg.itch.io) and [Quaternius](https://quaternius.com) for free characters.
+
+A Vulkan app that has its own `assets/vulkan` folder needs a copy of `skinned3d.vert.glsl` from this repo's `assets/vulkan` for this.
 
 ### First person, and pointing at things
 
