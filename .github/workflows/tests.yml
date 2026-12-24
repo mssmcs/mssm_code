@@ -38,13 +38,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The layout library builds GLFW and GLEW; the http library needs OpenSSL.
+      # The layout library builds GLFW and GLEW; the http library needs OpenSSL;
+      # the WebGPU test needs Mesa's software Vulkan driver.
       - name: Install Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libssl-dev libwayland-dev libwayland-bin \
-            wayland-protocols libxkbcommon-dev xorg-dev extra-cmake-modules libglu1-mesa-dev
+            wayland-protocols libxkbcommon-dev xorg-dev extra-cmake-modules libglu1-mesa-dev \
+            mesa-vulkan-drivers
 
       # CMake 4 rejects PlatformFolders 4.2.0 (libraries/paths) without the policy
       # setting. PlatformFolders 4.3.0 no longer needs it. The quotes stop PowerShell

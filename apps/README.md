@@ -69,7 +69,7 @@ Graphics backend library choices for `--libraries` / `-Libraries`:
 
 - `mssm_graphics_nanovg` (OpenGL + NanoVG)
 - `mssm_graphics_vulk` (Vulkan)
-- `mssm_graphics_dawn` (experimental WebGPU scaffolding, Windows prebuilt Dawn path)
+- `mssm_graphics_webgpu` (WebGPU, still being built: opens a window but has no `Graphics` class yet)
 
 Examples from `apps/` folder:
 
