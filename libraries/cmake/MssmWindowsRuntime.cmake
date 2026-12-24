@@ -32,3 +32,18 @@ function(mssm_copy_mingw_runtime_dlls target)
         )
     endforeach()
 endfunction()
+
+# Copies a library's DLL next to the target's executable, so that Windows finds it.
+# No-op on other systems.
+function(mssm_copy_library_dll target library)
+    if(NOT WIN32)
+        return()
+    endif()
+    add_custom_command(
+        TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:${library}>"
+            "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM
+    )
+endfunction()

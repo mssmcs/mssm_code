@@ -9,6 +9,12 @@ set_project_warnings(${PROJECT_NAME})
 
 include(${CMAKE_SOURCE_DIR}/../libraries/cmake/processProjectLibraries.cmake)
 
+# wgpu_native is the one library that comes as a DLL on Windows
+if("wgpu_native" IN_LIST LIBRARIES)
+    include(${CMAKE_SOURCE_DIR}/../libraries/cmake/MssmWindowsRuntime.cmake)
+    mssm_copy_library_dll(${PROJECT_NAME} mssm_wgpu_native)
+endif()
+
 include( InstallRequiredSystemLibraries )
 
 include(${CMAKE_SOURCE_DIR}/../libraries/cmake/AppAssets.cmake)

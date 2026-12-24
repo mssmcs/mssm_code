@@ -2,32 +2,38 @@
 #define WEBGPU_CONTEXT_H
 
 #include <string>
-#include <dawn/webgpu.h>
+
+#include "webgpu_handle.h"
 
 namespace mssm {
 
+std::string toString(WGPUStringView text);
+
+// The connection to the GPU. Setup problems throw std::runtime_error.
+//
+// It connects in two steps, because a window's surface needs the instance,
+// and choosing the right GPU needs the window's surface.
 class WebGpuContext {
 private:
-    WGPUInstance instance{nullptr};
-    WGPUAdapter adapter{nullptr};
-    WGPUDevice device{nullptr};
-    bool initialized{false};
+    WebGpuInstance instance;
+    WebGpuAdapter  adapter;
+    WebGpuDevice   device;
+    WebGpuQueue    queue;
 public:
-    ~WebGpuContext();
-    bool initialize(std::string& errorMessage);
-    bool requestAdapterAndDevice(std::string& errorMessage, uint32_t timeoutMs = 5000);
-    // Pass the swapchain surface so RequestAdapterOptions.compatibleSurface is set (required for
-    // wgpuSurfaceGetCapabilities / present on many backends).
-    bool requestAdapterAndDevice(WGPUSurface compatibleSurface,
-                                 std::string& errorMessage,
-                                 uint32_t timeoutMs = 5000);
-    bool isInitialized() const { return initialized; }
-    WGPUInstance getInstance() const { return instance; }
-    WGPUAdapter getAdapter() const { return adapter; }
-    WGPUDevice getDevice() const { return device; }
+    WebGpuContext();
+
+    // Picks a GPU that can draw to the surface, or any GPU if there is no surface
+    void connect(WGPUSurface surface = nullptr);
+
+    // The GPU's name and the graphics API in use, such as "GeForce RTX 3060 (D3D12)"
+    std::string description() const;
+
+    WGPUInstance getInstance() const { return instance.get(); }
+    WGPUAdapter  getAdapter() const { return adapter.get(); }
+    WGPUDevice   getDevice() const { return device.get(); }
+    WGPUQueue    getQueue() const { return queue.get(); }
 };
 
 } // namespace mssm
 
 #endif // WEBGPU_CONTEXT_H
-

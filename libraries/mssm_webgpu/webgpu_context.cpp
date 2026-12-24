@@ -1,149 +1,132 @@
 #include "webgpu_context.h"
 
 #include <chrono>
+#include <iostream>
+#include <stdexcept>
 #include <thread>
 
 namespace mssm {
 
-WebGpuContext::~WebGpuContext()
-{
-    if (device) {
-        wgpuDeviceRelease(device);
-        device = nullptr;
-    }
-    if (adapter) {
-        wgpuAdapterRelease(adapter);
-        adapter = nullptr;
-    }
-    if (instance) {
-        wgpuInstanceRelease(instance);
-        instance = nullptr;
-    }
-}
-
-bool WebGpuContext::initialize(std::string& errorMessage)
-{
-    WGPUInstanceDescriptor descriptor{};
-    instance = wgpuCreateInstance(&descriptor);
-    if (instance == nullptr) {
-        initialized = false;
-        errorMessage = "WebGPU instance creation failed";
-        return false;
-    }
-
-    initialized = true;
-    errorMessage.clear();
-    return true;
-}
-
 namespace {
 
-struct AdapterRequestState {
-    bool done{false};
-    bool success{false};
-    WGPUAdapter adapter{nullptr};
+template <typename Handle>
+struct Request {
+    bool        done{false};
+    Handle      result;
     std::string error;
 };
 
-struct DeviceRequestState {
-    bool done{false};
-    bool success{false};
-    WGPUDevice device{nullptr};
-    std::string error;
-};
-
-void onAdapterRequestEnded(WGPURequestAdapterStatus status,
-                           WGPUAdapter adapter,
-                           char const* message,
-                           void* userdata)
+template <typename Handle>
+void waitFor(WGPUInstance instance, Request<Handle>& request, const std::string& name)
 {
-    auto* state = static_cast<AdapterRequestState*>(userdata);
-    state->done = true;
-    state->success = (status == WGPURequestAdapterStatus_Success && adapter != nullptr);
-    state->adapter = adapter;
-    if (!state->success) {
-        state->error = message ? message : "Adapter request failed";
+    using namespace std::chrono_literals;
+
+    auto deadline = std::chrono::steady_clock::now() + 10s;
+    wgpuInstanceProcessEvents(instance);
+    while (!request.done && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+        wgpuInstanceProcessEvents(instance);
+    }
+
+    if (!request.done) {
+        throw std::runtime_error("WebGPU: timed out waiting for " + name);
+    }
+    if (!request.result) {
+        throw std::runtime_error("WebGPU: could not get " + name + ": " + request.error);
     }
 }
 
-void onDeviceRequestEnded(WGPURequestDeviceStatus status,
-                          WGPUDevice device,
-                          char const* message,
-                          void* userdata)
+// WebGPU calls this for mistakes such as a bad shader. It can't throw, because
+// it is called from inside the WebGPU library.
+void onError(WGPUDevice const*, WGPUErrorType, WGPUStringView message, void*, void*)
 {
-    auto* state = static_cast<DeviceRequestState*>(userdata);
-    state->done = true;
-    state->success = (status == WGPURequestDeviceStatus_Success && device != nullptr);
-    state->device = device;
-    if (!state->success) {
-        state->error = message ? message : "Device request failed";
+    std::cerr << "WebGPU error: " << toString(message) << std::endl;
+}
+
+const char* backendName(WGPUBackendType backend)
+{
+    switch (backend) {
+    case WGPUBackendType_D3D11:    return "D3D11";
+    case WGPUBackendType_D3D12:    return "D3D12";
+    case WGPUBackendType_Metal:    return "Metal";
+    case WGPUBackendType_Vulkan:   return "Vulkan";
+    case WGPUBackendType_OpenGL:   return "OpenGL";
+    case WGPUBackendType_OpenGLES: return "OpenGL ES";
+    default:                       return "unknown API";
     }
 }
 
 } // namespace
 
-bool WebGpuContext::requestAdapterAndDevice(std::string& errorMessage, uint32_t timeoutMs)
+std::string toString(WGPUStringView text)
 {
-    return requestAdapterAndDevice(nullptr, errorMessage, timeoutMs);
+    if (text.data == nullptr) {
+        return {};
+    }
+    return text.length == WGPU_STRLEN ? std::string(text.data) : std::string(text.data, text.length);
 }
 
-bool WebGpuContext::requestAdapterAndDevice(WGPUSurface compatibleSurface,
-                                            std::string& errorMessage,
-                                            uint32_t timeoutMs)
+WebGpuContext::WebGpuContext()
+    : instance{wgpuCreateInstance(nullptr)}
 {
     if (!instance) {
-        errorMessage = "WebGPU instance is not initialized";
-        return false;
+        throw std::runtime_error("WebGPU: could not create an instance");
     }
+}
 
-    AdapterRequestState adapterState;
-    WGPURequestAdapterOptions adapterOptions{};
-    adapterOptions.nextInChain = nullptr;
-    adapterOptions.compatibleSurface = compatibleSurface;
-    adapterOptions.powerPreference = WGPUPowerPreference_Undefined;
-    adapterOptions.backendType = WGPUBackendType_Undefined;
-    adapterOptions.forceFallbackAdapter = false;
-    adapterOptions.compatibilityMode = false;
-    wgpuInstanceRequestAdapter(instance, &adapterOptions, onAdapterRequestEnded, &adapterState);
+void WebGpuContext::connect(WGPUSurface surface)
+{
+    Request<WebGpuAdapter> adapterRequest;
 
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-    while (!adapterState.done && std::chrono::steady_clock::now() < deadline) {
-        wgpuInstanceProcessEvents(instance);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    WGPURequestAdapterOptions options{};
+    options.featureLevel = WGPUFeatureLevel_Core;
+    options.compatibleSurface = surface;
+
+    WGPURequestAdapterCallbackInfo onAdapter{};
+    onAdapter.mode = WGPUCallbackMode_AllowProcessEvents;
+    onAdapter.userdata1 = &adapterRequest;
+    onAdapter.callback = [](WGPURequestAdapterStatus, WGPUAdapter result, WGPUStringView message, void* userdata, void*) {
+        auto& request = *static_cast<Request<WebGpuAdapter>*>(userdata);
+        request.result.reset(result);
+        request.error = toString(message);
+        request.done = true;
+    };
+
+    wgpuInstanceRequestAdapter(instance.get(), &options, onAdapter);
+    waitFor(instance.get(), adapterRequest, "a GPU");
+    adapter = std::move(adapterRequest.result);
+
+    Request<WebGpuDevice> deviceRequest;
+
+    WGPUDeviceDescriptor descriptor{};
+    descriptor.uncapturedErrorCallbackInfo.callback = onError;
+
+    WGPURequestDeviceCallbackInfo onDevice{};
+    onDevice.mode = WGPUCallbackMode_AllowProcessEvents;
+    onDevice.userdata1 = &deviceRequest;
+    onDevice.callback = [](WGPURequestDeviceStatus, WGPUDevice result, WGPUStringView message, void* userdata, void*) {
+        auto& request = *static_cast<Request<WebGpuDevice>*>(userdata);
+        request.result.reset(result);
+        request.error = toString(message);
+        request.done = true;
+    };
+
+    wgpuAdapterRequestDevice(adapter.get(), &descriptor, onDevice);
+    waitFor(instance.get(), deviceRequest, "a GPU device");
+    device = std::move(deviceRequest.result);
+
+    queue.reset(wgpuDeviceGetQueue(device.get()));
+}
+
+std::string WebGpuContext::description() const
+{
+    WGPUAdapterInfo info{};
+    if (!adapter || wgpuAdapterGetInfo(adapter.get(), &info) != WGPUStatus_Success) {
+        return "not connected";
     }
-
-    if (!adapterState.success) {
-        errorMessage = adapterState.done ? adapterState.error : "Timed out waiting for adapter";
-        return false;
-    }
-
-    if (adapter) {
-        wgpuAdapterRelease(adapter);
-    }
-    adapter = adapterState.adapter;
-
-    DeviceRequestState deviceState;
-    WGPUDeviceDescriptor deviceDescriptor{};
-    wgpuAdapterRequestDevice(adapter, &deviceDescriptor, onDeviceRequestEnded, &deviceState);
-
-    deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-    while (!deviceState.done && std::chrono::steady_clock::now() < deadline) {
-        wgpuInstanceProcessEvents(instance);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-
-    if (!deviceState.success) {
-        errorMessage = deviceState.done ? deviceState.error : "Timed out waiting for device";
-        return false;
-    }
-
-    if (device) {
-        wgpuDeviceRelease(device);
-    }
-    device = deviceState.device;
-    errorMessage.clear();
-    return true;
+    std::string text = toString(info.device) + " (" + backendName(info.backendType) + ")";
+    wgpuAdapterInfoFreeMembers(info);
+    return text;
 }
 
 } // namespace mssm
-

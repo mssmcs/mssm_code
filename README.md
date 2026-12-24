@@ -183,13 +183,13 @@ Graphics backend options:
 
 - `mssm_graphics_nanovg`: existing OpenGL/NanoVG path
 - `mssm_graphics_vulk`: existing Vulkan path
-- `mssm_graphics_dawn`: experimental WebGPU path via `libraries/dawn` + `libraries/mssm_webgpu`
+- `mssm_graphics_webgpu`: WebGPU path, still being built, via `libraries/mssm_webgpu` + `libraries/wgpu_native`
 
-Notes for `mssm_graphics_dawn`:
+Notes for `mssm_graphics_webgpu`:
 
-- This is currently a wiring/scaffolding backend, not a full `Canvas2d` implementation.
-- Dawn integration is currently **prebuilt-only** and pinned to a Windows artifact in `libraries/dawn/CMakeLists.txt`.
-- There is no source-build fallback in this mode; configure fails if prebuilt download/verify fails.
+- So far it has only `WebGpuWindow`, which opens a window and fills it with a color (Windows and Linux). It has no `Graphics` class yet.
+- It downloads a ready-built [wgpu-native](https://github.com/gfx-rs/wgpu-native) for the system being built, and checks its SHA256. The version is pinned in `libraries/wgpu_native/CMakeLists.txt`.
+- On Windows, the build copies `wgpu_native.dll` next to the app's executable.
 
 OpenCV library behavior:
 
