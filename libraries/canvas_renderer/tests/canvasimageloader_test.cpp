@@ -67,6 +67,16 @@ TEST_F(CanvasImageLoaderTest, SavesAndLoadsSmoothImageWithSeeThroughPixels)
     EXPECT_EQ(backend.textures.at(loaded.textureIndex()).filter, TextureFilter::Smooth);
 }
 
+TEST_F(CanvasImageLoaderTest, LoadsPixelArtSharp)
+{
+    Image(loader, 3, 2, GREEN, true).save(file.string());
+
+    Image smooth(loader, file.string());
+    Image pixelArt(loader, file.string(), ImageStyle::pixelArt);
+    EXPECT_EQ(backend.textures.at(smooth.textureIndex()).filter, TextureFilter::Smooth);
+    EXPECT_EQ(backend.textures.at(pixelArt.textureIndex()).filter, TextureFilter::Sharp);
+}
+
 TEST_F(CanvasImageLoaderTest, MakesImageFromPixels)
 {
     Image image(loader);

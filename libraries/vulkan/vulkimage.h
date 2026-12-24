@@ -220,7 +220,7 @@ void VulkImage::setPixels(VulkCommandPool &commandPool,  std::span<const PIXEL> 
 class VulkSampler : public VulkHandle<VkSampler> {
 public:
     VulkSampler() {}
-    VulkSampler(VulkDevice &device);
+    VulkSampler(VulkDevice &device, VkFilter filter = VK_FILTER_LINEAR);
     VulkSampler(VulkSampler& other) = delete;
     VulkSampler& operator=(VulkSampler& other) = delete;
     VulkSampler(VulkSampler&& other)

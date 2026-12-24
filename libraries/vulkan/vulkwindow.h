@@ -51,7 +51,7 @@ protected:
     void detachRenderer(bool releaseSurface) override;
     // ImageLoader interface
 public:
-    virtual std::shared_ptr<mssm::ImageInternal> loadImg(std::string filename, bool cachePixels) override;
+    virtual std::shared_ptr<mssm::ImageInternal> loadImg(std::string filename, bool cachePixels, mssm::ImageStyle style) override;
 
     std::shared_ptr<mssm::ImageInternal> createImg(int width,
                                                    int height,
@@ -131,9 +131,9 @@ void VulkanGraphicsWindow<WINDOW, CANVAS>::endDrawing(bool isClosing)
 }
 
 template <typename WINDOW, typename CANVAS> requires SupportsVulkanWindow<WINDOW> && IsCanvas<CANVAS>
-std::shared_ptr<mssm::ImageInternal> VulkanGraphicsWindow<WINDOW, CANVAS>::loadImg(std::string filename, bool cachePixels)
+std::shared_ptr<mssm::ImageInternal> VulkanGraphicsWindow<WINDOW, CANVAS>::loadImg(std::string filename, bool cachePixels, mssm::ImageStyle style)
 {
-    return renderManager->loadImg(filename, cachePixels);
+    return renderManager->loadImg(filename, cachePixels, style);
 }
 
 template <typename WINDOW, typename CANVAS> requires SupportsVulkanWindow<WINDOW> && IsCanvas<CANVAS>

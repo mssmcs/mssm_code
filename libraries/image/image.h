@@ -7,6 +7,12 @@
 
 namespace mssm {
 
+    // How an image looks when it is drawn larger than it is
+    enum class ImageStyle {
+        smooth,  // colors blend from one pixel to the next
+        pixelArt // each pixel stays a sharp square
+    };
+
     class ImageInternal
     {
     protected:
@@ -37,7 +43,7 @@ namespace mssm {
     class ImageLoader
     {
     public:
-        virtual std::shared_ptr<ImageInternal> loadImg(std::string filename, bool cachePixels) = 0;
+        virtual std::shared_ptr<ImageInternal> loadImg(std::string filename, bool cachePixels, ImageStyle style) = 0;
         virtual std::shared_ptr<ImageInternal> createImg(int width, int height, mssm::Color c, bool cachePixels) = 0;
         virtual std::shared_ptr<ImageInternal> initImg(int width, int height, Color* pixels, bool cachePixels) = 0;
         virtual void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) = 0;
@@ -52,10 +58,11 @@ namespace mssm {
     public:
         Image(const Image& other);
         Image(ImageLoader& imageLoader);
-        Image(ImageLoader& imageLoader, const std::string &filename, bool cachePixels = false);
+        Image(ImageLoader& imageLoader, const std::string &filename, bool cachePixels = false, ImageStyle style = ImageStyle::smooth);
+        Image(ImageLoader& imageLoader, const std::string &filename, ImageStyle style);
         Image(ImageLoader& imageLoader, int width, int height, mssm::Color c, bool cachePixels = false);
         ~Image();
-        void set(int width, int height, mssm::Color c, bool cachePixels = false);        void load(const std::string& fileName, bool cachePixels = false);
+        void set(int width, int height, mssm::Color c, bool cachePixels = false);        void load(const std::string& fileName, bool cachePixels = false, ImageStyle style = ImageStyle::smooth);
         void save(const std::string& pngFileName);
         Color* pixels() { return img->pixels; } // changes won't take effect until updatePixels
         void  setPixel(int x, int y, Color c) { img->setPixel(x, y, c); } // won't take effect until updatePixels

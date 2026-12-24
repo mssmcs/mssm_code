@@ -137,7 +137,7 @@ class VulkDescUpdateImage : public VulkDescUpdate
 {
     std::vector<VkDescriptorImageInfo> imageInfos;
 public:
-    VulkDescUpdateImage(VkDescriptorSet descriptorSet, uint32_t binding, std::vector<VkImageView> imageViews, VkSampler sampler, uint32_t descriptorCount)
+    VulkDescUpdateImage(VkDescriptorSet descriptorSet, uint32_t binding, std::vector<VkImageView> imageViews, std::vector<VkSampler> samplers, uint32_t descriptorCount)
         : VulkDescUpdate(descriptorSet, binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount)
     {
         imageInfos.resize(descriptorCount);
@@ -147,7 +147,7 @@ public:
             auto& imageInfo = imageInfos[i];
             imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             imageInfo.imageView = imageViews[viewIdx];
-            imageInfo.sampler = sampler;
+            imageInfo.sampler = samplers[viewIdx];
         }
     }
     void populate(VkWriteDescriptorSet& ds) override;
@@ -161,7 +161,8 @@ public:
     VulkDescSetUpdates(VulkDescSetLayout& layout, VkDescriptorSet descSet)
         : VulkHasDev{layout.device()}, layout{layout}, descSet{descSet} {}
     void addBufferUpdate(int binding, VkBuffer buffer, int descriptorCount = 1);
-    void addImageUpdate(int binding, std::vector<VkImageView> imageViews, VkSampler sampler, int descriptorCount);
+    // One sampler for each image view
+    void addImageUpdate(int binding, std::vector<VkImageView> imageViews, std::vector<VkSampler> samplers, int descriptorCount);
     void apply();
 };
 

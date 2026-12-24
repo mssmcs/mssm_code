@@ -26,7 +26,7 @@ private:
 class NoLoader : public ImageLoader
 {
 public:
-    std::shared_ptr<ImageInternal> loadImg(std::string, bool) override { return nullptr; }
+    std::shared_ptr<ImageInternal> loadImg(std::string, bool, ImageStyle) override { return nullptr; }
     std::shared_ptr<ImageInternal> createImg(int, int, Color, bool) override { return nullptr; }
     std::shared_ptr<ImageInternal> initImg(int, int, Color*, bool) override { return nullptr; }
     void saveImg(std::shared_ptr<ImageInternal>, std::string) override {}

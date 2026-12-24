@@ -159,13 +159,13 @@ void VulkDescSetUpdates::addBufferUpdate(int binding, VkBuffer buffer, int descr
 
 void VulkDescSetUpdates::addImageUpdate(int binding,
                                         std::vector<VkImageView> imageViews,
-                                        VkSampler sampler,
+                                        std::vector<VkSampler> samplers,
                                         int descriptorCount)
 {
     if (imageViews.empty()){
         return;
     }
-    updates.push_back(std::make_unique<VulkDescUpdateImage>(descSet, binding, imageViews, sampler, descriptorCount));
+    updates.push_back(std::make_unique<VulkDescUpdateImage>(descSet, binding, imageViews, samplers, descriptorCount));
 }
 
 
