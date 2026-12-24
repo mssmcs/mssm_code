@@ -3,6 +3,7 @@ mssm_add_gtest(webgpu_tests
     SOURCES
         webgpu_test.cpp
         webgpu_canvas_test.cpp
+        webgpu_window_test.cpp
         offscreenimage.h
     LINK_LIBS
         mssm_webgpu
