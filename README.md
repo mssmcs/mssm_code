@@ -189,7 +189,7 @@ New back ends share their drawing code through `libraries/canvas_renderer`. It t
 
 Notes for `mssm_graphics_webgpu`:
 
-- `Graphics` draws shapes, text and images on Windows and Linux. It can't draw 3D meshes yet, and it doesn't open a window on a Mac yet.
+- `Graphics` draws shapes, text and images on Windows, Linux and Mac. It can't draw 3D meshes yet.
 - To switch a 2D app from NanoVG, replace `mssm_graphics_nanovg` with `mssm_graphics_webgpu` in its `set(LIBRARIES ...)`.
 - It downloads a ready-built [wgpu-native](https://github.com/gfx-rs/wgpu-native) for the system being built, and checks its SHA256. The version is pinned in `libraries/wgpu_native/CMakeLists.txt`.
 - On Windows, the build copies `wgpu_native.dll` next to the app's executable.

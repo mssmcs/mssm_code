@@ -13,6 +13,10 @@ add_library(${NAME} STATIC
     webgpu_canvas_backend.cpp
 )
 
+if(APPLE)
+    target_sources(${NAME} PRIVATE metal_layer.h metal_layer.mm)
+endif()
+
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
 
@@ -21,6 +25,10 @@ target_link_libraries(${NAME} PUBLIC
     mssm_window
     canvas_renderer
 )
+
+if(APPLE)
+    target_link_libraries(${NAME} PUBLIC "-framework Cocoa" "-framework QuartzCore")
+endif()
 
 if(MSSM_BUILD_TESTS)
     add_subdirectory(tests)

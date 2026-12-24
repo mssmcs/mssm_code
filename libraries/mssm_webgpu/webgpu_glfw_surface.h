@@ -7,8 +7,7 @@ struct GLFWwindow;
 
 namespace mssm {
 
-// Lets WebGPU draw to a GLFW window. Works on Windows and Linux so far, and throws
-// std::runtime_error on a Mac.
+// Lets WebGPU draw to a GLFW window (Windows, Linux and Mac)
 WebGpuSurfaceHandle createWebGpuSurface(WGPUInstance instance, GLFWwindow* window);
 
 } // namespace mssm

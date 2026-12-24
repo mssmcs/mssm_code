@@ -16,6 +16,10 @@
 #include <GLFW/glfw3native.h>
 #endif
 
+#ifdef __APPLE__
+#include "metal_layer.h"
+#endif
+
 namespace mssm {
 
 namespace {
@@ -54,10 +58,12 @@ WebGpuSurfaceHandle createWebGpuSurface(WGPUInstance instance, GLFWwindow* windo
     source.display = glfwGetX11Display();
     source.window = glfwGetX11Window(window);
     return createSurface(instance, source, WGPUSType_SurfaceSourceXlibWindow);
+#elif defined(__APPLE__)
+    WGPUSurfaceSourceMetalLayer source{};
+    source.layer = addMetalLayer(window);
+    return createSurface(instance, source, WGPUSType_SurfaceSourceMetalLayer);
 #else
-    (void)instance;
-    (void)window;
-    throw std::runtime_error("WebGPU: windows aren't supported on this system yet");
+#error "WebGPU windows aren't supported on this system yet"
 #endif
 }
 
