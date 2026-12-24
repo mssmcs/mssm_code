@@ -38,7 +38,7 @@ endif()
 option(MSSM_BUILD_TESTS "Build library unit tests (GoogleTest)" OFF)
 
 if(NOT MSSM_TEST_LIBRARIES)
-    set(MSSM_TEST_LIBRARIES layout http paths fonts mssm_webgpu CACHE STRING "Libraries with tests/ subdirectories")
+    set(MSSM_TEST_LIBRARIES layout http paths fonts mssm_webgpu canvas_renderer CACHE STRING "Libraries with tests/ subdirectories")
 endif()
 
 file(GLOB TOP_LEVEL_DIRS RELATIVE ${CMAKE_SOURCE_DIR} */)

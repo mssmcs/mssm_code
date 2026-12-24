@@ -1,0 +1,491 @@
+#include "canvasrenderer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <list>
+#include <numbers>
+
+#include "polypartition.h"
+
+namespace mssm {
+
+namespace {
+
+constexpr double HalfLine = 0.5;
+
+// Moves a line from the corner between pixels to the middle of a pixel,
+// so it covers one row of pixels instead of half of two rows
+constexpr Vec2d PixelCenter{0.5, 0.5};
+
+CanvasRect intersect(const CanvasRect& a, const CanvasRect& b)
+{
+    int left = std::max(a.x, b.x);
+    int top = std::max(a.y, b.y);
+    int right = std::min(a.x + a.width, b.x + b.width);
+    int bottom = std::min(a.y + a.height, b.y + b.height);
+    return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+}
+
+// Copies the points, leaving out any that repeat the one before
+std::vector<Vec2d> withoutRepeats(std::span<const Vec2d> points, bool closed)
+{
+    std::vector<Vec2d> result;
+    result.reserve(points.size());
+    for (auto& p : points) {
+        if (result.empty() || p.x != result.back().x || p.y != result.back().y) {
+            result.push_back(p);
+        }
+    }
+    while (closed && result.size() > 1 && result.front().x == result.back().x && result.front().y == result.back().y) {
+        result.pop_back();
+    }
+    return result;
+}
+
+std::vector<Vec2d> shifted(std::span<const Vec2d> points)
+{
+    std::vector<Vec2d> result(points.begin(), points.end());
+    for (auto& p : result) {
+        p = p + PixelCenter;
+    }
+    return result;
+}
+
+} // namespace
+
+CanvasRenderer::CanvasRenderer(CanvasBackend& backend)
+    : backend{backend},
+      fontAtlas{backend.createTexture(TextRenderer::AtlasSize, TextRenderer::AtlasSize, TextureFormat::Alpha)},
+      textRenderer{
+          [this](int x, int y, int width, int height, const unsigned char* atlas) {
+              this->backend.updateTexture(fontAtlas, {x, y, width, height},
+                                          atlas + y * TextRenderer::AtlasSize + x, TextRenderer::AtlasSize);
+          },
+          [this](const float* positions, const float* texCoords, int numVertices, Color color) {
+              if (startTriangles(fontAtlas)) {
+                  for (int i = 0; i < numVertices * 2; i += 2) {
+                      addVertex(Vec2d{positions[i], positions[i + 1]}, color, Vec2d{texCoords[i], texCoords[i + 1]});
+                  }
+              }
+          }}
+{
+}
+
+CanvasRenderer::~CanvasRenderer()
+{
+    backend.destroyTexture(fontAtlas);
+}
+
+void CanvasRenderer::beginFrame(int width, int height)
+{
+    frame.width = width;
+    frame.height = height;
+    frame.vertices.clear();
+    frame.draws.clear();
+    imagesInUse.clear();
+    clipStack.clear();
+    resetClip();
+    resetViewport();
+}
+
+void CanvasRenderer::endFrame()
+{
+    backend.draw(frame);
+    imagesInUse.clear();
+}
+
+// ---------------------------------------------------------------- triangles
+
+bool CanvasRenderer::startTriangles(TextureId texture)
+{
+    if (clip.width <= 0 || clip.height <= 0) {
+        return false;
+    }
+    if (frame.draws.empty() || frame.draws.back().texture != texture || frame.draws.back().clip != clip) {
+        frame.draws.push_back({texture, clip, static_cast<uint32_t>(frame.vertices.size()), 0});
+    }
+    return true;
+}
+
+void CanvasRenderer::addVertex(Vec2d pos, Color c, Vec2d uv)
+{
+    if (viewport != fullCanvas()) {
+        pos.x = viewport.x + pos.x * viewport.width / frame.width;
+        pos.y = viewport.y + pos.y * viewport.height / frame.height;
+    }
+    frame.vertices.push_back({static_cast<float>(pos.x), static_cast<float>(pos.y),
+                              static_cast<float>(uv.x), static_cast<float>(uv.y), c});
+    frame.draws.back().vertexCount++;
+}
+
+void CanvasRenderer::addQuad(Vec2d a, Vec2d b, Vec2d c, Vec2d d, Color color)
+{
+    addVertex(a, color);
+    addVertex(b, color);
+    addVertex(c, color);
+    addVertex(a, color);
+    addVertex(c, color);
+    addVertex(d, color);
+}
+
+void CanvasRenderer::fillPolygon(std::span<const Vec2d> points, Color c)
+{
+    if (c.a == 0) {
+        return;
+    }
+    auto corners = withoutRepeats(points, true);
+    if (corners.size() < 3 || !startTriangles(NoTexture)) {
+        return;
+    }
+
+    TPPLPoly polygon;
+    polygon.Init(static_cast<long>(corners.size()));
+    for (size_t i = 0; i < corners.size(); i++) {
+        polygon[static_cast<int>(i)].x = corners[i].x;
+        polygon[static_cast<int>(i)].y = corners[i].y;
+    }
+    polygon.SetOrientation(TPPL_ORIENTATION_CCW);
+
+    TPPLPolyList triangles;
+    TPPLPartition().Triangulate_EC(&polygon, &triangles);
+
+    for (auto& triangle : triangles) {
+        for (int i = 0; i < 3; i++) {
+            addVertex(Vec2d{triangle[i].x, triangle[i].y}, c);
+        }
+    }
+}
+
+void CanvasRenderer::strokePath(std::span<const Vec2d> points, bool closed, Color c)
+{
+    if (c.a == 0) {
+        return;
+    }
+    auto path = withoutRepeats(points, closed);
+    if (path.empty() || !startTriangles(NoTexture)) {
+        return;
+    }
+    if (path.size() == 1) {
+        // Everything is at one place: draw a dot
+        Vec2d p = path[0];
+        addQuad(p + Vec2d{-HalfLine, -HalfLine}, p + Vec2d{HalfLine, -HalfLine},
+                p + Vec2d{HalfLine, HalfLine}, p + Vec2d{-HalfLine, HalfLine}, c);
+        return;
+    }
+    closed = closed && path.size() > 2;
+
+    size_t numSegments = closed ? path.size() : path.size() - 1;
+
+    if (!closed) {
+        // Lines include the pixels at both of their ends
+        path.front() = path.front() - (path[1] - path[0]).unit() * HalfLine;
+        path.back() = path.back() + (path.back() - path[path.size() - 2]).unit() * HalfLine;
+    }
+
+    // From the middle of each segment to its left edge
+    std::vector<Vec2d> sides(numSegments);
+    for (size_t i = 0; i < numSegments; i++) {
+        Vec2d direction = (path[(i + 1) % path.size()] - path[i]).unit();
+        sides[i] = Vec2d{-direction.y, direction.x} * HalfLine;
+    }
+
+    // Where two segments meet, both use the corner of their edges, so there is no gap or
+    // overlap. A very sharp corner would stick out too far, so there they just end.
+    auto corner = [&](size_t segment, size_t neighbor) {
+        Vec2d a = sides[segment];
+        Vec2d b = sides[neighbor];
+        double cosTurn = (a.x * b.x + a.y * b.y) / (HalfLine * HalfLine);
+        return cosTurn > -0.5 ? (a + b) / (1 + cosTurn) : a;
+    };
+
+    for (size_t i = 0; i < numSegments; i++) {
+        Vec2d start = path[i];
+        Vec2d end = path[(i + 1) % path.size()];
+        bool joinsPrevious = closed || i > 0;
+        bool joinsNext = closed || i + 1 < numSegments;
+        Vec2d startSide = joinsPrevious ? corner(i, (i + numSegments - 1) % numSegments) : sides[i];
+        Vec2d endSide = joinsNext ? corner(i, (i + 1) % numSegments) : sides[i];
+        addQuad(start + startSide, end + endSide, end - endSide, start - startSide, c);
+    }
+}
+
+// ------------------------------------------------------------------- shapes
+
+std::vector<Vec2d> CanvasRenderer::arcPoints(Vec2d center, double w, double h, double a, double alen)
+{
+    constexpr double FullCircle = std::numbers::pi * 2;
+    constexpr double MaxError = 0.1; // how far the straight sides may be from the true curve
+
+    double radius = std::max({std::abs(w), std::abs(h), 2.0}) / 2;
+    double sideAngle = 2 * std::acos(1 - MaxError / radius);
+    alen = std::clamp(alen, -FullCircle, FullCircle);
+    int numSides = std::max(4, static_cast<int>(std::ceil(std::abs(alen) / sideAngle)));
+
+    std::vector<Vec2d> points;
+    points.reserve(numSides + 1);
+    for (int i = 0; i <= numSides; i++) {
+        double angle = a + alen * i / numSides;
+        points.push_back(center + Vec2d{std::cos(angle) * w / 2, -std::sin(angle) * h / 2});
+    }
+    return points;
+}
+
+void CanvasRenderer::line(Vec2d p1, Vec2d p2, Color c)
+{
+    const Vec2d ends[] = {p1 + PixelCenter, p2 + PixelCenter};
+    strokePath(ends, false, c);
+}
+
+void CanvasRenderer::ellipse(Vec2d center, double w, double h, Color c, Color f)
+{
+    auto points = arcPoints(center, w, h, 0, std::numbers::pi * 2);
+    points.pop_back(); // the last point is the first one again
+    fillPolygon(points, f);
+    strokePath(points, true, c);
+}
+
+void CanvasRenderer::arc(Vec2d center, double w, double h, double a, double alen, Color c)
+{
+    strokePath(arcPoints(center, w, h, a, alen), false, c);
+}
+
+void CanvasRenderer::chord(Vec2d center, double w, double h, double a, double alen, Color c, Color f)
+{
+    auto points = arcPoints(center, w, h, a, alen);
+    fillPolygon(points, f);
+    strokePath(points, true, c);
+}
+
+void CanvasRenderer::pie(Vec2d center, double w, double h, double a, double alen, Color c, Color f)
+{
+    auto points = arcPoints(center, w, h, a, alen);
+    points.push_back(center);
+    fillPolygon(points, f);
+    strokePath(points, true, c);
+}
+
+void CanvasRenderer::rect(Vec2d corner, double w, double h, Color c, Color f)
+{
+    double left = std::min(corner.x, corner.x + w);
+    double top = std::min(corner.y, corner.y + h);
+    double right = left + std::abs(w);
+    double bottom = top + std::abs(h);
+
+    auto box = [this](double x1, double y1, double x2, double y2, Color color) {
+        if (x2 > x1 && y2 > y1) {
+            addQuad(Vec2d{x1, y1}, Vec2d{x2, y1}, Vec2d{x2, y2}, Vec2d{x1, y2}, color);
+        }
+    };
+
+    if ((c.a == 0 && f.a == 0) || !startTriangles(NoTexture)) {
+        return;
+    }
+    if (f.a > 0) {
+        box(left, top, right, bottom, f);
+    }
+    if (c.a > 0) {
+        // The border is just inside the edge, and its four sides don't overlap
+        double innerTop = std::min(top + 1, bottom);
+        double innerBottom = std::max(bottom - 1, innerTop);
+        double innerLeft = std::min(left + 1, right);
+        double innerRight = std::max(right - 1, innerLeft);
+        box(left, top, right, innerTop, c);
+        box(left, innerBottom, right, bottom, c);
+        box(left, innerTop, innerLeft, innerBottom, c);
+        box(innerRight, innerTop, right, innerBottom, c);
+    }
+}
+
+void CanvasRenderer::polygon(const std::vector<Vec2d>& points, Color border, Color fill)
+{
+    fillPolygon(points, fill);
+    strokePath(shifted(points), true, border);
+}
+
+void CanvasRenderer::polygon(std::initializer_list<Vec2d> points, Color border, Color fill)
+{
+    fillPolygon(points, fill);
+    strokePath(shifted(points), true, border);
+}
+
+void CanvasRenderer::polyline(const std::vector<Vec2d>& points, Color color)
+{
+    strokePath(shifted(points), false, color);
+}
+
+void CanvasRenderer::polyline(std::initializer_list<Vec2d> points, Color color)
+{
+    strokePath(shifted(points), false, color);
+}
+
+void CanvasRenderer::point(Vec2d pos, Color c)
+{
+    // A 2 x 2 square, like the Vulkan back end
+    rect(pos - Vec2d{1, 1}, 2, 2, TRANSPARENT, c);
+}
+
+void CanvasRenderer::points(const std::vector<Vec2d>& points, Color c)
+{
+    for (auto& p : points) {
+        point(p, c);
+    }
+}
+
+void CanvasRenderer::points(std::initializer_list<Vec2d> points, Color c)
+{
+    for (auto& p : points) {
+        point(p, c);
+    }
+}
+
+// --------------------------------------------------------------------- text
+
+void CanvasRenderer::text(Vec2d pos, const FontInfo& sizeAndFace, const std::string& str, Color textcolor,
+                          HAlign hAlign, VAlign vAlign)
+{
+    textRenderer.draw(pos.x, pos.y, sizeAndFace, str, textcolor, hAlign, vAlign);
+}
+
+void CanvasRenderer::textExtents(const FontInfo& sizeAndFace, const std::string& str, TextExtents& extents)
+{
+    textRenderer.textExtents(sizeAndFace, str, extents);
+}
+
+double CanvasRenderer::textWidth(const FontInfo& sizeAndFace, const std::string& str)
+{
+    return textRenderer.textWidth(sizeAndFace, str);
+}
+
+std::vector<double> CanvasRenderer::getCharacterXOffsets(const FontInfo& sizeAndFace, double startX, const std::string& text)
+{
+    return textRenderer.getCharacterXOffsets(sizeAndFace, startX, text);
+}
+
+// ------------------------------------------------------------------- images
+
+void CanvasRenderer::drawImage(Vec2d center, double angle, double w, double h, const Image& img,
+                               Vec2d src, double srcw, double srch, double alpha)
+{
+    if (!img.img || !startTriangles(img.textureIndex())) {
+        return;
+    }
+    imagesInUse.push_back(img.img);
+
+    Color color{255, 255, 255, static_cast<int>(std::lround(std::clamp(alpha, 0.0, 1.0) * 255))};
+    double cosA = std::cos(angle);
+    double sinA = std::sin(angle);
+
+    // sideX and sideY are 0 or 1
+    auto corner = [&](int sideX, int sideY) {
+        Vec2d offset{(sideX - 0.5) * w, (sideY - 0.5) * h};
+        Vec2d rotated{offset.x * cosA - offset.y * sinA, offset.x * sinA + offset.y * cosA};
+        Vec2d uv{(src.x + sideX * srcw) / img.width(), (src.y + sideY * srch) / img.height()};
+        addVertex(center + rotated, color, uv);
+    };
+
+    corner(0, 0);
+    corner(1, 0);
+    corner(1, 1);
+    corner(0, 0);
+    corner(1, 1);
+    corner(0, 1);
+}
+
+void CanvasRenderer::image(Vec2d pos, const Image& img, double alpha)
+{
+    image(pos, img.width(), img.height(), img, alpha);
+}
+
+void CanvasRenderer::image(Vec2d pos, const Image& img, Vec2d src, int srcw, int srch, double alpha)
+{
+    image(pos, srcw, srch, img, src, srcw, srch, alpha);
+}
+
+void CanvasRenderer::image(Vec2d pos, double w, double h, const Image& img, double alpha)
+{
+    image(pos, w, h, img, Vec2d{0, 0}, img.width(), img.height(), alpha);
+}
+
+void CanvasRenderer::image(Vec2d pos, double w, double h, const Image& img, Vec2d src, int srcw, int srch, double alpha)
+{
+    // A negative size mirrors the image in the same place
+    Vec2d center = pos + Vec2d{std::abs(w) / 2, std::abs(h) / 2};
+    drawImage(center, 0, w, h, img, src, srcw, srch, alpha);
+}
+
+void CanvasRenderer::imageC(Vec2d center, double angle, const Image& img, double alpha)
+{
+    imageC(center, angle, img.width(), img.height(), img, alpha);
+}
+
+void CanvasRenderer::imageC(Vec2d center, double angle, const Image& img, Vec2d src, int srcw, int srch, double alpha)
+{
+    drawImage(center, angle, srcw, srch, img, src, srcw, srch, alpha);
+}
+
+void CanvasRenderer::imageC(Vec2d center, double angle, double w, double h, const Image& img, double alpha)
+{
+    drawImage(center, angle, w, h, img, Vec2d{0, 0}, img.width(), img.height(), alpha);
+}
+
+void CanvasRenderer::imageC(Vec2d center, double angle, double w, double h, const Image& img, Vec2d src, int srcw, int srch, double alpha)
+{
+    drawImage(center, angle, w, h, img, src, srcw, srch, alpha);
+}
+
+// ------------------------------------------------------- clip and viewport
+
+bool CanvasRenderer::isClipped(Vec2d pos) const
+{
+    if (clipStack.empty()) {
+        return false;
+    }
+    auto& c = clipStack.back();
+    return pos.x < c.x || pos.y < c.y || pos.x >= c.x + c.width || pos.y >= c.y + c.height;
+}
+
+void CanvasRenderer::pushClip(int x, int y, int w, int h, bool replace)
+{
+    CanvasRect rect{x, y, std::max(0, w), std::max(0, h)};
+    if (!replace && !clipStack.empty()) {
+        rect = intersect(rect, clipStack.back());
+    }
+    clipStack.push_back(rect);
+    setClip(rect.x, rect.y, rect.width, rect.height);
+}
+
+void CanvasRenderer::popClip()
+{
+    if (!clipStack.empty()) {
+        clipStack.pop_back();
+    }
+    if (clipStack.empty()) {
+        resetClip();
+    }
+    else {
+        auto& rect = clipStack.back();
+        setClip(rect.x, rect.y, rect.width, rect.height);
+    }
+}
+
+void CanvasRenderer::setClip(int x, int y, int w, int h)
+{
+    clip = intersect({x, y, w, h}, fullCanvas());
+}
+
+void CanvasRenderer::resetClip()
+{
+    clip = fullCanvas();
+}
+
+void CanvasRenderer::setViewport(int x, int y, int w, int h)
+{
+    viewport = {x, y, w, h};
+}
+
+void CanvasRenderer::resetViewport()
+{
+    viewport = fullCanvas();
+}
+
+} // namespace mssm

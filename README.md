@@ -185,6 +185,8 @@ Graphics backend options:
 - `mssm_graphics_vulk`: existing Vulkan path
 - `mssm_graphics_webgpu`: WebGPU path, still being built, via `libraries/mssm_webgpu` + `libraries/wgpu_native`
 
+New back ends share their drawing code through `libraries/canvas_renderer`. It turns shapes, text and images into triangles, so a back end only implements the few methods in `canvasbackend.h`. NanoVG and Vulkan don't use it.
+
 Notes for `mssm_graphics_webgpu`:
 
 - So far it has only `WebGpuWindow`, which opens a window and fills it with a color (Windows and Linux). It has no `Graphics` class yet.
