@@ -35,6 +35,8 @@ if(MSSM_BUILD_TESTS)
 endif()
 ```
 
+To compile a library that has no tests, add it to **`MSSM_EXTRA_LIBRARIES`** (default empty). The GitHub checks do this for `mssm_graphics_nanovg`.
+
 Test targets use **`mssm_add_gtest()`** from `MssmTest.cmake` (links `googletest_main`, runs `gtest_discover_tests`).
 
 ## Two ways to build tests
