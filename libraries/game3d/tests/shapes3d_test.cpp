@@ -1,6 +1,8 @@
 #include "expectnear.h"
 #include "shapes3d.h"
 
+#include <cmath>
+
 using namespace mssm;
 
 namespace {
@@ -101,4 +103,37 @@ TEST(Shapes3dTest, GetsOutOfAWallThatItStartsIn)
     auto stopped = move(box, {1, -0.1, 0}, {Ground});
     expectNear(box.center, {1, 1, 0});
     EXPECT_TRUE(stopped.bottom);
+}
+
+TEST(Shapes3dTest, RaysHitBoxes)
+{
+    Cuboid box{{10, 0, 0}, {2, 4, 6}};
+    Ray ray{{0, 1, 2}, {5, 0, 0}}; // the length of the direction doesn't matter
+    ASSERT_TRUE(hitDistance(ray, box));
+    EXPECT_NEAR(*hitDistance(ray, box), 9, 1e-9);
+    EXPECT_FALSE(hitDistance(Ray{{0, 1, 2}, {-1, 0, 0}}, box)); // it's behind
+    EXPECT_FALSE(hitDistance(Ray{{0, 3, 0}, {1, 0, 0}}, box));  // above
+    EXPECT_FALSE(hitDistance(Ray{{0, 0, 0}, {1, 1, 0}}, box));
+    EXPECT_FALSE(hitDistance(Ray{{0, 0, 0}, {0, 0, 0}}, box));
+    EXPECT_NEAR(*hitDistance(Ray{{0, -9, 0}, {1, 1, 0}}, box), 9 * std::sqrt(2), 1e-9); // diagonally into the left side
+    EXPECT_EQ(*hitDistance(Ray{{10, 0, 0}, {0, 1, 0}}, box), 0); // from the inside
+}
+
+TEST(Shapes3dTest, RaysHitSpheres)
+{
+    Sphere sphere{{0, 0, -10}, 5};
+    EXPECT_NEAR(*hitDistance(Ray{{0, 0, 0}, {0, 0, -2}}, sphere), 5, 1e-9);
+    EXPECT_NEAR(*hitDistance(Ray{{3, 0, 0}, {0, 0, -1}}, sphere), 6, 1e-9);
+    EXPECT_FALSE(hitDistance(Ray{{0, 0, 0}, {0, 0, 1}}, sphere)); // it's behind
+    EXPECT_FALSE(hitDistance(Ray{{5.1, 0, 0}, {0, 0, -1}}, sphere));
+    EXPECT_FALSE(hitDistance(Ray{{0, 0, 0}, {0, 0, 0}}, sphere));
+    EXPECT_EQ(*hitDistance(Ray{{0, 0, -12}, {0, 0, 1}}, sphere), 0); // from the inside
+}
+
+TEST(Shapes3dTest, RaysHitTheNearestWall)
+{
+    std::vector<Cuboid> walls{{{0, 0, -20}, {2, 2, 2}}, {{0, 0, -10}, {2, 2, 2}}, {{0, 0, 5}, {2, 2, 2}}};
+    EXPECT_NEAR(*hitDistance(Ray{{0, 0, 0}, {0, 0, -1}}, walls), 9, 1e-9);
+    EXPECT_FALSE(hitDistance(Ray{{0, 0, 0}, {1, 0, 0}}, walls));
+    EXPECT_FALSE(hitDistance(Ray{{0, 0, 0}, {1, 0, 0}}, std::vector<Cuboid>{}));
 }

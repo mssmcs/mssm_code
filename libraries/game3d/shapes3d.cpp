@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace mssm {
 
@@ -124,6 +125,65 @@ Vec3d pushOut(const Sphere& sphere, const Cuboid& from)
         return pushOut(Cuboid{sphere.center, {width, width, width}}, from);
     }
     return away * ((sphere.radius - distance) / distance);
+}
+
+std::optional<double> hitDistance(const Ray& ray, const Cuboid& box)
+{
+    double length = ray.direction.magnitude();
+    if (length == 0) {
+        return std::nullopt;
+    }
+
+    // The ray is between the two sides of each axis for a part of its way. It's in the box
+    // where all three parts overlap.
+    double enter = 0;
+    double leave = std::numeric_limits<double>::infinity();
+    for (auto axis : Axes) {
+        double low = box.center.*axis - box.size.*axis / 2 - ray.start.*axis;
+        double high = box.center.*axis + box.size.*axis / 2 - ray.start.*axis;
+        double speed = ray.direction.*axis / length;
+        if (speed == 0) {
+            if (low > 0 || high < 0) {
+                return std::nullopt; // it goes past the box
+            }
+            continue;
+        }
+        enter = std::max(enter, std::min(low / speed, high / speed));
+        leave = std::min(leave, std::max(low / speed, high / speed));
+    }
+    return enter <= leave ? std::optional{enter} : std::nullopt;
+}
+
+std::optional<double> hitDistance(const Ray& ray, const Sphere& sphere)
+{
+    double length = ray.direction.magnitude();
+    if (length == 0) {
+        return std::nullopt;
+    }
+
+    Vec3d toCenter = sphere.center - ray.start;
+    if (toCenter.magnitude() <= sphere.radius) {
+        return 0;
+    }
+    Vec3d  direction = ray.direction / length;
+    double closest = dot(toCenter, direction); // how far along the ray it's closest to the center
+    double miss = (toCenter - direction * closest).magnitude();
+    if (closest < 0 || miss > sphere.radius) {
+        return std::nullopt;
+    }
+    return closest - std::sqrt(sphere.radius * sphere.radius - miss * miss);
+}
+
+std::optional<double> hitDistance(const Ray& ray, const std::vector<Cuboid>& walls)
+{
+    std::optional<double> nearest;
+    for (const Cuboid& wall : walls) {
+        auto distance = hitDistance(ray, wall);
+        if (distance && (!nearest || *distance < *nearest)) {
+            nearest = distance;
+        }
+    }
+    return nearest;
 }
 
 Sides3d move(Cuboid& box, Vec3d distance, const std::vector<Cuboid>& walls)

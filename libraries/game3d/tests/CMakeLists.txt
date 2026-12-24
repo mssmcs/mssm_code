@@ -6,11 +6,14 @@ mssm_add_gtest(game3d_tests
         object3d_test.cpp
         orbitcamera_test.cpp
         followcamera_test.cpp
+        firstpersoncamera_test.cpp
+        pointing_test.cpp
         shapes3d_test.cpp
         modelfile_test.cpp
         testloader.h
         expectnear.h
         ${LIBRARY_ABSOLUTE_PATH}/canvas_renderer/tests/softwarebackend.h
+        ${LIBRARY_ABSOLUTE_PATH}/window/tests/testwindow.h
     LINK_LIBS
         game3d
         canvas_renderer
@@ -18,6 +21,7 @@ mssm_add_gtest(game3d_tests
 
 target_include_directories(game3d_tests PRIVATE
     ${LIBRARY_ABSOLUTE_PATH}/canvas_renderer/tests
+    ${LIBRARY_ABSOLUTE_PATH}/window/tests
 )
 
 target_compile_definitions(game3d_tests PRIVATE

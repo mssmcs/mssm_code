@@ -3,6 +3,7 @@
 
 #include "vec3d.h"
 
+#include <optional>
 #include <vector>
 
 namespace mssm {
@@ -32,6 +33,20 @@ bool contains(const Sphere& sphere, Vec3d point);
 Vec3d pushOut(const Cuboid& box, const Cuboid& from);
 Vec3d pushOut(const Sphere& sphere, const Sphere& from);
 Vec3d pushOut(const Sphere& sphere, const Cuboid& from);
+
+// A line that starts somewhere and goes on forever. The direction can have any length except 0.
+// rayThrough makes one that goes to what the mouse points at.
+struct Ray {
+    Vec3d start;
+    Vec3d direction;
+};
+
+// How far a ray goes before it hits something. Empty if it misses, and 0 if it starts inside.
+//
+//     if (hitDistance(laser, enemy.box())) { ...
+std::optional<double> hitDistance(const Ray& ray, const Cuboid& box);
+std::optional<double> hitDistance(const Ray& ray, const Sphere& sphere);
+std::optional<double> hitDistance(const Ray& ray, const std::vector<Cuboid>& walls); // the nearest one
 
 // The sides of something that were stopped by a wall. These are directions in the world, no
 // matter which way the object faces: right is positive x, top is positive y, and back is

@@ -2,7 +2,6 @@
 #define ORBITCAMERA_H
 
 #include "canvas3d.h"
-#include "vec2d.h"
 #include "windowevents.h"
 
 namespace mssm {
@@ -21,7 +20,6 @@ namespace mssm {
 // To follow something that moves, change the target before update.
 class OrbitCamera : public CameraParams
 {
-    Vec2d lastMouse;
 public:
     double distance;    // from the target
     double yaw{0.5};    // how far it has gone around the target. At 0 it looks toward negative z.

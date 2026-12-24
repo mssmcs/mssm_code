@@ -1,6 +1,6 @@
 #include "expectnear.h"
 #include "orbitcamera.h"
-#include "windowbase.h"
+#include "testwindow.h"
 
 #include <chrono>
 #include <numbers>
@@ -8,34 +8,6 @@
 
 using namespace mssm;
 using std::numbers::pi;
-
-namespace {
-
-// A window that isn't on the screen. It gets its mouse and controllers from the test.
-class TestWindow : public CoreWindow
-{
-public:
-    std::vector<GamepadState> devices = std::vector<GamepadState>(1);
-
-    TestWindow() : CoreWindow{"Test", 100, 100} {}
-    void nextFrame() { update(true); }
-    void nextFrameWith(EvtType type, int x, int y, int arg = 0)
-    {
-        nextFrame();
-        setMousePos(x, y);
-        postEvent(x, y, type, ModKey::None, arg);
-    }
-    void setCursor(CoreWindowCursor) override {}
-protected:
-    void configure() override { CoreWindow::configure(); }
-    bool shouldClose() const override { return false; }
-    void handleToggleFullScreen() override {}
-    void pollEvents() override { updateGamepads(devices); }
-    bool beginDrawing(bool) override { return true; }
-    void endDrawing(bool) override {}
-};
-
-} // namespace
 
 TEST(OrbitCameraTest, LooksAtItsTargetFromItsDistance)
 {

@@ -24,11 +24,13 @@
 // Unlike in 2D, y points up. A unit can be anything, and a meter is a good choice. Angles
 // are in radians. An object that hasn't been turned faces toward negative z.
 
+#include "firstpersoncamera.h"
 #include "followcamera.h"
 #include "game2d.h"
 #include "model.h"
 #include "object3d.h"
 #include "orbitcamera.h"
+#include "pointing.h"
 #include "rotation.h"
 #include "shapes3d.h"
 

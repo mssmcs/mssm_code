@@ -1,5 +1,7 @@
 #include "followcamera.h"
 
+#include "cameracontrols.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -8,7 +10,7 @@ namespace mssm {
 
 FollowCamera::FollowCamera()
 {
-    fov = 0.9; // the usual 90 degrees stretches things near the edges
+    fov = NarrowView;
 }
 
 void FollowCamera::follow(const Object3d& object, double seconds)

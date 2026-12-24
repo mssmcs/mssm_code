@@ -12,6 +12,9 @@ object3d.h object3d.cpp
 shapes3d.h shapes3d.cpp
 orbitcamera.h orbitcamera.cpp
 followcamera.h followcamera.cpp
+firstpersoncamera.h firstpersoncamera.cpp
+cameracontrols.h cameracontrols.cpp
+pointing.h pointing.cpp
 )
 
 target_link_libraries(${NAME} PUBLIC canvas3d static_mesh mssm_linmath image_base mssm_vec mssm_window game2d

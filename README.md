@@ -288,6 +288,35 @@ while (g.draw()) {
 
 `player.touches(crate)` checks for a collision, and `pushOut(ball.sphere(), wall)` says how far to move something so that it no longer overlaps. Boxes don't turn with their objects. For a wall that goes the other way, use `wallModel.turned(numbers::pi / 2)`, which turns its size too. See `gem_hunt` in the examples repo.
 
+### First person, and pointing at things
+
+`FirstPersonCamera` looks through the player's eyes. `g.captureMouse(true)` hides the pointer, so that the mouse can turn the camera without stopping at the edge of the window. Give the player a key that ends this:
+
+```cpp
+FirstPersonCamera camera;
+g.captureMouse(true);
+
+while (g.draw()) {
+    if (g.onKeyPress(Key::ESC)) {
+        g.captureMouse(false);
+    }
+
+    camera.update(g); // the mouse or the right stick turns it
+    player.velocity = 5 * walkDirection(g, camera);
+    player.update(min(g.elapsedSeconds(), 0.1), walls);
+    camera.lookFrom(player.pos + Vec3d{0, 0.7, 0});
+    g.setCameraParams(camera);
+
+    Ray ray = rayThrough(g, camera, {g.width() / 2.0, g.height() / 2.0}); // the middle of the window
+    crate.tint = hitDistance(ray, crate.box()) ? YELLOW : WHITE;
+    crate.draw(g);
+}
+```
+
+`rayThrough` and `hitDistance` work with every camera, so `rayThrough(g, camera, g.mousePos())` tells what the mouse points at. `hitDistance(ray, walls)` is the distance to the nearest wall, which shows whether one is in the way. `toScreen` goes in the other direction, to put a name above a player. See `maze` in the examples repo.
+
+`g.mouseMovement()` tells how far the mouse moved in this frame, in 2D games too.
+
 ## New App Scaffolding
 
 Use scaffold scripts to create a new app folder from a template without inheriting
