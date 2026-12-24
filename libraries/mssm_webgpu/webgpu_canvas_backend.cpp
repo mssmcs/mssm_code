@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <string>
 
 namespace mssm {
 
@@ -13,8 +14,8 @@ constexpr uint32_t NumSamples = 4;
 
 const char* const ShaderCode = R"(
 @group(0) @binding(0) var<uniform> canvasSize: vec2f;
-@group(0) @binding(1) var textureSampler: sampler;
 @group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var textureSampler: sampler;
 
 struct Vertex {
     @builtin(position) position: vec4f,
@@ -60,27 +61,30 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     samplerDesc.minFilter = WGPUFilterMode_Linear;
     samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Nearest;
     samplerDesc.maxAnisotropy = 1;
-    sampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
+    smoothSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
+    samplerDesc.magFilter = WGPUFilterMode_Nearest;
+    samplerDesc.minFilter = WGPUFilterMode_Nearest;
+    sharpSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
 
-    WGPUBindGroupLayoutEntry frameEntries[2]{};
-    frameEntries[0].binding = 0;
-    frameEntries[0].visibility = WGPUShaderStage_Vertex;
-    frameEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
-    frameEntries[1].binding = 1;
-    frameEntries[1].visibility = WGPUShaderStage_Fragment;
-    frameEntries[1].sampler.type = WGPUSamplerBindingType_Filtering;
+    WGPUBindGroupLayoutEntry frameEntry{};
+    frameEntry.binding = 0;
+    frameEntry.visibility = WGPUShaderStage_Vertex;
+    frameEntry.buffer.type = WGPUBufferBindingType_Uniform;
     WGPUBindGroupLayoutDescriptor layoutDesc{};
-    layoutDesc.entryCount = 2;
-    layoutDesc.entries = frameEntries;
+    layoutDesc.entryCount = 1;
+    layoutDesc.entries = &frameEntry;
     frameLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
-    WGPUBindGroupLayoutEntry textureEntry{};
-    textureEntry.binding = 0;
-    textureEntry.visibility = WGPUShaderStage_Fragment;
-    textureEntry.texture.sampleType = WGPUTextureSampleType_Float;
-    textureEntry.texture.viewDimension = WGPUTextureViewDimension_2D;
-    layoutDesc.entryCount = 1;
-    layoutDesc.entries = &textureEntry;
+    WGPUBindGroupLayoutEntry textureEntries[2]{};
+    textureEntries[0].binding = 0;
+    textureEntries[0].visibility = WGPUShaderStage_Fragment;
+    textureEntries[0].texture.sampleType = WGPUTextureSampleType_Float;
+    textureEntries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+    textureEntries[1].binding = 1;
+    textureEntries[1].visibility = WGPUShaderStage_Fragment;
+    textureEntries[1].sampler.type = WGPUSamplerBindingType_Filtering;
+    layoutDesc.entryCount = 2;
+    layoutDesc.entries = textureEntries;
     textureLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
     const WGPUBindGroupLayout layouts[] = {frameLayout.get(), textureLayout.get()};
@@ -104,19 +108,17 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     sizeDesc.size = 2 * sizeof(float);
     canvasSize.reset(wgpuDeviceCreateBuffer(device, &sizeDesc));
 
-    WGPUBindGroupEntry entries[2]{};
-    entries[0].binding = 0;
-    entries[0].buffer = canvasSize.get();
-    entries[0].size = sizeDesc.size;
-    entries[1].binding = 1;
-    entries[1].sampler = sampler.get();
+    WGPUBindGroupEntry entry{};
+    entry.binding = 0;
+    entry.buffer = canvasSize.get();
+    entry.size = sizeDesc.size;
     WGPUBindGroupDescriptor groupDesc{};
     groupDesc.layout = frameLayout.get();
-    groupDesc.entryCount = 2;
-    groupDesc.entries = entries;
+    groupDesc.entryCount = 1;
+    groupDesc.entries = &entry;
     frameBindGroup.reset(wgpuDeviceCreateBindGroup(device, &groupDesc));
 
-    white = createTexture(1, 1, TextureFormat::RGBA);
+    white = createTexture(1, 1, TextureFormat::RGBA, TextureFilter::Sharp);
     updateTexture(white, {0, 0, 1, 1}, &WHITE, sizeof(Color));
 }
 
@@ -183,8 +185,15 @@ void WebGpuCanvasBackend::setTarget(WGPUTextureView view, uint32_t width, uint32
     targetHeight = height;
 }
 
-TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureFormat format)
+TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureFormat format, TextureFilter filter)
 {
+    WGPULimits limits{};
+    wgpuDeviceGetLimits(context.getDevice(), &limits);
+    int maxSize = static_cast<int>(limits.maxTextureDimension2D);
+    if (width > maxSize || height > maxSize) {
+        throw std::runtime_error("WebGPU: an image can be at most " + std::to_string(maxSize) + " pixels wide and high");
+    }
+
     WGPUTextureDescriptor descriptor{};
     descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     descriptor.dimension = WGPUTextureDimension_2D;
@@ -198,13 +207,15 @@ TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureForma
     texture.texture.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
     WebGpuTextureView textureView{wgpuTextureCreateView(texture.texture.get(), nullptr)};
 
-    WGPUBindGroupEntry entry{};
-    entry.binding = 0;
-    entry.textureView = textureView.get();
+    WGPUBindGroupEntry entries[2]{};
+    entries[0].binding = 0;
+    entries[0].textureView = textureView.get();
+    entries[1].binding = 1;
+    entries[1].sampler = filter == TextureFilter::Smooth ? smoothSampler.get() : sharpSampler.get();
     WGPUBindGroupDescriptor groupDesc{};
     groupDesc.layout = textureLayout.get();
-    groupDesc.entryCount = 1;
-    groupDesc.entries = &entry;
+    groupDesc.entryCount = 2;
+    groupDesc.entries = entries;
     texture.bindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &groupDesc));
 
     textures.emplace(nextTextureId, std::move(texture));

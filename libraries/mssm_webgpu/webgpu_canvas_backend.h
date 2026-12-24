@@ -21,9 +21,10 @@ private:
     WebGpuContext&    context;
     WGPUTextureFormat targetFormat;
 
-    WebGpuSampler    sampler;
-    WebGpuBindLayout frameLayout;   // group 0: canvas size and sampler, the same for the whole frame
-    WebGpuBindLayout textureLayout; // group 1: the texture
+    WebGpuSampler    smoothSampler;
+    WebGpuSampler    sharpSampler;
+    WebGpuBindLayout frameLayout;   // group 0: canvas size, the same for the whole frame
+    WebGpuBindLayout textureLayout; // group 1: the texture and its sampler
     WebGpuPipeline   colorPipeline; // for plain colors and RGBA textures
     WebGpuPipeline   alphaPipeline; // for Alpha textures
     WebGpuBuffer     canvasSize;
@@ -56,7 +57,7 @@ public:
     // Where to draw the next frame. The size is in pixels.
     void setTarget(WGPUTextureView view, uint32_t width, uint32_t height);
 
-    TextureId createTexture(int width, int height, TextureFormat format) override;
+    TextureId createTexture(int width, int height, TextureFormat format, TextureFilter filter) override;
     void updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow) override;
     void destroyTexture(TextureId texture) override;
     void draw(const CanvasFrame& frame) override;

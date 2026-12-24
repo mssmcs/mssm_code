@@ -18,6 +18,7 @@ public:
         int height;
         int bytesPerPixel;
         std::vector<unsigned char> pixels;
+        mssm::TextureFilter filter; // only remembered. This draws every texture sharp.
     };
 
     std::map<mssm::TextureId, Texture> textures;
@@ -32,10 +33,10 @@ public:
         return static_cast<int>(std::count_if(pixels.begin(), pixels.end(), [this](auto& c) { return !(c == frame.background); }));
     }
 
-    mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format) override
+    mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format, mssm::TextureFilter filter) override
     {
         int bytesPerPixel = format == mssm::TextureFormat::RGBA ? 4 : 1;
-        textures[nextId] = {width, height, bytesPerPixel, std::vector<unsigned char>(width * height * bytesPerPixel)};
+        textures[nextId] = {width, height, bytesPerPixel, std::vector<unsigned char>(width * height * bytesPerPixel), filter};
         return nextId++;
     }
 

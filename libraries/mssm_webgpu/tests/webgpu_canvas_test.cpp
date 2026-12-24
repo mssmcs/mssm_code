@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "canvasimageloader.h"
 #include "canvasrenderer.h"
 #include "offscreenimage.h"
 #include "paths.h"
@@ -150,7 +151,7 @@ TEST_F(WebGpuCanvasTest, DrawsManyFramesOfDifferentSizes)
 TEST_F(WebGpuCanvasTest, UpdatesPartOfATexture)
 {
     const Color colors[] = {RED, GREEN, BLUE, WHITE};
-    auto texture = backend->createTexture(4, 2, TextureFormat::RGBA);
+    auto texture = backend->createTexture(4, 2, TextureFormat::RGBA, TextureFilter::Sharp);
     backend->updateTexture(texture, {0, 0, 4, 1}, colors, 16);
     // From a picture 2 pixels wide, copy its left column over the right column
     backend->updateTexture(texture, {3, 0, 1, 2}, colors, 8);
@@ -173,4 +174,37 @@ TEST_F(WebGpuCanvasTest, UpdatesPartOfATexture)
     EXPECT_EQ(at(3, 0), RED);
     EXPECT_EQ(at(3, 1), BLUE);
     backend->destroyTexture(texture);
+}
+
+TEST_F(WebGpuCanvasTest, DrawsImagesSharpOrSmooth)
+{
+    // The same 2 x 1 image, half red and half blue, as made by an app and as loaded from a file
+    CanvasImageLoader loader(*backend);
+    Image sharp(loader, 2, 1, RED, true);
+    sharp.setPixel(1, 0, BLUE);
+    sharp.updatePixels();
+    fs::path file = assets / "image.png";
+    sharp.save(file.string());
+    Image smooth(loader, file.string());
+
+    canvas->image({0, 0}, 20, 10, sharp);
+    canvas->image({0, 20}, 20, 10, smooth);
+    canvas->image({40, 0}, 20, 10, sharp, 0.5);
+    finish();
+    EXPECT_EQ(at(0, 0), RED);
+    EXPECT_EQ(at(9, 9), RED);
+    EXPECT_EQ(at(10, 0), BLUE);
+    EXPECT_EQ(at(19, 9), BLUE);
+    EXPECT_EQ(at(20, 0), BLACK);
+    EXPECT_EQ(at(0, 25), RED);
+    EXPECT_EQ(at(19, 25), BLUE);
+    EXPECT_NEAR(at(9, 25).r, 140, 15);
+    EXPECT_NEAR(at(9, 25).b, 115, 15);
+    EXPECT_NEAR(at(40, 5).r, 128, 1);
+}
+
+TEST_F(WebGpuCanvasTest, RefusesHugeImages)
+{
+    CanvasImageLoader loader(*backend);
+    EXPECT_THROW(Image(loader, 1000000, 1, RED), std::runtime_error);
 }

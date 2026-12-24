@@ -27,6 +27,7 @@ void WebGpuWindow::configure()
     surface = std::make_unique<WebGpuSurface>(context, std::move(windowSurface));
     canvasBackend = std::make_unique<WebGpuCanvasBackend>(context, surface->getFormat());
     canvas = std::make_unique<CanvasRenderer>(*canvasBackend);
+    imageLoader = std::make_unique<CanvasImageLoader>(*canvasBackend);
 
     std::cerr << "WebGPU is using " << context.description() << std::endl;
 }

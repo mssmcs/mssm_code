@@ -16,6 +16,12 @@ enum class TextureFormat {
     RGBA   // 4 bytes per pixel, the same layout as mssm::Color
 };
 
+// How a texture looks when it is drawn larger than it is
+enum class TextureFilter {
+    Smooth, // colors blend from one pixel to the next
+    Sharp   // each pixel is a square of one color
+};
+
 // Positions are in the canvas's units, with 0, 0 at the top left.
 // u and v go from 0, 0 at the texture's top left to 1, 1 at its bottom right.
 struct CanvasVertex {
@@ -53,7 +59,7 @@ public:
     virtual ~CanvasBackend() = default;
 
     // Returns a new texture's id, which must not be NoTexture. Its contents don't matter yet.
-    virtual TextureId createTexture(int width, int height, TextureFormat format) = 0;
+    virtual TextureId createTexture(int width, int height, TextureFormat format, TextureFilter filter) = 0;
 
     // Copies a rectangle of pixels to the texture. pixels points to the rectangle's first
     // pixel, and each row starts bytesPerRow after the one before.
