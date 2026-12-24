@@ -22,20 +22,26 @@ private:
         justPressed,   // just pressed this frame
         down,          // still down (2nd and subsequent frames after press)
         justReleased,  // just released this frame
+        tapped,        // pressed and released, both in this frame
     };
 
     class KeyTracker {
-        KeyState state;
+        KeyState state{KeyState::up};
         FocusContext focus;
     public:
         void setJustPressed() { state = KeyState::justPressed; }
-        void setJustReleased() { state = KeyState::justReleased; }
+        void setJustReleased()
+        {
+            // A quick tap must not get lost when frames are slow
+            bool isTap = state == KeyState::justPressed || state == KeyState::tapped;
+            state = isTap ? KeyState::tapped : KeyState::justReleased;
+        }
         void setDown() { state = KeyState::down; }
         void setUp() { state = KeyState::up; }
         KeyState getState() const { return state; }
-        bool isPressed() const { return state == KeyState::down || state == KeyState::justPressed; }
-        bool isJustPressed() const { return state == KeyState::justPressed; }
-        bool isJustReleased() const { return state == KeyState::justReleased; }
+        bool isPressed() const { return state == KeyState::down || isJustPressed(); }
+        bool isJustPressed() const { return state == KeyState::justPressed || state == KeyState::tapped; }
+        bool isJustReleased() const { return state == KeyState::justReleased || state == KeyState::tapped; }
     };
 
     class MouseTracker : public KeyTracker {
@@ -69,6 +75,12 @@ private:
     int currMouseX{0};
     int currMouseY{0};
 
+    // Where the system last said that the mouse is. While it's captured, this has no limits.
+    Vec2d systemMouse;
+    bool  knowsSystemMouse{false};
+    Vec2d movement; // during this frame
+    bool  isCaptured{false};
+
     std::vector<Event> _events;
     Gamepads           gamepads;
 public:
@@ -98,6 +110,7 @@ public:
 protected:
     void postEvent(int x, int y, EvtType evtType, ModKey mods, int arg) override;
     void updateInputs();
+    void setMouseCaptured(bool captured);
     void updateGamepads(const std::vector<GamepadState>& devices) { gamepads.update(devices); } // once per frame
 private:
     void resetKeyChangeIdx();
@@ -110,10 +123,12 @@ private:
 public:
     constexpr int mousePosX() const override { return currMouseX; }
     constexpr int mousePosY() const override { return currMouseY; }
+    Vec2d mouseMovement() const override { return movement; }
+    bool  isMouseCaptured() const override { return isCaptured; }
 
     // WindowEventSink interface
 public:
-    constexpr void setMousePos(int x, int y) override { currMouseX = x; currMouseY = y; }
+    void setMousePos(double x, double y) override;
     constexpr int currMousePosX() const override { return currMouseX; }
     constexpr int currMousePosY() const override { return currMouseY; }
 };

@@ -51,6 +51,11 @@ bool CoreWindow::update(bool autoEndDrawing)
         handleToggleFullScreen();
     }
 
+    if (requestCapturedMouse != isMouseCaptured()) {
+        handleCaptureMouse(requestCapturedMouse);
+        setMouseCaptured(requestCapturedMouse);
+    }
+
     updateInputs();
 
     pollEvents();

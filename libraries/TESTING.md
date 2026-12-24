@@ -97,7 +97,7 @@ In Qt Creator: open the **`tests`** project → **Build** → **Build All** (sam
 & "C:/github/mssm_code/tests/build/Desktop_Qt_6_11_0_MinGW_64_bit-Debug/local_library/layout/tests/layout_sizebound_tests.exe"
 ```
 
-There are **two** gtest executables in the layout library (`layout_sizebound_tests`, `window_event_mask_tests`) and one each in the window, http, paths and fonts libraries (`gamepad_tests`, `http_tests`, `paths_tests`, `fonts_tests`). Running one exe reports only its own tests; **`ctest` runs all** discovered cases.
+There are **two** gtest executables in the layout library (`layout_sizebound_tests`, `window_event_mask_tests`) and one each in the window, http, paths and fonts libraries (`window_tests`, `http_tests`, `paths_tests`, `fonts_tests`). Running one exe reports only its own tests; **`ctest` runs all** discovered cases.
 
 ### Qt Creator: run all tests with `ctest`
 

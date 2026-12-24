@@ -27,6 +27,7 @@ protected:
     void lateConfigure() override {}
     bool shouldClose() const override { return false; }
     void handleToggleFullScreen() override {}
+    void handleCaptureMouse(bool) override {}
     void pollEvents() override
     {
         for (const Event& e : nextEvents) {

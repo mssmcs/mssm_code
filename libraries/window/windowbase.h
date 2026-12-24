@@ -19,6 +19,7 @@ class CoreWindow : public EventManager
     bool        isDrawing{false};
 
     bool        requestToggleFullScreen{false};
+    bool        requestCapturedMouse{false};
     int         currentWidth{100};
     int         currentHeight{100};
 
@@ -49,11 +50,16 @@ public:
 
     virtual void setCursor(CoreWindowCursor cursor) = 0;
 
+    // Hides the pointer and keeps it in the window, so that the mouse can turn a camera without
+    // stopping at an edge. Starts or ends at the next update.
+    void captureMouse(bool capture) { requestCapturedMouse = capture; }
+
 protected:
     virtual void configure();
     virtual void lateConfigure();
     virtual bool shouldClose() const = 0;
     virtual void handleToggleFullScreen() = 0;
+    virtual void handleCaptureMouse(bool capture) = 0;
     virtual void pollEvents() = 0;
     virtual bool beginDrawing(bool wasResized) = 0;
     virtual void endDrawing(bool closing) = 0;
