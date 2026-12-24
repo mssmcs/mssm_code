@@ -55,9 +55,9 @@ protected:
 
     Color at(int x, int y) const { return pixels.at(y * pixelWidth + x); }
 
-    // With 4 samples per pixel, Mesa's software GPU (llvmpipe) lets half of a pixel through
-    // on the left and top of a clip rectangle. Real GPUs don't.
-    bool clipsExactly() const { return context.description().find("llvmpipe") == std::string::npos; }
+    // With 4 samples per pixel, some versions of Mesa's software GPU (llvmpipe) let half of a
+    // pixel through on the left and top of a clip rectangle. Everything else must be exact.
+    bool mustClipExactly() const { return context.description().find("llvmpipe") == std::string::npos; }
 
     int numDrawn() const
     {
@@ -101,7 +101,7 @@ TEST_F(WebGpuCanvasTest, BlendsAndClips)
     canvas->rect({0, 0}, 100, 60, TRANSPARENT, Color(0, 0, 255, 128));
     canvas->popClip();
     finish();
-    EXPECT_EQ(at(clipsExactly() ? 9 : 8, 5), RED);
+    EXPECT_EQ(at(mustClipExactly() ? 9 : 8, 5), RED);
     EXPECT_NEAR(at(10, 5).r, 127, 1);
     EXPECT_NEAR(at(10, 5).b, 128, 1);
     EXPECT_NEAR(at(14, 50).b, 128, 1);
@@ -126,7 +126,8 @@ TEST_F(WebGpuCanvasTest, ScalesUpForHighResolutionScreens)
     canvas->popClip();
     canvas->line({50, 40}, {59, 40}, GREEN);
     finish(2);
-    EXPECT_EQ(numDrawn(), (clipsExactly() ? 40 * 10 : 41 * 11) + 10 * 4);
+    EXPECT_GE(numDrawn(), 40 * 10 + 10 * 4);
+    EXPECT_LE(numDrawn(), (mustClipExactly() ? 40 * 10 : 41 * 11) + 10 * 4);
     EXPECT_EQ(at(20, 20), RED);
     EXPECT_EQ(at(59, 29), RED);
     EXPECT_EQ(at(100, 81), GREEN);
