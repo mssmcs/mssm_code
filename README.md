@@ -262,6 +262,32 @@ A `Model` is a `box`, `sphere`, `cylinder`, `cone`, `torus` or `floor`, or `from
 
 y points up, angles are in radians, and an object that hasn't been turned faces toward negative z. See `solar_system` in the examples repo.
 
+### Model files, walls and a camera that follows
+
+`Model::load` reads glTF (`.glb` or `.gltf`) and OBJ files. Put them in the app's `assets` folder, together with any `.mtl`, `.bin` and picture files that came with them. Characters with bones stand still for now.
+
+```cpp
+Object3d player(Model::load(g, "knight.glb", 2), {0, 1, 0}); // 2 units along its longest side
+Object3d crate(Model::load(g, "crate.obj"), {3, 0.5, 0});
+
+vector<Cuboid> walls{{{0, -1, 0}, {40, 2, 40}}, crate.box()}; // the first is the ground, 2 units thick
+FollowCamera   camera;
+
+while (g.draw()) {
+    double seconds = min(g.elapsedSeconds(), 0.1);
+
+    player.velocity.y -= 25 * seconds;                    // gravity
+    bool standing = player.update(seconds, walls).bottom; // moves, but not into walls
+
+    camera.follow(player, seconds);
+    g.setCameraParams(camera);
+    crate.draw(g);
+    player.draw(g);
+}
+```
+
+`player.touches(crate)` checks for a collision, and `pushOut(ball.sphere(), wall)` says how far to move something so that it no longer overlaps. Boxes don't turn with their objects. For a wall that goes the other way, use `wallModel.turned(numbers::pi / 2)`, which turns its size too. See `gem_hunt` in the examples repo.
+
 ## New App Scaffolding
 
 Use scaffold scripts to create a new app folder from a template without inheriting

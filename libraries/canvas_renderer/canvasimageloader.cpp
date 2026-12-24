@@ -82,7 +82,7 @@ std::shared_ptr<ImageInternal> CanvasImageLoader::createImg(int width, int heigh
 std::shared_ptr<ImageInternal> CanvasImageLoader::initImg(int width, int height, Color* pixels, bool cachePixels)
 {
     std::unique_ptr<Color[]> owned{pixels};
-    return std::make_shared<CanvasImage>(backend, width, height, pixels, cachePixels, TextureFilter::Sharp);
+    return std::make_shared<CanvasImage>(backend, width, height, pixels, cachePixels, TextureFilter::Smooth);
 }
 
 void CanvasImageLoader::saveImg(std::shared_ptr<ImageInternal> img, std::string filename)

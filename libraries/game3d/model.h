@@ -10,6 +10,8 @@
 #include <concepts>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace mssm {
 
@@ -27,12 +29,13 @@ public:
 // What makes meshes and images. You never have to type this either: pass g.
 class Loader3d
 {
-    MeshLoader& meshes;
+    MeshLoader&  meshes;
+    ImageLoader& images;
     friend class Model;
 public:
     template <typename G>
-        requires std::derived_from<G, MeshLoader>
-    Loader3d(G& g) : meshes{g} {}
+        requires std::derived_from<G, MeshLoader> && std::derived_from<G, ImageLoader>
+    Loader3d(G& g) : meshes{g}, images{g} {}
 };
 
 // What something looks like. Many objects can share one, and copies are cheap:
@@ -49,10 +52,19 @@ public:
 // or an Image as its paint.
 class Model
 {
-    std::shared_ptr<const StaticMesh> mesh;
-    Vec3d                             sizeOfBox;
+    // Copies share this
+    struct Parts {
+        std::vector<std::unique_ptr<const StaticMesh>> meshes; // one for each picture
+        std::vector<Vec3f>                             corners;
+    };
+
+    std::shared_ptr<const Parts> parts;
+    double                       yaw{0};
+    Vec3d                        sizeOfBox;
 
     Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint);
+    explicit Model(std::shared_ptr<const Parts> parts, double yaw = 0);
+    static std::shared_ptr<const Parts> loadParts(Loader3d g, const std::string& file, std::optional<double> longestSide);
 public:
     static Model box(Loader3d g, Vec3d size, const Paint& paint = WHITE); // a picture is on all six sides
     static Model sphere(Loader3d g, double radius, const Paint& paint = WHITE); // a map of the world fits around it
@@ -71,10 +83,25 @@ public:
     // multiplied by the colors of the corners.
     static Model fromTriangles(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint = WHITE);
 
+    // Reads a glTF (.glb or .gltf) or OBJ file, with its colors and pictures:
+    //
+    //     Model knight = Model::load(g, "knight.glb", 1.8);
+    //
+    // The file goes in the assets folder, together with any .mtl, .bin and picture files that
+    // came with it. longestSide resizes the model. A character with bones stands still.
+    static Model load(Loader3d g, const std::string& file);
+    static Model load(Loader3d g, const std::string& file, double longestSide);
+
+    // The same model, but it faces another way when its object isn't turned. A positive yaw
+    // turns it left. Files usually have a model's front toward positive z, and load turns it
+    // to negative z. If yours still faces the wrong way, use Model::load(...).turned(pi).
+    // Use this for walls that go another way too, because it also turns the size.
+    Model turned(double yaw) const;
+
     Vec3d size() const { return sizeOfBox; } // of the box that it fits in
 
     // An Object3d is easier to draw
-    void draw(Canvas3d& g, const mat4x4& modelMatrix, const MeshLook& look = {}) const { g.drawMesh(*mesh, modelMatrix, look); }
+    void draw(Canvas3d& g, const mat4x4& modelMatrix, const MeshLook& look = {}) const;
 };
 
 } // namespace mssm

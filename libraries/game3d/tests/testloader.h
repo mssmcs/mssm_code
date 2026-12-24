@@ -1,0 +1,29 @@
+#ifndef TESTLOADER_H
+#define TESTLOADER_H
+
+#include "canvasimageloader.h"
+#include "canvasmeshloader.h"
+
+// Makes images and meshes, like Graphics3d does, but without a window
+class TestLoader : public mssm::ImageLoader, public MeshLoader
+{
+    mssm::CanvasImageLoader images;
+    mssm::CanvasMeshLoader  meshes;
+    using ImagePtr = std::shared_ptr<mssm::ImageInternal>;
+    using MeshPtr = std::shared_ptr<StaticMeshInternal>;
+public:
+    explicit TestLoader(mssm::CanvasBackend& backend) : images{backend}, meshes{backend} {}
+
+    ImagePtr loadImg(std::string file, bool cachePixels, mssm::ImageStyle style) override { return images.loadImg(file, cachePixels, style); }
+    ImagePtr createImg(int w, int h, mssm::Color c, bool cachePixels) override { return images.createImg(w, h, c, cachePixels); }
+    ImagePtr initImg(int w, int h, mssm::Color* pixels, bool cachePixels) override { return images.initImg(w, h, pixels, cachePixels); }
+    void saveImg(ImagePtr img, std::string file) override { images.saveImg(img, file); }
+    void queueForDestruction(ImagePtr img) override { images.queueForDestruction(img); }
+
+    MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles) override { return meshes.createMesh(triangles); }
+    MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles, const mssm::Image& texture) override { return meshes.createMesh(triangles, texture); }
+    MeshPtr loadMesh(const std::string& file) override { return meshes.loadMesh(file); }
+    void queueForDestruction(MeshPtr mesh) override { meshes.queueForDestruction(mesh); }
+};
+
+#endif // TESTLOADER_H

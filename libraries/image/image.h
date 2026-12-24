@@ -45,6 +45,7 @@ namespace mssm {
     public:
         virtual std::shared_ptr<ImageInternal> loadImg(std::string filename, bool cachePixels, ImageStyle style) = 0;
         virtual std::shared_ptr<ImageInternal> createImg(int width, int height, mssm::Color c, bool cachePixels) = 0;
+        // Takes ownership of the pixels, which have to come from new[]
         virtual std::shared_ptr<ImageInternal> initImg(int width, int height, Color* pixels, bool cachePixels) = 0;
         virtual void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) = 0;
         virtual void queueForDestruction(std::shared_ptr<ImageInternal> img) = 0;

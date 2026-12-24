@@ -5,6 +5,11 @@ mssm_add_gtest(game3d_tests
         modelshapes_test.cpp
         object3d_test.cpp
         orbitcamera_test.cpp
+        followcamera_test.cpp
+        shapes3d_test.cpp
+        modelfile_test.cpp
+        testloader.h
+        expectnear.h
         ${LIBRARY_ABSOLUTE_PATH}/canvas_renderer/tests/softwarebackend.h
     LINK_LIBS
         game3d

@@ -1,10 +1,9 @@
-#include "canvasimageloader.h"
-#include "canvasmeshloader.h"
 #include "canvasrenderer.h"
 #include "expectnear.h"
 #include "object3d.h"
 #include "paths.h"
 #include "softwarebackend.h"
+#include "testloader.h"
 
 #include <filesystem>
 #include <memory>
@@ -22,8 +21,7 @@ class Object3dTest : public ::testing::Test
 protected:
     fs::path assets = fs::path(Paths::executablePath()).parent_path() / "assets";
     SoftwareBackend backend;
-    CanvasImageLoader images{backend};
-    CanvasMeshLoader loader{backend};
+    TestLoader loader{backend};
     std::unique_ptr<CanvasRenderer> canvas;
 
     void SetUp() override
@@ -140,7 +138,7 @@ TEST_F(Object3dTest, CopiesShareAModel)
 
 TEST_F(Object3dTest, KeepsItsPictureAlive)
 {
-    std::optional<Image> picture{std::in_place, images, 2, 2, ORANGE};
+    std::optional<Image> picture{std::in_place, loader, 2, 2, ORANGE};
     auto texture = picture->textureIndex();
     Object3d object(Model::sphere(loader, 1, *picture));
     picture.reset();
@@ -172,4 +170,39 @@ TEST_F(Object3dTest, SaysThatASizeIsWrong)
     EXPECT_THROW(Model::cone(loader, 0, 1), std::invalid_argument);
     EXPECT_THROW(Model::torus(loader, 1, std::nan("")), std::invalid_argument);
     EXPECT_THROW(Model::floor(loader, 1, 1, WHITE, 0), std::invalid_argument);
+}
+
+TEST_F(Object3dTest, WallsStopIt)
+{
+    Object3d player(Model::box(loader, {1, 2, 1}), {0, 1, 0});
+    std::vector<Cuboid> walls{{{0, -1, 0}, {40, 2, 40}}, {{0, 1, -3}, {4, 2, 1}}};
+    player.velocity = {1, -5, -10};
+    auto stopped = player.update(0.5, walls);
+    expectNear(player.pos, {0.5, 1, -2});
+    expectNear(player.velocity, {1, 0, 0});
+    EXPECT_TRUE(stopped.bottom && stopped.front);
+}
+
+TEST_F(Object3dTest, TouchesWithItsBox)
+{
+    Object3d a(Model::box(loader, {2, 4, 6}), {1, 0, 0});
+    expectNear(a.box().center, {1, 0, 0});
+    expectNear(a.box().size, {2, 4, 6});
+    EXPECT_NEAR(a.sphere().radius, 2, 1e-6);
+    Object3d b(Model::sphere(loader, 1), {2.5, 0, 0});
+    EXPECT_NEAR(b.sphere().radius, 1, 1e-6);
+    EXPECT_TRUE(a.touches(b));
+    a.hitScale = 0.5;
+    expectNear(a.box().size, {1, 2, 3});
+    EXPECT_FALSE(a.touches(b));
+    a.scale = 2;
+    expectNear(a.box().size, {2, 4, 6});
+}
+
+TEST_F(Object3dTest, TurnedModelIsDrawnTurned)
+{
+    Object3d object(Model::box(loader, {1, 2, 3}).turned(pi / 2), {5, 0, 0});
+    expectNear(object.size(), {3, 2, 1});
+    object.draw(*canvas);
+    expectNear(inWorld(finish().at(0), 0, 0, -1), {4, 0, 0});
 }

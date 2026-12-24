@@ -13,6 +13,35 @@ void Object3d::update(double seconds)
     pos += velocity * seconds;
 }
 
+Sides3d Object3d::update(double seconds, const std::vector<Cuboid>& walls)
+{
+    Cuboid  moved = box();
+    Sides3d stopped = move(moved, velocity * seconds, walls);
+    pos = moved.center;
+
+    if (stopped.left || stopped.right) {
+        velocity.x = 0;
+    }
+    if (stopped.top || stopped.bottom) {
+        velocity.y = 0;
+    }
+    if (stopped.front || stopped.back) {
+        velocity.z = 0;
+    }
+    return stopped;
+}
+
+Sphere Object3d::sphere() const
+{
+    Vec3d s = size() * hitScale;
+    return {pos, (s.x + s.y + s.z) / 6};
+}
+
+bool Object3d::touches(const Object3d& other) const
+{
+    return mssm::touches(box(), other.box());
+}
+
 void Object3d::draw(Canvas3d& g) const
 {
     mat4x4 matrix;

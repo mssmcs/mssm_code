@@ -502,6 +502,7 @@ std::shared_ptr<mssm::ImageInternal> VulkSurfaceRenderManager::initImg(int width
     for (int i = 0; i < width*height; i++) {
         p[i] = pixels[i];
     }
+    delete [] pixels;
     addImage(img);
     return img;
 }
