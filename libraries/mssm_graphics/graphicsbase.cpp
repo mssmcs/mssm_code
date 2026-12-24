@@ -68,28 +68,33 @@ using namespace std;
 
 void mssm::SoundHost::play(Sound sound, double volume)
 {
-    sound.snd.play();
+    sound.snd.play(volume);
 }
-  // volume 0 to 1
-void mssm::SoundHost::music(const std::string& filename, double volume)
+
+void mssm::SoundHost::music(const std::string& filename)
 {
-    auto musicFile = Paths::findAsset(filename);
+    music(filename, musicVolume);
+}
+
+void mssm::SoundHost::music(const std::string& filename, double volume, bool loop)
+{
     stopMusic();
-    musicHandle = getSoundPlayer().create(musicFile);
-    musicHandle.play();
+    musicVolume = volume;
+    musicHandle = getSoundPlayer().create(Paths::findAsset(filename));
+    musicHandle.play(volume, loop);
 }
 
 void mssm::SoundHost::stopMusic()
 {
-    if (musicHandle) {
-        musicHandle = SoundHandle{};
-    }
+    musicHandle.stop();
+    musicHandle = SoundHandle{};
 }
 
-void   mssm::SoundHost::setMusicVolume(double volume){
+void mssm::SoundHost::setMusicVolume(double volume)
+{
+    musicVolume = volume;
+    musicHandle.setVolume(volume);
 }
-
-
 
 void splitRows(std::deque<std::string>& lines, const std::string& str, size_t keepLast)
 {

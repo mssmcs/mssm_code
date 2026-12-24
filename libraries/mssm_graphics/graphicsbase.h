@@ -42,12 +42,17 @@ class SoundHost {
 protected:
 
     SoundEngine soundEngine;
-    SoundHandle musicHandle{0};
+    SoundHandle musicHandle{};
+    double musicVolume{1};
 public:
-    void play(Sound sound, double volume = -1); // volume 0 to 1
-    void music(const std::string &filename, double volume = -1);
+    explicit SoundHost(SoundEngine::Output output = SoundEngine::Output::speakers) : soundEngine{output} {}
+
+    // Volumes go from 0 to 1
+    void play(Sound sound, double volume = 1);
+    void music(const std::string &filename); // repeats until stopped, at the volume used last
+    void music(const std::string &filename, double volume, bool loop = true);
     void stopMusic();
-    void setMusicVolume(double volume);
+    void setMusicVolume(double volume); // also used for the next music
 protected:
     SoundEngine &getSoundPlayer() { return soundEngine; }
     friend class Sound;
