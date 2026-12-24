@@ -25,7 +25,7 @@ Default new work: **T1 and T2**. Keep teaching examples as demos, not the primar
 Defined in [`cmake/MssmAggregateRoot.cmake`](cmake/MssmAggregateRoot.cmake):
 
 - **`MSSM_BUILD_TESTS`** (default `OFF`) — enables `enable_testing()`, includes [`MssmTest.cmake`](cmake/MssmTest.cmake), appends `googletest` and **`MSSM_TEST_LIBRARIES`** to the library build list.
-- **`MSSM_TEST_LIBRARIES`** (default `layout;http;paths;fonts;mssm_webgpu;canvas_renderer;game2d`) — libraries that expose a `tests/` subdirectory.
+- **`MSSM_TEST_LIBRARIES`** (default `layout;window;http;paths;fonts;mssm_webgpu;canvas_renderer;sound;mssm_graphics;game2d`) — libraries that expose a `tests/` subdirectory.
 
 Each library enables its tests at the bottom of its `CMakeLists.txt`:
 
@@ -97,7 +97,7 @@ In Qt Creator: open the **`tests`** project → **Build** → **Build All** (sam
 & "C:/github/mssm_code/tests/build/Desktop_Qt_6_11_0_MinGW_64_bit-Debug/local_library/layout/tests/layout_sizebound_tests.exe"
 ```
 
-There are **two** gtest executables in the layout library (`layout_sizebound_tests`, `window_event_mask_tests`) and one each in the http, paths and fonts libraries (`http_tests`, `paths_tests`, `fonts_tests`). Running one exe reports only its own tests; **`ctest` runs all** discovered cases.
+There are **two** gtest executables in the layout library (`layout_sizebound_tests`, `window_event_mask_tests`) and one each in the window, http, paths and fonts libraries (`gamepad_tests`, `http_tests`, `paths_tests`, `fonts_tests`). Running one exe reports only its own tests; **`ctest` runs all** discovered cases.
 
 ### Qt Creator: run all tests with `ctest`
 
@@ -138,7 +138,7 @@ Exact exe paths depend on kit; use the link line from the build log if the kit f
 ## Reference: layout tests
 
 - Sources: [`layout/tests/`](layout/tests/)
-- Targets: `layout_sizebound_tests` (compiles `sizebound.cpp` only), `window_event_mask_tests` (header helpers in `windowevents.h`)
+- Targets: `layout_sizebound_tests` (compiles `sizebound.cpp` only), `window_event_mask_tests` (the mouse helpers in `windowevents.h`)
 - See [`layout/ARCHITECTURE.md`](layout/ARCHITECTURE.md) for layout-specific notes.
 
 ## Reference: http tests

@@ -220,6 +220,22 @@ while (g.draw()) {
 
 `camera.toWorld(g.mousePos())` is where the mouse is in the level. See `coin_run` in the examples repo.
 
+### Game controllers
+
+Every program can read game controllers. This doesn't need `game2d`. `moveDirection` combines the arrow keys, WASD and the left stick:
+
+```cpp
+hero.velocity = 250 * moveDirection(g); // its length is at most 1, so diagonals aren't faster
+
+if (g.onKeyPress(Key::Space) || g.gamepad().onPress(PadButton::A)) {
+    // jump
+}
+
+Vec2d aim = g.gamepad(1).rightStick(); // the second controller
+```
+
+With no controller plugged in, the sticks are at 0 and no button is pressed, so there's nothing to check first. Controllers can be plugged in while the program runs.
+
 ## New App Scaffolding
 
 Use scaffold scripts to create a new app folder from a template without inheriting

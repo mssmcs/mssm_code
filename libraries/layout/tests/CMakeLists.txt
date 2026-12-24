@@ -7,11 +7,8 @@ mssm_add_gtest(layout_sizebound_tests
 mssm_add_gtest(window_event_mask_tests
     SOURCES
         event_mouse_test.cpp
-        ${LIBRARY_ABSOLUTE_PATH}/window/windowevents.cpp
-)
-
-target_include_directories(window_event_mask_tests PRIVATE
-    ${LIBRARY_ABSOLUTE_PATH}/window
+    LINK_LIBS
+        mssm_window
 )
 
 mssm_add_gtest(widgets_tests

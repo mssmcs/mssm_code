@@ -2,7 +2,11 @@
 #define WINDOWEVENTS_H
 
 #include <iostream>
+#include <string>
 #include <vector>
+
+#include "gamepad.h"
+#include "vec2d.h"
 
 
 namespace mssm {
@@ -203,9 +207,7 @@ public:
     ModKey  mods;
     int     arg;
 public:
-#ifdef VEC2D_H
     Vec2d mousePos() const { return Vec2d(x, y); }
-#endif
     bool hasCtrl() const { return static_cast<int>(mods) & static_cast<int>(ModKey::Ctrl);  }
     bool hasAlt() const { return static_cast<int>(mods) & static_cast<int>(ModKey::Alt);   }
     bool hasShift() const { return static_cast<int>(mods) & static_cast<int>(ModKey::Shift); }
@@ -296,6 +298,8 @@ public:
 
     virtual const std::vector<Event>& events() const = 0;
 
+    virtual const Gamepad& gamepad(int number = 0) const = 0; // 0 is the first game controller, and 1 the second
+
     bool   isKeyPressed(char c) const { return isKeyPressed(Key{std::isalpha(c) ? std::toupper(c) : c}); }
     bool   isKeyPressed(Key::KeyConst c) const { return isKeyPressed(Key(c)); }
 
@@ -338,6 +342,7 @@ public:
     inline int mousePosX() const override { return eventSource->mousePosX(); }
     inline int mousePosY() const override { return eventSource->mousePosY(); }
     inline const std::vector<mssm::Event> &events() const override { return eventSource->events(); }
+    inline const mssm::Gamepad& gamepad(int number = 0) const override { return eventSource->gamepad(number); }
     inline double timeMicros() const override { return eventSource->timeMicros(); }
     inline double timeSeconds() const override { return eventSource->timeSeconds(); }
     inline double timeMs() const override { return eventSource->timeMs(); }
@@ -346,6 +351,12 @@ public:
     inline double elapsedSeconds() const override  { return eventSource->elapsedSeconds(); }    
 };
 
+
+// Where the player wants to go, from the arrow keys, WASD, or the left stick or arrows of
+// the first game controller. The length is 0 to 1, so diagonals aren't faster:
+//
+//     hero.velocity = 250 * moveDirection(g);
+Vec2d moveDirection(const EventSource& g);
 
 } // namespace mssm
 

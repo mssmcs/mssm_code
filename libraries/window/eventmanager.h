@@ -70,6 +70,7 @@ private:
     int currMouseY{0};
 
     std::vector<Event> _events;
+    Gamepads           gamepads;
 public:
     EventManager();
     virtual ~EventManager() = default;
@@ -92,9 +93,12 @@ public:
     int    getWheelDelta() const override { return wheelDelta; }
 
     const std::vector<Event>& events() const override ;
+
+    const Gamepad& gamepad(int number = 0) const override { return gamepads.get(number); }
 protected:
     void postEvent(int x, int y, EvtType evtType, ModKey mods, int arg) override;
     void updateInputs();
+    void updateGamepads(const std::vector<GamepadState>& devices) { gamepads.update(devices); } // once per frame
 private:
     void resetKeyChangeIdx();
     void updateKeyChangeIdx(int idx);
