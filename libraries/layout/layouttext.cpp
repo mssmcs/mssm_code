@@ -66,12 +66,7 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
         if (hasKeyFocus()) {
             readVariable();
             if (key.key.isPrintableAscii()) {
-                editBox.addChar(static_cast<char>(key.key.keyCode()), key.hasShift());
-                if (variable) {
-                    *variable = editBox.getText();
-                }
-                context->setNeedsPaint();
-                return EvtRes::consumed;
+                return EvtRes::consumed; // the character comes separately
             }
             else {
                 switch (key.key) {
@@ -100,6 +95,18 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
                     *variable = editBox.getText();
                 }
             }
+        }
+        break;
+    case KeyEvt::Action::type:
+        // The text is one byte per character, so it can only hold ASCII
+        if (hasKeyFocus() && key.character >= 32 && key.character <= 126) {
+            readVariable();
+            editBox.addChar(static_cast<char>(key.character));
+            if (variable) {
+                *variable = editBox.getText();
+            }
+            context->setNeedsPaint();
+            return EvtRes::consumed;
         }
         break;
     case KeyEvt::Action::release:

@@ -18,7 +18,6 @@ public:
         , selectionDelta{0}
     {}
     void addChar(char c);
-    void addChar(char c, bool shift);
 
     void moveCursor(int delta, bool extendSelection);
     void clearSelection() { selectionDelta = 0; }

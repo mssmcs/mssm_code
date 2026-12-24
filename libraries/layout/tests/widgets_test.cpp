@@ -98,6 +98,12 @@ protected:
     static Event wheel(Vec2d p, int delta) { return {EvtType::MouseWheel, int(p.x), int(p.y), ModKey::None, delta}; }
     static Event key(Key k, ModKey mods = ModKey::None) { return {EvtType::KeyPress, 0, 0, mods, int(k)}; }
 
+    // What a window sends when the user types a character with this key
+    static std::vector<Event> type(Key k, char character)
+    {
+        return {key(k), {EvtType::TextInput, 0, 0, ModKey::None, character}};
+    }
+
     void click(Widgets& ui, Vec2d pos)
     {
         frame(ui, {press(pos)});
@@ -191,21 +197,33 @@ TEST_F(WidgetsTest, TextBoxAndVariableFollowEachOther)
     std::string name = "Al";
     Widgets ui(*g, Corner::topLeft, VStack{TextBox{"Name", &name}});
     frame(ui);
-    frame(ui, {key('B')});
+    frame(ui, type('B', 'b'));
     EXPECT_EQ(name, "Al"); // nobody clicked on it yet
     EXPECT_FALSE(ui.usesKeyboard());
 
     click(ui, belowCaption + Vec2d{100, 0});
     EXPECT_TRUE(ui.usesKeyboard());
-    frame(ui, {key('B', ModKey::Shift), key('C')});
-    EXPECT_EQ(name, "AlBc");
+    frame(ui, type('B', 'B'));
+    frame(ui, type('1', '!'));
+    EXPECT_EQ(name, "AlB!");
     frame(ui, {key(Key::Backspace)});
     EXPECT_EQ(name, "AlB");
 
     name = ""; // the program changes it
     frame(ui);
-    frame(ui, {key('X')});
+    frame(ui, type('X', 'x'));
     EXPECT_EQ(name, "x");
+}
+
+TEST_F(WidgetsTest, TextBoxIgnoresCharactersItCannotHold)
+{
+    std::string name = "Al";
+    Widgets ui(*g, Corner::topLeft, VStack{TextBox{"Name", &name}});
+    frame(ui);
+    click(ui, belowCaption);
+    frame(ui, {{EvtType::TextInput, 0, 0, ModKey::None, 0xE9}}); // e with an accent
+    frame(ui, {{EvtType::TextInput, 0, 0, ModKey::None, 27}});
+    EXPECT_EQ(name, "Al");
 }
 
 TEST_F(WidgetsTest, EnterOrAClickElsewhereEndsTyping)

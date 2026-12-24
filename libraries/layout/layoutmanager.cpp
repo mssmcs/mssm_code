@@ -106,6 +106,14 @@ void LayoutManager::propagateEvents(const PropertyBag &parentProps, double elaps
             propagateKey(parentProps, screenRect, keyEvt);
             sent = true;
             break;
+        case mssm::EvtType::TextInput:
+            keyEvt.action = KeyEvt::Action::type;
+            keyEvt.key = mssm::Key::None;
+            keyEvt.character = e.arg;
+            keyEvt.mods = e.mods;
+            propagateKey(parentProps, screenRect, keyEvt);
+            sent = true;
+            break;
         case mssm::EvtType::MusicEvent:
             break;
         case mssm::EvtType::WindowResize:

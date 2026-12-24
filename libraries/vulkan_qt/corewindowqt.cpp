@@ -152,6 +152,18 @@ mssm::Key toMssmKey(Qt::Key qtKey)
     }
 }
 
+// The characters that a key press types, which depend on shift and the keyboard layout
+static void postTextInput(mssm::WindowEventSink& window, const QKeyEvent& keyEvent)
+{
+    const auto pos = QCursor::pos();
+    const auto characters = keyEvent.text().toUcs4();
+    for (auto character : characters) {
+        if (character >= 32 && character != 127) { // not a control character, such as Enter
+            window.postEvent(pos.x(), pos.y(), mssm::EvtType::TextInput, toMssmModKey(keyEvent.modifiers()), static_cast<int>(character));
+        }
+    }
+}
+
 bool CoreWindowQt::event(QEvent *event)
 {
     switch (event->type()) {
@@ -194,10 +206,12 @@ bool CoreWindowQt::event(QEvent *event)
             QKeyEvent *keyEvent = static_cast<QKeyEvent*>(event);
             auto combo = keyEvent->keyCombination();
             if (toMssmKey(combo.key()) == mssm::Key::None) {
+                postTextInput(*this, *keyEvent);
                 return false;
             }
             auto pos = QCursor::pos();
             this->postEvent(pos.x(), pos.y(), mssm::EvtType::KeyPress, toMssmModKey(keyEvent->modifiers()), toMssmKey(combo.key()));
+            postTextInput(*this, *keyEvent);
         }
         return true;
     case QEvent::KeyRelease:
@@ -335,10 +349,12 @@ bool CoreWindowQtWidget::event(QEvent *event)
         QKeyEvent *keyEvent = static_cast<QKeyEvent*>(event);
         auto combo = keyEvent->keyCombination();
         if (toMssmKey(combo.key()) == mssm::Key::None) {
+            postTextInput(*this, *keyEvent);
             return false;
         }
         auto pos = QCursor::pos();
         this->postEvent(pos.x(), pos.y(), mssm::EvtType::KeyPress, toMssmModKey(keyEvent->modifiers()), toMssmKey(combo.key()));
+        postTextInput(*this, *keyEvent);
     }
     break;
     case QEvent::KeyRelease:

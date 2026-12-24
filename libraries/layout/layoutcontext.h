@@ -43,10 +43,12 @@ public:
     enum class Action {
         press,
         repeat,
-        release
+        release,
+        type // a character was typed. This comes after the press or repeat of its key
     };
     Action action{};
     mssm::Key key{mssm::Key::None};
+    int character{0}; // only for type (Unicode)
     mssm::ModKey  mods;
     Vec2d pos;
     bool insideElement{false};

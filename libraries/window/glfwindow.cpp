@@ -72,6 +72,7 @@ std::ostream& operator<<(std::ostream& os, const Event& evt)
     case EvtType::MouseWheel:   os << "MouseWheel  "; break;
     case EvtType::MusicEvent:   os << "MusicEvent  "; break;
     case EvtType::WindowResize: os << "WindowResize"; break;
+    case EvtType::TextInput:    os << "TextInput   "; break;
     }
 
     os << " x: " << setw(5) << evt.x << " y: " << setw(5) << evt.y << " arg: " << evt.arg;
@@ -200,6 +201,12 @@ void key(GLFWwindow* window, int key, int /*scancode*/, int action, int mods)
         g->postEvent(g->currMousePosX(), g->currMousePosY(), EvtType::KeyRepeat, cvtMods(mods), key);
         break;
     }
+}
+
+void characterCallback(GLFWwindow* window, unsigned int codepoint)
+{
+    WindowEventSink* g = reinterpret_cast<WindowEventSink*>(glfwGetWindowUserPointer(window));
+    g->postEvent(g->currMousePosX(), g->currMousePosY(), EvtType::TextInput, cvtMods(g_CurrentMods), static_cast<int>(codepoint));
 }
 
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
@@ -351,6 +358,7 @@ GLFWwindow *buildWindow(WindowEventSink* owner, int width, int height, string ti
     glfwSetWindowUserPointer(window, owner);
 
     glfwSetKeyCallback(window, key);
+    glfwSetCharCallback(window, characterCallback);
     glfwSetMouseButtonCallback(window, mouseButtonCallback);
     glfwSetCursorPosCallback(window, mousePosCallback);
     glfwSetScrollCallback(window, scrollWheelCallback);

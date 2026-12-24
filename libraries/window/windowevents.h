@@ -173,7 +173,8 @@ enum class EvtType
     KeyRepeat,    // arg = key
     KeyRelease,   // arg = key
     MusicEvent,   // arg:  0 = stopped,  1 = playing,  2 = paused
-    WindowResize  // x and y => width and height.  arg = 0 windowed  arg = 1 fullscreen
+    WindowResize, // x and y => width and height.  arg = 0 windowed  arg = 1 fullscreen
+    TextInput     // arg = character typed (Unicode). Unlike a key, it depends on shift and the keyboard layout
 };
 
 enum class ModKey
