@@ -55,7 +55,7 @@ std::vector<Vec2d> shifted(std::span<const Vec2d> points)
 
 CanvasRenderer::CanvasRenderer(CanvasBackend& backend)
     : backend{backend},
-      fontAtlas{backend.createTexture(TextRenderer::AtlasSize, TextRenderer::AtlasSize, TextureFormat::Alpha)},
+      fontAtlas{backend.createTexture(TextRenderer::AtlasSize, TextRenderer::AtlasSize, TextureFormat::Alpha, TextureFilter::Smooth)},
       textRenderer{
           [this](int x, int y, int width, int height, const unsigned char* atlas) {
               this->backend.updateTexture(fontAtlas, {x, y, width, height},

@@ -93,7 +93,7 @@ public:
     double textWidth(const FontInfo& sizeAndFace, const std::string& str) override;
     std::vector<double> getCharacterXOffsets(const FontInfo& sizeAndFace, double startX, const std::string& text) override;
 
-    // An image's textureIndex() must be the back end's TextureId for it
+    // Images must come from a CanvasImageLoader with the same back end
     void image(Vec2d pos, const Image& img, double alpha = 1.0) override;
     void image(Vec2d pos, const Image& img, Vec2d src, int srcw, int srch, double alpha = 1.0) override;
     void image(Vec2d pos, double w, double h, const Image& img, double alpha = 1.0) override;

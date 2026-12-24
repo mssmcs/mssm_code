@@ -2,6 +2,7 @@ mssm_add_gtest(canvas_renderer_tests
     SERIAL
     SOURCES
         canvasrenderer_test.cpp
+        canvasimageloader_test.cpp
         softwarebackend.h
     LINK_LIBS
         canvas_renderer

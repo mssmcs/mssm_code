@@ -64,7 +64,7 @@ protected:
     Image makeImage()
     {
         const Color pixels[] = {RED, GREEN, BLUE, WHITE};
-        auto id = backend.createTexture(2, 2, TextureFormat::RGBA);
+        auto id = backend.createTexture(2, 2, TextureFormat::RGBA, TextureFilter::Sharp);
         backend.updateTexture(id, {0, 0, 2, 2}, pixels, 8);
         Image image(loader);
         image.img = std::make_shared<TestImage>(id, 2, 2);
