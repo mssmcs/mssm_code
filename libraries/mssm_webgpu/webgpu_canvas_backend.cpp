@@ -12,7 +12,9 @@ namespace {
 
 constexpr uint32_t NumSamples = 4;
 
-const char* const ShaderCode = R"(
+constexpr WGPUTextureFormat DepthFormat = WGPUTextureFormat_Depth32Float;
+
+const char* const ShaderCode2d = R"(
 @group(0) @binding(0) var<uniform> canvasSize: vec2f;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var textureSampler: sampler;
@@ -41,6 +43,98 @@ fn alphaMain(vertex: Vertex) -> @location(0) vec4f {
 }
 )";
 
+const char* const ShaderCode3d = R"(
+struct Settings {
+    viewProjection: mat4x4f,
+    model: mat4x4f,
+    cameraPosition: vec3f,
+    lightPosition: vec3f,
+    lightColor: vec3f,
+}
+
+@group(0) @binding(0) var<uniform> settings: Settings;
+@group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var textureSampler: sampler;
+
+struct Vertex {
+    @builtin(position) position: vec4f,
+    @location(0) worldPosition: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) color: vec4f,
+}
+
+// Returns zero for a vector with no direction, instead of dividing by zero
+fn direction(v: vec3f) -> vec3f {
+    return v / max(length(v), 1e-15);
+}
+
+struct VertexInput {
+    @location(0) position: vec3f,
+    @location(1) normal: vec3f,
+    @location(2) uv: vec2f,
+    @location(3) color: vec4f,
+}
+
+fn transform(input: VertexInput) -> Vertex {
+    let model = settings.model;
+    let worldPosition = model * vec4f(input.position, 1.0);
+
+    // This keeps normals at a right angle to the surface when the model is stretched. It is
+    // the inverse transpose of the model matrix, times its determinant.
+    let x = model[0].xyz;
+    let y = model[1].xyz;
+    let z = model[2].xyz;
+    let normalMatrix = mat3x3f(cross(y, z), cross(z, x), cross(x, y));
+    let mirrored = dot(x, cross(y, z)) < 0.0;
+    let worldNormal = direction(normalMatrix * input.normal) * select(1.0, -1.0, mirrored);
+
+    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, input.color);
+}
+
+@vertex
+fn vertexMain(input: VertexInput) -> Vertex {
+    return transform(input);
+}
+
+@fragment
+fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
+    let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
+    let normal = direction(vertex.normal);
+    let toLight = direction(settings.lightPosition - vertex.worldPosition);
+    let toCamera = direction(settings.cameraPosition - vertex.worldPosition);
+
+    let ambient = 0.1;
+    let diffuse = 0.7 * max(dot(normal, toLight), 0.0);
+    let shine = pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0);
+    return vec4f(color.rgb * settings.lightColor * (ambient + diffuse + shine), color.a);
+}
+
+// Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on
+@vertex
+fn lineVertexMain(input: VertexInput) -> Vertex {
+    var vertex = transform(input);
+    vertex.position.z -= 1e-6 * vertex.position.w;
+    return vertex;
+}
+
+@fragment
+fn lineMain(vertex: Vertex) -> @location(0) vec4f {
+    return vertex.color;
+}
+)";
+
+// The same as Settings in the shader. WebGPU puts each vec3f at a multiple of 16 bytes, and
+// each draw's settings at a multiple of 256.
+struct alignas(256) Settings3d {
+    mat4x4 viewProjection;
+    mat4x4 model;
+    alignas(16) float cameraPosition[3];
+    alignas(16) float lightPosition[3];
+    alignas(16) float lightColor[3];
+};
+constexpr uint64_t SettingsSize = offsetof(Settings3d, lightColor) + 16;
+
 WGPUStringView view(const char* text)
 {
     return {text, WGPU_STRLEN};
@@ -65,6 +159,12 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     samplerDesc.magFilter = WGPUFilterMode_Nearest;
     samplerDesc.minFilter = WGPUFilterMode_Nearest;
     sharpSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
+
+    samplerDesc.magFilter = WGPUFilterMode_Linear;
+    samplerDesc.minFilter = WGPUFilterMode_Linear;
+    samplerDesc.addressModeU = WGPUAddressMode_Repeat;
+    samplerDesc.addressModeV = WGPUAddressMode_Repeat;
+    repeatingSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
 
     WGPUBindGroupLayoutEntry frameEntry{};
     frameEntry.binding = 0;
@@ -91,17 +191,10 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
     pipelineLayoutDesc.bindGroupLayoutCount = 2;
     pipelineLayoutDesc.bindGroupLayouts = layouts;
-    WebGpuPipelineLayout pipelineLayout{wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc)};
+    layout2d.reset(wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc));
 
-    WGPUShaderSourceWGSL source{};
-    source.chain.sType = WGPUSType_ShaderSourceWGSL;
-    source.code = view(ShaderCode);
-    WGPUShaderModuleDescriptor shaderDesc{};
-    shaderDesc.nextInChain = &source.chain;
-    WebGpuShader shader{wgpuDeviceCreateShaderModule(device, &shaderDesc)};
-
-    colorPipeline = createPipeline(shader.get(), pipelineLayout.get(), "colorMain");
-    alphaPipeline = createPipeline(shader.get(), pipelineLayout.get(), "alphaMain");
+    shader2d = createShader(ShaderCode2d);
+    pipelines2d = createPipelines2d(false);
 
     WGPUBufferDescriptor sizeDesc{};
     sizeDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
@@ -122,7 +215,67 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     updateTexture(white, {0, 0, 1, 1}, &WHITE, sizeof(Color));
 }
 
-WebGpuPipeline WebGpuCanvasBackend::createPipeline(WGPUShaderModule shader, WGPUPipelineLayout layout, const char* fragmentFunction)
+WebGpuShader WebGpuCanvasBackend::createShader(const char* code)
+{
+    WGPUShaderSourceWGSL source{};
+    source.chain.sType = WGPUSType_ShaderSourceWGSL;
+    source.code = view(code);
+    WGPUShaderModuleDescriptor descriptor{};
+    descriptor.nextInChain = &source.chain;
+    return WebGpuShader{wgpuDeviceCreateShaderModule(context.getDevice(), &descriptor)};
+}
+
+WebGpuPipeline WebGpuCanvasBackend::createPipeline(const WGPUVertexBufferLayout& vertices, WGPUShaderModule shader,
+                                                   WGPUPipelineLayout layout, const char* fragmentFunction,
+                                                   WGPUPrimitiveTopology topology, bool hasDepth, bool is3d)
+{
+    WGPUBlendState blend{};
+    blend.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha};
+    blend.alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha};
+
+    WGPUColorTargetState colorTarget{};
+    colorTarget.format = targetFormat;
+    colorTarget.blend = &blend;
+    colorTarget.writeMask = WGPUColorWriteMask_All;
+
+    WGPUFragmentState fragment{};
+    fragment.module = shader;
+    fragment.entryPoint = view(fragmentFunction);
+    fragment.targetCount = 1;
+    fragment.targets = &colorTarget;
+
+    // 2D shapes go on top of everything before them, and don't hide anything after them
+    WGPUDepthStencilState depthState{};
+    depthState.format = DepthFormat;
+    depthState.depthWriteEnabled = is3d ? WGPUOptionalBool_True : WGPUOptionalBool_False;
+    depthState.depthCompare = is3d ? WGPUCompareFunction_LessEqual : WGPUCompareFunction_Always;
+    depthState.stencilFront = {WGPUCompareFunction_Always, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep};
+    depthState.stencilBack = depthState.stencilFront;
+
+    bool isLines = topology == WGPUPrimitiveTopology_LineList;
+
+    WGPURenderPipelineDescriptor descriptor{};
+    descriptor.layout = layout;
+    descriptor.vertex.module = shader;
+    descriptor.vertex.entryPoint = view(isLines ? "lineVertexMain" : "vertexMain");
+    descriptor.vertex.bufferCount = 1;
+    descriptor.vertex.buffers = &vertices;
+    descriptor.primitive.topology = topology;
+    descriptor.primitive.frontFace = WGPUFrontFace_CCW;
+    descriptor.primitive.cullMode = is3d && !isLines ? WGPUCullMode_Back : WGPUCullMode_None;
+    descriptor.depthStencil = hasDepth ? &depthState : nullptr;
+    descriptor.multisample.count = NumSamples;
+    descriptor.multisample.mask = 0xFFFFFFFF;
+    descriptor.fragment = &fragment;
+
+    WebGpuPipeline pipeline{wgpuDeviceCreateRenderPipeline(context.getDevice(), &descriptor)};
+    if (!pipeline) {
+        throw std::runtime_error("WebGPU: could not set up drawing");
+    }
+    return pipeline;
+}
+
+WebGpuCanvasBackend::Pipelines2d WebGpuCanvasBackend::createPipelines2d(bool hasDepth)
 {
     static_assert(sizeof(Color) == 4, "the shader reads a color as 4 bytes");
 
@@ -143,39 +296,62 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(WGPUShaderModule shader, WGPU
     vertices.attributeCount = 3;
     vertices.attributes = attributes;
 
-    WGPUBlendState blend{};
-    blend.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha};
-    blend.alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha};
+    auto create = [&](const char* fragmentFunction) {
+        return createPipeline(vertices, shader2d.get(), layout2d.get(), fragmentFunction,
+                              WGPUPrimitiveTopology_TriangleList, hasDepth, false);
+    };
+    return {create("colorMain"), create("alphaMain")};
+}
 
-    WGPUColorTargetState colorTarget{};
-    colorTarget.format = targetFormat;
-    colorTarget.blend = &blend;
-    colorTarget.writeMask = WGPUColorWriteMask_All;
-
-    WGPUFragmentState fragment{};
-    fragment.module = shader;
-    fragment.entryPoint = view(fragmentFunction);
-    fragment.targetCount = 1;
-    fragment.targets = &colorTarget;
-
-    WGPURenderPipelineDescriptor descriptor{};
-    descriptor.layout = layout;
-    descriptor.vertex.module = shader;
-    descriptor.vertex.entryPoint = view("vertexMain");
-    descriptor.vertex.bufferCount = 1;
-    descriptor.vertex.buffers = &vertices;
-    descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-    descriptor.primitive.frontFace = WGPUFrontFace_CCW;
-    descriptor.primitive.cullMode = WGPUCullMode_None;
-    descriptor.multisample.count = NumSamples;
-    descriptor.multisample.mask = 0xFFFFFFFF;
-    descriptor.fragment = &fragment;
-
-    WebGpuPipeline pipeline{wgpuDeviceCreateRenderPipeline(context.getDevice(), &descriptor)};
-    if (!pipeline) {
-        throw std::runtime_error("WebGPU: could not set up drawing");
+void WebGpuCanvasBackend::prepare3d()
+{
+    if (trianglePipeline) {
+        return;
     }
-    return pipeline;
+    WGPUDevice device = context.getDevice();
+
+    pipelines2dWithDepth = createPipelines2d(true);
+
+    WGPUBindGroupLayoutEntry settingsEntry{};
+    settingsEntry.binding = 0;
+    settingsEntry.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    settingsEntry.buffer.type = WGPUBufferBindingType_Uniform;
+    settingsEntry.buffer.hasDynamicOffset = true;
+    settingsEntry.buffer.minBindingSize = SettingsSize;
+    WGPUBindGroupLayoutDescriptor layoutDesc{};
+    layoutDesc.entryCount = 1;
+    layoutDesc.entries = &settingsEntry;
+    settingsLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
+
+    const WGPUBindGroupLayout layouts[] = {settingsLayout.get(), textureLayout.get()};
+    WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
+    pipelineLayoutDesc.bindGroupLayoutCount = 2;
+    pipelineLayoutDesc.bindGroupLayouts = layouts;
+    WebGpuPipelineLayout layout{wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc)};
+
+    WGPUVertexAttribute attributes[4]{};
+    attributes[0].format = WGPUVertexFormat_Float32x3;
+    attributes[0].offset = offsetof(Vertex3dUV, pos);
+    attributes[0].shaderLocation = 0;
+    attributes[1].format = WGPUVertexFormat_Float32x3;
+    attributes[1].offset = offsetof(Vertex3dUV, normal);
+    attributes[1].shaderLocation = 1;
+    attributes[2].format = WGPUVertexFormat_Float32x2;
+    attributes[2].offset = offsetof(Vertex3dUV, uv);
+    attributes[2].shaderLocation = 2;
+    attributes[3].format = WGPUVertexFormat_Float32x4;
+    attributes[3].offset = offsetof(Vertex3dUV, color);
+    attributes[3].shaderLocation = 3;
+
+    WGPUVertexBufferLayout vertices{};
+    vertices.stepMode = WGPUVertexStepMode_Vertex;
+    vertices.arrayStride = sizeof(Vertex3dUV);
+    vertices.attributeCount = 4;
+    vertices.attributes = attributes;
+
+    WebGpuShader shader = createShader(ShaderCode3d);
+    linePipeline = createPipeline(vertices, shader.get(), layout.get(), "lineMain", WGPUPrimitiveTopology_LineList, true, true);
+    trianglePipeline = createPipeline(vertices, shader.get(), layout.get(), "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
 }
 
 void WebGpuCanvasBackend::setTarget(WGPUTextureView view, uint32_t width, uint32_t height)
@@ -183,6 +359,20 @@ void WebGpuCanvasBackend::setTarget(WGPUTextureView view, uint32_t width, uint32
     target = view;
     targetWidth = width;
     targetHeight = height;
+}
+
+WebGpuBindGroup WebGpuCanvasBackend::createTextureBindGroup(WGPUTextureView view, WGPUSampler sampler)
+{
+    WGPUBindGroupEntry entries[2]{};
+    entries[0].binding = 0;
+    entries[0].textureView = view;
+    entries[1].binding = 1;
+    entries[1].sampler = sampler;
+    WGPUBindGroupDescriptor descriptor{};
+    descriptor.layout = textureLayout.get();
+    descriptor.entryCount = 2;
+    descriptor.entries = entries;
+    return WebGpuBindGroup{wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor)};
 }
 
 TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureFormat format, TextureFilter filter)
@@ -207,16 +397,10 @@ TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureForma
     texture.texture.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
     WebGpuTextureView textureView{wgpuTextureCreateView(texture.texture.get(), nullptr)};
 
-    WGPUBindGroupEntry entries[2]{};
-    entries[0].binding = 0;
-    entries[0].textureView = textureView.get();
-    entries[1].binding = 1;
-    entries[1].sampler = filter == TextureFilter::Smooth ? smoothSampler.get() : sharpSampler.get();
-    WGPUBindGroupDescriptor groupDesc{};
-    groupDesc.layout = textureLayout.get();
-    groupDesc.entryCount = 2;
-    groupDesc.entries = entries;
-    texture.bindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &groupDesc));
+    texture.bindGroup = createTextureBindGroup(textureView.get(), filter == TextureFilter::Smooth ? smoothSampler.get() : sharpSampler.get());
+    if (format == TextureFormat::RGBA) {
+        texture.repeatingBindGroup = createTextureBindGroup(textureView.get(), repeatingSampler.get());
+    }
 
     textures.emplace(nextTextureId, std::move(texture));
     return nextTextureId++;
@@ -247,63 +431,186 @@ void WebGpuCanvasBackend::destroyTexture(TextureId texture)
     textures.erase(texture);
 }
 
+WebGpuBuffer WebGpuCanvasBackend::createBuffer(WGPUBufferUsage usage, const void* data, uint64_t numBytes)
+{
+    WGPULimits limits{};
+    wgpuDeviceGetLimits(context.getDevice(), &limits);
+    if (numBytes > limits.maxBufferSize) {
+        throw std::runtime_error("WebGPU: a mesh is too large for this GPU");
+    }
+    WGPUBufferDescriptor descriptor{};
+    descriptor.usage = usage | WGPUBufferUsage_CopyDst;
+    descriptor.size = numBytes;
+    WebGpuBuffer buffer{wgpuDeviceCreateBuffer(context.getDevice(), &descriptor)};
+    wgpuQueueWriteBuffer(context.getQueue(), buffer.get(), 0, data, numBytes);
+    return buffer;
+}
+
+MeshId WebGpuCanvasBackend::createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
+{
+    Mesh mesh;
+    mesh.vertices = createBuffer(WGPUBufferUsage_Vertex, vertices.data(), vertices.size() * sizeof(Vertex3dUV));
+    mesh.indices = createBuffer(WGPUBufferUsage_Index, indices.data(), indices.size() * sizeof(uint32_t));
+    mesh.indexCount = static_cast<uint32_t>(indices.size());
+    meshes.emplace(nextMeshId, std::move(mesh));
+    return nextMeshId++;
+}
+
+void WebGpuCanvasBackend::destroyMesh(MeshId mesh)
+{
+    meshes.erase(mesh);
+}
+
+// ------------------------------------------------------------- each frame
+
+WebGpuTexture WebGpuCanvasBackend::createTarget(WGPUTextureFormat format)
+{
+    WGPUTextureDescriptor descriptor{};
+    descriptor.usage = WGPUTextureUsage_RenderAttachment;
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {targetWidth, targetHeight, 1};
+    descriptor.format = format;
+    descriptor.mipLevelCount = 1;
+    descriptor.sampleCount = NumSamples;
+    return WebGpuTexture{wgpuDeviceCreateTexture(context.getDevice(), &descriptor)};
+}
+
 void WebGpuCanvasBackend::createSamples()
 {
     if (samples && samplesWidth == targetWidth && samplesHeight == targetHeight) {
         return;
     }
-    WGPUTextureDescriptor descriptor{};
-    descriptor.usage = WGPUTextureUsage_RenderAttachment;
-    descriptor.dimension = WGPUTextureDimension_2D;
-    descriptor.size = {targetWidth, targetHeight, 1};
-    descriptor.format = targetFormat;
-    descriptor.mipLevelCount = 1;
-    descriptor.sampleCount = NumSamples;
-    samples.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
+    samples = createTarget(targetFormat);
     samplesView.reset(wgpuTextureCreateView(samples.get(), nullptr));
     samplesWidth = targetWidth;
     samplesHeight = targetHeight;
 }
 
-void WebGpuCanvasBackend::uploadVertices(const std::vector<CanvasVertex>& vertices)
+void WebGpuCanvasBackend::createDepth()
 {
-    uint64_t numBytes = vertices.size() * sizeof(CanvasVertex);
-    if (numBytes == 0) {
+    if (depth && depthWidth == targetWidth && depthHeight == targetHeight) {
         return;
     }
-    if (numBytes > vertexBufferSize) {
-        // Leave room to grow, so this doesn't happen every frame
-        WGPUBufferDescriptor descriptor{};
-        descriptor.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-        descriptor.size = std::max<uint64_t>(numBytes * 2, 1000 * sizeof(CanvasVertex));
-        vertexBuffer.reset(wgpuDeviceCreateBuffer(context.getDevice(), &descriptor));
-        vertexBufferSize = descriptor.size;
-    }
-    wgpuQueueWriteBuffer(context.getQueue(), vertexBuffer.get(), 0, vertices.data(), numBytes);
+    depth = createTarget(DepthFormat);
+    depthView.reset(wgpuTextureCreateView(depth.get(), nullptr));
+    depthWidth = targetWidth;
+    depthHeight = targetHeight;
 }
 
-void WebGpuCanvasBackend::drawTriangles(WGPURenderPassEncoder pass, const CanvasFrame& frame)
+bool WebGpuCanvasBackend::upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes)
+{
+    if (numBytes == 0) {
+        return false;
+    }
+    bool mustGrow = numBytes > buffer.size;
+    if (mustGrow) {
+        // Leave room to grow, so this doesn't happen every frame
+        WGPUBufferDescriptor descriptor{};
+        descriptor.usage = usage | WGPUBufferUsage_CopyDst;
+        descriptor.size = std::max<uint64_t>(numBytes * 2, 20000);
+        buffer.buffer.reset(wgpuDeviceCreateBuffer(context.getDevice(), &descriptor));
+        buffer.size = descriptor.size;
+    }
+    wgpuQueueWriteBuffer(context.getQueue(), buffer.buffer.get(), 0, data, numBytes);
+    return mustGrow;
+}
+
+void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
+{
+    upload(vertexBuffer3d, WGPUBufferUsage_Vertex, frame.vertices3d.data(), frame.vertices3d.size() * sizeof(Vertex3dUV));
+
+    std::vector<Settings3d> settings(frame.draws3d.size());
+    for (size_t i = 0; i < settings.size(); i++) {
+        auto& draw = frame.draws3d[i];
+        auto& s = settings[i];
+        mat4x4_dup(s.viewProjection, draw.viewProjection);
+        mat4x4_dup(s.model, draw.model);
+        auto copy = [](float (&to)[3], const Vec3f& from) {
+            to[0] = from.x;
+            to[1] = from.y;
+            to[2] = from.z;
+        };
+        copy(s.cameraPosition, draw.cameraPosition);
+        copy(s.lightPosition, draw.lightPosition);
+        copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
+    }
+
+    bool isNew = upload(settingsBuffer, WGPUBufferUsage_Uniform, settings.data(), settings.size() * sizeof(Settings3d));
+    if (isNew) {
+        WGPUBindGroupEntry entry{};
+        entry.binding = 0;
+        entry.buffer = settingsBuffer.buffer.get();
+        entry.size = SettingsSize;
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.layout = settingsLayout.get();
+        descriptor.entryCount = 1;
+        descriptor.entries = &entry;
+        settingsBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
+    }
+}
+
+WebGpuCanvasBackend::PixelRect WebGpuCanvasBackend::toPixels(const CanvasRect& rect, const CanvasFrame& frame) const
 {
     // Pixels per canvas unit
     double scaleX = static_cast<double>(targetWidth) / frame.width;
     double scaleY = static_cast<double>(targetHeight) / frame.height;
 
-    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
+    auto left = static_cast<uint32_t>(std::lround(rect.x * scaleX));
+    auto top = static_cast<uint32_t>(std::lround(rect.y * scaleY));
+    auto right = static_cast<uint32_t>(std::lround((rect.x + rect.width) * scaleX));
+    auto bottom = static_cast<uint32_t>(std::lround((rect.y + rect.height) * scaleY));
+    return {left, top, right - left, bottom - top};
+}
+
+void WebGpuCanvasBackend::draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw)
+{
+    auto& pipelines = frame.draws3d.empty() ? pipelines2d : pipelines2dWithDepth;
+    auto& texture = textures.at(draw.texture == NoTexture ? white : draw.texture);
+    auto clip = toPixels(draw.clip, frame);
+
+    wgpuRenderPassEncoderSetPipeline(pass, texture.format == TextureFormat::Alpha ? pipelines.alpha.get() : pipelines.color.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, frameBindGroup.get(), 0, nullptr);
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.bindGroup.get(), 0, nullptr);
+    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.buffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
+    wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
+    wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
+}
 
-    for (auto& draw : frame.draws) {
-        auto& texture = textures.at(draw.texture == NoTexture ? white : draw.texture);
-        bool isAlpha = texture.format == TextureFormat::Alpha;
-        wgpuRenderPassEncoderSetPipeline(pass, isAlpha ? alphaPipeline.get() : colorPipeline.get());
-        wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.bindGroup.get(), 0, nullptr);
+void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index)
+{
+    auto& draw = frame.draws3d[index];
+    auto& texture = textures.at(draw.texture == NoTexture ? white : draw.texture);
+    auto clip = toPixels(draw.clip, frame);
+    auto settingsOffset = static_cast<uint32_t>(index * sizeof(Settings3d));
 
-        auto left = static_cast<uint32_t>(std::lround(draw.clip.x * scaleX));
-        auto top = static_cast<uint32_t>(std::lround(draw.clip.y * scaleY));
-        auto right = static_cast<uint32_t>(std::lround((draw.clip.x + draw.clip.width) * scaleX));
-        auto bottom = static_cast<uint32_t>(std::lround((draw.clip.y + draw.clip.height) * scaleY));
-        wgpuRenderPassEncoderSetScissorRect(pass, left, top, right - left, bottom - top);
+    wgpuRenderPassEncoderSetPipeline(pass, draw.isLines ? linePipeline.get() : trianglePipeline.get());
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, settingsBindGroup.get(), 1, &settingsOffset);
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.repeatingBindGroup.get(), 0, nullptr);
+    wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
 
+    if (draw.mesh == NoMesh) {
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer3d.buffer.get(), 0, frame.vertices3d.size() * sizeof(Vertex3dUV));
         wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
+    }
+    else {
+        auto& mesh = meshes.at(draw.mesh);
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, mesh.vertices.get(), 0, WGPU_WHOLE_SIZE);
+        wgpuRenderPassEncoderSetIndexBuffer(pass, mesh.indices.get(), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+        wgpuRenderPassEncoderDrawIndexed(pass, mesh.indexCount, 1, 0, 0, 0);
+    }
+}
+
+void WebGpuCanvasBackend::drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame)
+{
+    size_t next3d = 0;
+    for (size_t i = 0; i <= frame.draws.size(); i++) {
+        while (next3d < frame.draws3d.size() && frame.draws3d[next3d].draws2dBefore <= i) {
+            draw3d(pass, frame, next3d);
+            next3d++;
+        }
+        if (i < frame.draws.size()) {
+            draw2d(pass, frame, frame.draws[i]);
+        }
     }
 }
 
@@ -313,10 +620,17 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
         return;
     }
     createSamples();
-    uploadVertices(frame.vertices);
+    upload(vertexBuffer, WGPUBufferUsage_Vertex, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
 
     const float size[] = {static_cast<float>(frame.width), static_cast<float>(frame.height)};
     wgpuQueueWriteBuffer(context.getQueue(), canvasSize.get(), 0, size, sizeof(size));
+
+    bool has3d = !frame.draws3d.empty();
+    if (has3d) {
+        prepare3d();
+        createDepth();
+        upload3d(frame);
+    }
 
     WebGpuCommandEncoder encoder{wgpuDeviceCreateCommandEncoder(context.getDevice(), nullptr)};
 
@@ -327,14 +641,20 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     color.loadOp = WGPULoadOp_Clear;
     color.storeOp = WGPUStoreOp_Discard; // only the smoothed result in target is needed
     color.clearValue = {frame.background.rD(), frame.background.gD(), frame.background.bD(), 1.0};
+
+    WGPURenderPassDepthStencilAttachment depthAttachment{};
+    depthAttachment.view = depthView.get();
+    depthAttachment.depthLoadOp = WGPULoadOp_Clear;
+    depthAttachment.depthStoreOp = WGPUStoreOp_Discard;
+    depthAttachment.depthClearValue = 1.0f;
+
     WGPURenderPassDescriptor descriptor{};
     descriptor.colorAttachmentCount = 1;
     descriptor.colorAttachments = &color;
+    descriptor.depthStencilAttachment = has3d ? &depthAttachment : nullptr;
 
     WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder.get(), &descriptor)};
-    if (!frame.draws.empty()) {
-        drawTriangles(pass.get(), frame);
-    }
+    drawShapes(pass.get(), frame);
     wgpuRenderPassEncoderEnd(pass.get());
     pass.reset();
 

@@ -17,15 +17,6 @@ constexpr double HalfLine = 0.5;
 // so it covers one row of pixels instead of half of two rows
 constexpr Vec2d PixelCenter{0.5, 0.5};
 
-CanvasRect intersect(const CanvasRect& a, const CanvasRect& b)
-{
-    int left = std::max(a.x, b.x);
-    int top = std::max(a.y, b.y);
-    int right = std::min(a.x + a.width, b.x + b.width);
-    int bottom = std::min(a.y + a.height, b.y + b.height);
-    return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
-}
-
 // Copies the points, leaving out any that repeat the one before
 std::vector<Vec2d> withoutRepeats(std::span<const Vec2d> points, bool closed)
 {
@@ -69,6 +60,7 @@ CanvasRenderer::CanvasRenderer(CanvasBackend& backend)
               }
           }}
 {
+    mat4x4_identity(modelMatrix);
 }
 
 CanvasRenderer::~CanvasRenderer()
@@ -82,16 +74,21 @@ void CanvasRenderer::beginFrame(int width, int height)
     frame.height = height;
     frame.vertices.clear();
     frame.draws.clear();
+    frame.vertices3d.clear();
+    frame.draws3d.clear();
     imagesInUse.clear();
+    meshesInUse.clear();
     clipStack.clear();
     resetClip();
     resetViewport();
+    resetModelMatrix();
 }
 
 void CanvasRenderer::endFrame()
 {
     backend.draw(frame);
     imagesInUse.clear();
+    meshesInUse.clear();
 }
 
 // ---------------------------------------------------------------- triangles
@@ -101,7 +98,8 @@ bool CanvasRenderer::startTriangles(TextureId texture)
     if (clip.width <= 0 || clip.height <= 0) {
         return false;
     }
-    if (frame.draws.empty() || frame.draws.back().texture != texture || frame.draws.back().clip != clip) {
+    bool follows3d = !frame.draws3d.empty() && frame.draws3d.back().draws2dBefore == frame.draws.size();
+    if (frame.draws.empty() || follows3d || frame.draws.back().texture != texture || frame.draws.back().clip != clip) {
         frame.draws.push_back({texture, clip, static_cast<uint32_t>(frame.vertices.size()), 0});
     }
     return true;
@@ -471,21 +469,25 @@ void CanvasRenderer::popClip()
 void CanvasRenderer::setClip(int x, int y, int w, int h)
 {
     clip = intersect({x, y, w, h}, fullCanvas());
+    settingsChanged3d = true;
 }
 
 void CanvasRenderer::resetClip()
 {
     clip = fullCanvas();
+    settingsChanged3d = true;
 }
 
 void CanvasRenderer::setViewport(int x, int y, int w, int h)
 {
     viewport = {x, y, w, h};
+    settingsChanged3d = true;
 }
 
 void CanvasRenderer::resetViewport()
 {
     viewport = fullCanvas();
+    settingsChanged3d = true;
 }
 
 } // namespace mssm

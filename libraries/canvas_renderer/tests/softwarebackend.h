@@ -9,6 +9,7 @@
 #include "canvasbackend.h"
 
 // A back end that draws to memory without a GPU, so tests can look at the pixels.
+// It only remembers what there is to draw in 3D.
 // It is simple and slow. It draws a pixel if the pixel's center is inside a triangle.
 class SoftwareBackend : public mssm::CanvasBackend
 {
@@ -21,7 +22,13 @@ public:
         mssm::TextureFilter filter; // only remembered. This draws every texture sharp.
     };
 
+    struct Mesh {
+        std::vector<Vertex3dUV> vertices;
+        std::vector<uint32_t> indices;
+    };
+
     std::map<mssm::TextureId, Texture> textures;
+    std::map<mssm::MeshId, Mesh> meshes;
     mssm::CanvasFrame frame; // the last one drawn
     std::vector<mssm::Color> pixels;
 
@@ -51,6 +58,14 @@ public:
 
     void destroyTexture(mssm::TextureId id) override { textures.erase(id); }
 
+    mssm::MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override
+    {
+        meshes[nextMeshId] = {vertices, indices};
+        return nextMeshId++;
+    }
+
+    void destroyMesh(mssm::MeshId id) override { meshes.erase(id); }
+
     void draw(const mssm::CanvasFrame& newFrame) override
     {
         frame = newFrame;
@@ -65,6 +80,7 @@ public:
 
 private:
     mssm::TextureId nextId{1};
+    mssm::MeshId nextMeshId{1};
 
     void drawTriangle(const mssm::CanvasVertex* v, const mssm::CanvasRect& clip, const Texture* texture)
     {

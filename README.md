@@ -185,12 +185,13 @@ Graphics backend options:
 - `mssm_graphics_vulk`: existing Vulkan path
 - `mssm_graphics_webgpu`: WebGPU path, still being built, via `libraries/mssm_webgpu` + `libraries/wgpu_native`
 
-New back ends share their drawing code through `libraries/canvas_renderer`. It turns shapes, text and images into triangles, so a back end only implements the few methods in `canvasbackend.h`. NanoVG and Vulkan don't use it.
+New back ends share their drawing code through `libraries/canvas_renderer`. It turns shapes, text, images and meshes into triangles, so a back end only implements the few methods in `canvasbackend.h`. NanoVG and Vulkan don't use it.
 
 Notes for `mssm_graphics_webgpu`:
 
-- `Graphics` draws shapes, text and images on Windows, Linux and Mac. It can't draw 3D meshes yet.
+- `Graphics` draws shapes, text and images on Windows, Linux and Mac. `Graphics3d` can also draw 3D meshes.
 - To switch a 2D app from NanoVG, replace `mssm_graphics_nanovg` with `mssm_graphics_webgpu` in its `set(LIBRARIES ...)`.
+- To switch a 3D app from Vulkan, replace `mssm_graphics_vulk` with `mssm_graphics_webgpu` and remove `vulk_canvas`. Images and in-between colors look darker than with Vulkan, which draws them too pale.
 - It downloads a ready-built [wgpu-native](https://github.com/gfx-rs/wgpu-native) for the system being built, and checks its SHA256. The version is pinned in `libraries/wgpu_native/CMakeLists.txt`.
 - On Windows, the build copies `wgpu_native.dll` next to the app's executable.
 

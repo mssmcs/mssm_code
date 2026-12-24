@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <memory>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include "canvasimageloader.h"
+#include "canvasmeshloader.h"
 #include "canvasrenderer.h"
 #include "offscreenimage.h"
 #include "paths.h"
@@ -207,4 +209,213 @@ TEST_F(WebGpuCanvasTest, RefusesHugeImages)
 {
     CanvasImageLoader loader(*backend);
     EXPECT_THROW(Image(loader, 1000000, 1, RED), std::runtime_error);
+}
+
+// In 3D, the camera is 10 in front of 0, 0, 0, where it sees 30 up and down and 50 left and
+// right. So near z = 0, each pixel is 1 unit.
+class WebGpuCanvas3dTest : public WebGpuCanvasTest
+{
+protected:
+    mat4x4 model;
+
+    void SetUp() override
+    {
+        WebGpuCanvasTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        mat4x4_identity(model);
+        CameraParams camera;
+        camera.camera = {0, 0, 10};
+        camera.fov = 2 * std::atan(3.0);
+        camera.near = 1;
+        camera.far = 100;
+        canvas->setCameraParams(camera);
+        canvas->setLightParams({0, 0, 1000}, WHITE);
+    }
+
+    // Faces the camera
+    static TriangularMesh<Vertex3dUV> square(double left, double bottom, double size, double z, Color color)
+    {
+        TriangularMesh<Vertex3dUV> mesh;
+        Vec3d normal{0, 0, 1};
+        auto add = [&](double x, double y, float u, float v) {
+            mesh.vertices.push_back(Vertex3dUV{Vec3d{x, y, z}, normal, color, Vec2f{u, v}});
+        };
+        add(left, bottom, 0, 2);
+        add(left + size, bottom, 2, 2);
+        add(left + size, bottom + size, 2, 0);
+        add(left, bottom + size, 0, 0);
+        mesh.indices = {0, 1, 2, 0, 2, 3};
+        return mesh;
+    }
+
+    void drawSquare(double left, double bottom, double size, double z, Color color)
+    {
+        auto mesh = square(left, bottom, size, z, color);
+        auto writer = canvas->getTriangleWriter(2);
+        for (auto index : mesh.indices) {
+            writer->push(mesh.vertices[index]);
+        }
+        writer->finish();
+    }
+};
+
+TEST_F(WebGpuCanvas3dTest, DrawsMeshInTheRightPlace)
+{
+    CanvasMeshLoader loader{*backend};
+    StaticMesh mesh{loader, square(0, 0, 10, 0, RED)};
+    mat4x4_translate(model, 20, 10, 0);
+    canvas->drawMesh(mesh, model); // 20 to 30 right of the middle, and 10 to 20 above it
+    finish();
+    EXPECT_EQ(numDrawn(), 100);
+    EXPECT_GT(at(70, 10).r, 150);
+    EXPECT_GT(at(79, 19).r, 150);
+    EXPECT_EQ(at(70, 10).g, 0);
+}
+
+TEST_F(WebGpuCanvas3dTest, NearerShapeHidesFartherOneInAnyOrder)
+{
+    drawSquare(-10, -10, 20, 1, RED);
+    drawSquare(-20, -20, 40, 0, GREEN);
+    finish();
+    EXPECT_GT(at(50, 30).r, 100);
+    EXPECT_EQ(at(50, 30).g, 0);
+    EXPECT_GT(at(35, 30).g, 100);
+}
+
+TEST_F(WebGpuCanvas3dTest, ShapesIn2dGoOnTopOfEarlierAndUnderLater3d)
+{
+    canvas->rect({30, 10}, 40, 40, TRANSPARENT, BLUE);
+    drawSquare(-10, -10, 20, 0, RED); // 40 to 60 right, 20 to 40 down
+    canvas->rect({40, 20}, 10, 20, TRANSPARENT, GREEN);
+    finish();
+    EXPECT_EQ(at(32, 30), BLUE);
+    EXPECT_EQ(at(45, 30), GREEN);
+    EXPECT_GT(at(55, 30).r, 100);
+    EXPECT_EQ(at(55, 30).b, 0);
+}
+
+TEST_F(WebGpuCanvas3dTest, DrawsOnlyTheFrontOfATriangle)
+{
+    canvas->polygon3d({{0, 0, 0}, {0, 20, 0}, {20, 0, 0}}, TRANSPARENT, WHITE);
+    finish();
+    EXPECT_EQ(numDrawn(), 0);
+}
+
+TEST_F(WebGpuCanvas3dTest, TextureRepeatsAndIsUprightAndTinted)
+{
+    CanvasImageLoader images{*backend};
+    CanvasMeshLoader loader{*backend};
+    Image image(images, 8, 8, BLACK, true);
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            image.setPixel(x, y, y < 4 ? WHITE : x < 4 ? BLUE : BLACK);
+        }
+    }
+    image.updatePixels();
+    // 40 pixels for 2 images across and 2 down
+    StaticMesh mesh{loader, square(-20, -20, 40, 0, Color(255, 0, 255)), image};
+    canvas->drawMesh(mesh, model);
+    finish();
+    for (int right : {0, 20}) {
+        for (int down : {0, 20}) {
+            Color top = at(35 + right, 15 + down);
+            EXPECT_GT(top.r, 100);
+            EXPECT_EQ(top.g, 0);
+            Color bottomLeft = at(35 + right, 25 + down);
+            EXPECT_EQ(bottomLeft.r, 0);
+            EXPECT_GT(bottomLeft.b, 100);
+            EXPECT_EQ(at(45 + right, 25 + down), BLACK);
+        }
+    }
+}
+
+TEST_F(WebGpuCanvas3dTest, LightDependsOnAngleAndHasAColor)
+{
+    // Light from far to the right hits only surfaces that lean to the right. This
+    // one leans half way, so it reflects the light straight ahead, just past the camera.
+    canvas->setLightParams({100000, 0, 0}, Color(255, 0, 255));
+    drawSquare(-20, 0, 10, 0, WHITE);
+    canvas->polygon3d({{0, 0, 0}, {10, 0, -10}, {10, 10, -10}, {0, 10, 0}}, TRANSPARENT, WHITE);
+    finish();
+    EXPECT_NEAR(at(35, 25).r, 25, 1); // 0.1
+    EXPECT_EQ(at(35, 25).g, 0);
+    // The middle of this pixel is at 3.33, 2, -3.33
+    double cosToCamera = 13.33 / std::hypot(3.33, 2, 13.33);
+    EXPECT_NEAR(at(52, 28).r, 255 * (0.1 + 0.7 * std::sqrt(0.5) + std::pow(cosToCamera, 32)), 2);
+}
+
+TEST_F(WebGpuCanvas3dTest, StretchedAndMirroredMeshesAreLitRight)
+{
+    CanvasMeshLoader loader{*backend};
+    canvas->setLightParams({0, 0, 100000}, WHITE);
+    StaticMesh mesh{loader, square(-10, -10, 20, 0, Color(100, 100, 100))};
+    canvas->drawMesh(mesh, model);
+    finish();
+    Color plain = at(50, 30);
+    EXPECT_GT(plain.r, 70);
+
+    // Turned half way around by mirroring x and y, and 1000 times flatter
+    canvas->beginFrame(100, 60);
+    mat4x4_identity(model);
+    model[0][0] = -1;
+    model[1][1] = -1;
+    model[2][2] = 0.001f;
+    canvas->drawMesh(mesh, model);
+    finish();
+    EXPECT_NEAR(at(50, 30).r, plain.r, 1);
+
+    // The front of a mirrored mesh is its back, which still has the light on its normal's side
+    auto back = square(-10, -10, 20, 0, Color(100, 100, 100));
+    back.indices = {0, 2, 1, 0, 3, 2};
+    StaticMesh backMesh{loader, back};
+    canvas->beginFrame(100, 60);
+    mat4x4_identity(model);
+    model[0][0] = -1;
+    canvas->drawMesh(backMesh, model);
+    finish();
+    EXPECT_NEAR(at(50, 30).r, plain.r, 1);
+}
+
+TEST_F(WebGpuCanvas3dTest, LinesShowOnTheirSurfaceInPlainColor)
+{
+    drawSquare(-20, -20, 40, 0, RED);
+    canvas->line3d({-30, 0.5, 0}, {30, 0.5, 0}, GREEN);
+    canvas->line3d({-30, 5.5, -1}, {30, 5.5, -1}, GREEN); // behind the square
+    finish();
+    EXPECT_EQ(at(50, 29), GREEN);
+    EXPECT_EQ(at(25, 29), GREEN);
+    EXPECT_EQ(at(50, 24).g, 0);
+    EXPECT_EQ(at(50, 25).g, 0);
+}
+
+TEST_F(WebGpuCanvas3dTest, ClipsToTheViewport)
+{
+    canvas->setViewport(50, 0, 50, 30);
+    drawSquare(-100, -100, 200, 0, WHITE);
+    canvas->resetViewport();
+    finish(2);
+    EXPECT_EQ(at(mustClipExactly() ? 99 : 98, 30), BLACK);
+    EXPECT_GT(at(100, 30).r, 0);
+    EXPECT_GT(at(199, 59).r, 0);
+    EXPECT_EQ(at(150, 60), BLACK);
+}
+
+TEST_F(WebGpuCanvas3dTest, WorksWithMoreShapesAndAnotherSizeInALaterFrame)
+{
+    drawSquare(-10, -10, 20, 0, RED);
+    finish();
+    canvas->beginFrame(100, 60);
+    for (int i = 0; i < 500; i++) {
+        mat4x4_translate(model, static_cast<float>(i % 20), 0, 0);
+        canvas->setModelMatrix(model);
+        drawSquare(0, 0, 1, 0, WHITE);
+    }
+    finish(2);
+    EXPECT_EQ(numDrawn(), 20 * 2 * 2);
+    canvas->beginFrame(100, 60);
+    canvas->rect({0, 0}, 10, 10, TRANSPARENT, RED);
+    finish(2);
+    EXPECT_EQ(numDrawn(), 400);
 }
