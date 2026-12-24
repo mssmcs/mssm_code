@@ -39,7 +39,27 @@ bool Sprite::animationDone() const
 void Sprite::update(double seconds)
 {
     pos += velocity * seconds;
+    animate(seconds);
+}
 
+Sides Sprite::update(double seconds, const TileMap& level)
+{
+    Box   moved = box();
+    Sides stopped = level.move(moved, velocity * seconds);
+    pos = moved.center();
+
+    if (stopped.left || stopped.right) {
+        velocity.x = 0;
+    }
+    if (stopped.top || stopped.bottom) {
+        velocity.y = 0;
+    }
+    animate(seconds);
+    return stopped;
+}
+
+void Sprite::animate(double seconds)
+{
     int count = std::max(1, animation.last - animation.first + 1);
     framesPassed += std::max(0.0, seconds * animation.framesPerSecond);
     framesPassed = animation.loop ? std::fmod(framesPassed, count) : std::min<double>(framesPassed, count);

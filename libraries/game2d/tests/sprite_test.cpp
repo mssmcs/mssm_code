@@ -1,56 +1,11 @@
-#include "canvasimageloader.h"
-#include "canvasrenderer.h"
-#include "game2d.h"
-#include "paths.h"
-#include "softwarebackend.h"
+#include "game2dfixture.h"
 
-#include <filesystem>
-#include <gtest/gtest.h>
 #include <numbers>
 #include <vector>
 
 using namespace mssm;
-namespace fs = std::filesystem;
 
-// Draws on a 40 x 30 black canvas
-class SpriteTest : public ::testing::Test
-{
-protected:
-    fs::path assets = fs::path(Paths::executablePath()).parent_path() / "assets";
-    std::string file = (fs::temp_directory_path() / "game2d_sprite_test.png").string();
-    SoftwareBackend backend;
-    CanvasImageLoader loader{backend};
-    std::unique_ptr<CanvasRenderer> canvas;
-
-    void SetUp() override
-    {
-        fs::remove_all(assets);
-        fs::create_directories(assets);
-        fs::copy(SHARED_FONTS_DIR, assets / "fonts");
-        canvas = std::make_unique<CanvasRenderer>(backend);
-        canvas->beginFrame(40, 30);
-
-        // Six frames of 2 x 2 pixels, in 3 columns. Each one's left half has a color of its
-        // own, and its right half is white.
-        Image image(loader, 6, 4, WHITE, true);
-        const Color colors[] = {RED, GREEN, BLUE, YELLOW, CYAN, PURPLE};
-        for (int i = 0; i < 6; i++) {
-            for (int y = 0; y < 2; y++) {
-                image.setPixel(i % 3 * 2, i / 3 * 2 + y, colors[i]);
-            }
-        }
-        image.save(file);
-    }
-    void TearDown() override
-    {
-        canvas.reset();
-        EXPECT_TRUE(backend.textures.empty()) << "a texture was not destroyed";
-        fs::remove_all(assets);
-        fs::remove(file);
-    }
-
-    SpriteSheet makeSheet() { return SpriteSheet(loader, file, 2, 2, ImageStyle::pixelArt); }
-};
+using SpriteTest = Game2dTest;
 
 TEST_F(SpriteTest, SheetCountsItsFrames)
 {

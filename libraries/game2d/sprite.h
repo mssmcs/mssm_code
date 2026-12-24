@@ -3,6 +3,7 @@
 
 #include "shapes2d.h"
 #include "spritesheet.h"
+#include "tilemap.h"
 
 namespace mssm {
 
@@ -31,6 +32,11 @@ public:
 
     // Moves and animates. seconds is the time since the last frame, from g.elapsedSeconds().
     void update(double seconds);
+
+    // The same, but the level's solid tiles stop it. Says which sides were stopped, so bottom
+    // means it's standing on something. The velocity in that direction becomes 0.
+    Sides update(double seconds, const TileMap& level);
+
     void draw(Canvas2d& g) const;
 
     // The size on screen
@@ -42,6 +48,9 @@ public:
 
     bool touches(const Sprite& other) const; // compares the boxes
     bool contains(Vec2d point) const;        // for clicking on it
+
+private:
+    void animate(double seconds);
 };
 
 } // namespace mssm

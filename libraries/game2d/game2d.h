@@ -15,12 +15,18 @@
 //         hero.draw(g);
 //     }
 //
+// There's also a TileMap for levels typed as letters, a Camera2d that scrolls and zooms,
+// and a Timer.
+//
 // To use this, add game2d to the LIBRARIES in the app's CMakeLists.txt.
 //
 // Positions are in pixels with y pointing down, and angles are in radians.
 
+#include "camera2d.h"
 #include "shapes2d.h"
 #include "sprite.h"
 #include "spritesheet.h"
+#include "tilemap.h"
+#include "timer.h"
 
 #endif // GAME2D_H

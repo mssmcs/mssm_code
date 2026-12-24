@@ -164,7 +164,7 @@ while (g.draw()) {
 
 Each widget is tied to a variable, which has to exist for as long as `ui` does. Use `ui.usesMouse()` and `ui.usesKeyboard()` to tell whether a click or key is meant for a widget instead of the game. It works with every graphics back end. See `widgets_example` in the examples repo.
 
-## Sprites, animations and collisions
+## 2D games
 
 Add `game2d` to your app's `set(LIBRARIES ...)`, and include `game2d.h`:
 
@@ -183,6 +183,42 @@ while (g.draw()) {
 ```
 
 `hero.touches(other)` checks for a collision, and `pushOut(ball.circle(), wall)` says how far to move something so that it no longer overlaps. `ImageStyle::pixelArt` keeps enlarged pixels sharp, for an `Image` too. It works with every graphics back end. See `catch_the_fruit` in the examples repo.
+
+### Levels, cameras and timers
+
+A `TileMap` is a level that you type as rows of letters. A `Camera2d` scrolls and zooms: draw with it instead of `g`, and use `g` for what stays in place, such as the score. A `Timer` goes off once or again and again.
+
+```cpp
+SpriteSheet tiles(g, "tiles.png", 16, 16, ImageStyle::pixelArt);
+TileMap level(tiles, 48, {{'#', 0}, {'=', 2}}, { // 48 pixel tiles. # is frame 0, and = is frame 2.
+    "....===......",
+    "H............",
+    "#####..######",
+});
+level.setSolid("#=");             // these stop sprites
+hero.pos = level.take('H').at(0); // the center of the H, which becomes empty
+
+Camera2d camera(g);
+Timer    spawn = Timer::every(1.5);
+
+while (g.draw()) {
+    double seconds = g.elapsedSeconds();
+
+    hero.velocity.y += 1500 * seconds;                 // gravity
+    bool standing = hero.update(seconds, level).bottom; // moves, but not into solid tiles
+
+    camera.follow(hero.pos);
+    camera.keepInside(level.bounds());
+    level.draw(camera);
+    hero.draw(camera);
+
+    if (spawn.update(seconds)) {
+        // another 1.5 seconds have passed
+    }
+}
+```
+
+`camera.toWorld(g.mousePos())` is where the mouse is in the level. See `coin_run` in the examples repo.
 
 ## New App Scaffolding
 

@@ -3,6 +3,10 @@ mssm_add_gtest(game2d_tests
     SOURCES
         shapes2d_test.cpp
         sprite_test.cpp
+        camera2d_test.cpp
+        tilemap_test.cpp
+        timer_test.cpp
+        game2dfixture.h
         ${LIBRARY_ABSOLUTE_PATH}/canvas_renderer/tests/softwarebackend.h
     LINK_LIBS
         game2d
