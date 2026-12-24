@@ -1,5 +1,5 @@
 set(NAME "mssm_graphics_nanovg")
-# DEPENDS_ON: mssm_graphics canvas2d stbi fonts
+# DEPENDS_ON: mssm_graphics canvas2d stbi fonts fontstash
 
 add_library(${NAME} STATIC
 
@@ -15,13 +15,11 @@ graphics.h
 graphics.cpp
 
 third_party/nanovg/nanovg.c
-third_party/nanovg/fontstash.h
 third_party/nanovg/nanovg.h
 third_party/nanovg/nanovg_gl.h
 third_party/nanovg/nanovg_gl_utils.h
 third_party/nanovg/stb_image.h
 third_party/stb_image_write.h
-third_party/nanovg/stb_truetype.h
 nanovgwindow.h nanovgwindow.cpp
 )
 
@@ -36,6 +34,7 @@ mssm_graphics
 canvas2d
 stbi
 mssm_fonts
+fontstash
 )
 
 

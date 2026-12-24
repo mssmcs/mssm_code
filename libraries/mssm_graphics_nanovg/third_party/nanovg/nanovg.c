@@ -22,7 +22,7 @@
 #include <memory.h>
 
 #include "nanovg.h"
-#define FONTSTASH_IMPLEMENTATION
+// The implementation is in libraries/fontstash, which the other back ends share
 #include "fontstash.h"
 
 #ifndef NVG_NO_STB

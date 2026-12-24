@@ -1,5 +1,5 @@
 set(NAME "vulk_canvas")
-# DEPENDS_ON: vulkan color vec font linmath paths poly_partition canvas3d static_mesh
+# DEPENDS_ON: vulkan color vec fonts linmath paths poly_partition canvas3d static_mesh
 
 #include(${PROJECT_SOURCE_DIR}/cmake/StaticAnalyzers.cmake)
 
@@ -20,7 +20,7 @@ mssm_linmath
 mssm_paths
 poly_partition
 canvas3d
-mssm_font
+mssm_fonts
 static_mesh
 )
 
