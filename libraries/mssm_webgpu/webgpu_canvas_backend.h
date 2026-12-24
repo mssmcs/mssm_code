@@ -15,7 +15,27 @@ private:
     struct Texture {
         WebGpuTexture   texture;
         WebGpuBindGroup bindGroup;
+        WebGpuBindGroup repeatingBindGroup; // for meshes. Only RGBA textures have it.
         TextureFormat   format;
+    };
+
+    struct Mesh {
+        WebGpuBuffer vertices;
+        WebGpuBuffer indices;
+        uint32_t     indexCount;
+    };
+
+    // A buffer that gets new contents every frame, and grows when they don't fit
+    struct FrameBuffer {
+        WebGpuBuffer buffer;
+        uint64_t     size{0};
+    };
+
+    // Pipelines must know if there is a depth buffer. Only frames with 3D in them have one,
+    // because it uses a lot of memory.
+    struct Pipelines2d {
+        WebGpuPipeline color; // for plain colors and RGBA textures
+        WebGpuPipeline alpha; // for Alpha textures
     };
 
     WebGpuContext&    context;
@@ -23,18 +43,30 @@ private:
 
     WebGpuSampler    smoothSampler;
     WebGpuSampler    sharpSampler;
+    WebGpuSampler    repeatingSampler;
     WebGpuBindLayout frameLayout;   // group 0: canvas size, the same for the whole frame
     WebGpuBindLayout textureLayout; // group 1: the texture and its sampler
-    WebGpuPipeline   colorPipeline; // for plain colors and RGBA textures
-    WebGpuPipeline   alphaPipeline; // for Alpha textures
+    WebGpuPipelineLayout layout2d;
+    WebGpuShader     shader2d;
+    Pipelines2d      pipelines2d;
     WebGpuBuffer     canvasSize;
     WebGpuBindGroup  frameBindGroup;
 
-    WebGpuBuffer vertexBuffer;
-    uint64_t     vertexBufferSize{0};
+    FrameBuffer      vertexBuffer;
+
+    // These are made when the first 3D frame needs them
+    Pipelines2d      pipelines2dWithDepth;
+    WebGpuBindLayout settingsLayout; // 3D group 0: Settings3d, different for each draw
+    WebGpuPipeline   trianglePipeline;
+    WebGpuPipeline   linePipeline;
+    WebGpuBindGroup  settingsBindGroup;
+    FrameBuffer      settingsBuffer;
+    FrameBuffer      vertexBuffer3d;
 
     std::map<TextureId, Texture> textures;
     TextureId nextTextureId{1};
+    std::map<MeshId, Mesh> meshes;
+    MeshId nextMeshId{1};
     TextureId white{NoTexture}; // one white pixel, for drawing plain colors
 
     WGPUTextureView   target{nullptr};
@@ -44,11 +76,31 @@ private:
     WebGpuTextureView samplesView;
     uint32_t          samplesWidth{0};
     uint32_t          samplesHeight{0};
+    WebGpuTexture     depth;
+    WebGpuTextureView depthView;
+    uint32_t          depthWidth{0};
+    uint32_t          depthHeight{0};
 
-    WebGpuPipeline createPipeline(WGPUShaderModule shader, WGPUPipelineLayout layout, const char* fragmentFunction);
+    WebGpuShader createShader(const char* code);
+    WebGpuBindGroup createTextureBindGroup(WGPUTextureView view, WGPUSampler sampler);
+    WebGpuBuffer createBuffer(WGPUBufferUsage usage, const void* data, uint64_t numBytes);
+    WebGpuTexture createTarget(WGPUTextureFormat format);
+    WebGpuPipeline createPipeline(const WGPUVertexBufferLayout& vertices, WGPUShaderModule shader, WGPUPipelineLayout layout,
+                                  const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d);
+    Pipelines2d createPipelines2d(bool hasDepth);
+    void prepare3d();
+
     void createSamples();
-    void uploadVertices(const std::vector<CanvasVertex>& vertices);
-    void drawTriangles(WGPURenderPassEncoder pass, const CanvasFrame& frame);
+    void createDepth();
+    // Returns true if there is a new, larger buffer
+    bool upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes);
+    void upload3d(const CanvasFrame& frame);
+
+    struct PixelRect { uint32_t x, y, width, height; };
+    PixelRect toPixels(const CanvasRect& rect, const CanvasFrame& frame) const;
+    void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame);
+    void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw);
+    void draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index);
 
 public:
     // The context must already be connected, and must outlive this object
@@ -60,6 +112,8 @@ public:
     TextureId createTexture(int width, int height, TextureFormat format, TextureFilter filter) override;
     void updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow) override;
     void destroyTexture(TextureId texture) override;
+    MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
+    void destroyMesh(MeshId mesh) override;
     void draw(const CanvasFrame& frame) override;
 };
 

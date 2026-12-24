@@ -5,7 +5,7 @@ using namespace mssm;
 WebGpuGraphicsBackend::WebGpuGraphicsBackend(std::string title, int width, int height)
 {
     window = new WebGpuWindow(title, width, height);
-    window->update(true); // creates the canvas and image loader
+    window->update(true); // creates the canvas and loaders
     canvas = window->getCanvas();
 }
 
@@ -26,5 +26,5 @@ ImageLoader* WebGpuGraphicsBackend::getImageLoader()
 
 MeshLoader* WebGpuGraphicsBackend::getMeshLoader()
 {
-    return nullptr;
+    return window->getMeshLoader();
 }

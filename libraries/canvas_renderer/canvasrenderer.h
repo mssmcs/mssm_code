@@ -7,21 +7,25 @@
 #include <string>
 #include <vector>
 
-#include "canvas2d.h"
+#include "canvas3d.h"
 #include "canvasbackend.h"
 #include "image.h"
+#include "staticmesh.h"
 #include "textrenderer.h"
 
 namespace mssm {
 
-// A Canvas2d for any graphics back end that implements CanvasBackend.
+// A Canvas2d and Canvas3d for any graphics back end that implements CanvasBackend.
 //
 // It turns every shape into triangles and collects them, then gives the back end the
 // whole frame at once. Neighboring shapes share one draw where they can, which is much
 // faster than drawing them one at a time.
 //
 // Lines are 1 unit wide and cover whole pixels when their coordinates are whole numbers.
-class CanvasRenderer : public Canvas2d {
+//
+// 2D and 3D shapes appear in the order they are drawn, but depth decides which 3D shapes
+// are in front of each other.
+class CanvasRenderer : public Canvas3d {
 private:
     CanvasBackend& backend;
     CanvasFrame    frame;
@@ -34,6 +38,18 @@ private:
 
     // Images drawn in this frame, so they stay alive until the back end has drawn them
     std::vector<std::shared_ptr<ImageInternal>> imagesInUse;
+
+    // Meshes drawn in this frame, for the same reason
+    std::vector<std::shared_ptr<StaticMeshInternal>> meshesInUse;
+
+    // These stay the same from frame to frame, except for the model matrix
+    CameraParams camera;
+    Vec3f        lightPosition;
+    Color        lightColor{WHITE};
+    mat4x4       modelMatrix;
+
+    // Whether something changed since the last 3D draw, so new shapes can't join it
+    bool settingsChanged3d{true};
 
     CanvasRect fullCanvas() const { return {0, 0, frame.width, frame.height}; }
 
@@ -48,6 +64,13 @@ private:
 
     // Points along an ellipse. Angles are in radians and go counterclockwise.
     static std::vector<Vec2d> arcPoints(Vec2d center, double w, double h, double a, double alen);
+
+    // Returns null if everything is clipped, so there is nothing to draw
+    CanvasDraw3d* startDraw3d(const mat4x4& model);
+    void addVertices3d(std::span<const Vertex3dUV> vertices, bool isLines);
+    void calcViewProjection(mat4x4& result) const;
+
+    class TriangleWriter;
 
     void drawImage(Vec2d center, double angle, double w, double h, const Image& img,
                    Vec2d src, double srcw, double srch, double alpha);
@@ -112,6 +135,22 @@ public:
     // Squeezes the whole canvas into a rectangle
     void setViewport(int x, int y, int w, int h) override;
     void resetViewport() override;
+
+    // Canvas3d interface. Unlike the Vulkan back end, a change to the camera or light affects
+    // what is drawn after it, even in the same frame.
+    void line3d(Vec3d p1, Vec3d p2, Color c) override;
+    void polygon3d(const std::vector<Vec3d>& points, Color border, Color fill) override; // flat and convex
+    void setModelMatrix(mat4x4& model) override; // for lines, polygons and triangle writers
+    void resetModelMatrix() override;
+    void setCameraParams(const CameraParams& params) override;
+    void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) override;
+    void setLightParams(Vec3d pos, Color color) override;
+
+    // The mesh must come from a CanvasMeshLoader with the same back end
+    void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix) override;
+
+    // Draws when finish() is called. It must not outlive the canvas.
+    std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override;
 
     void pushGroup(std::string /*groupName*/) override {}
     void popGroup() override {}

@@ -1,15 +1,23 @@
 #ifndef CANVASBACKEND_H
 #define CANVASBACKEND_H
 
+#include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 #include "color.h"
+#include "linmath.h"
+#include "vec3d.h"
+#include "vertex3duv.h"
 
 namespace mssm {
 
 using TextureId = uint32_t;
 constexpr TextureId NoTexture = 0;
+
+using MeshId = uint32_t;
+constexpr MeshId NoMesh = 0;
 
 enum class TextureFormat {
     Alpha, // 1 byte per pixel: how opaque it is. The color comes from the vertices.
@@ -35,12 +43,47 @@ struct CanvasRect {
     bool operator==(const CanvasRect&) const = default;
 };
 
+// The part that is inside both. Its width or height is 0 if there is none.
+inline CanvasRect intersect(const CanvasRect& a, const CanvasRect& b)
+{
+    int left = std::max(a.x, b.x);
+    int top = std::max(a.y, b.y);
+    int right = std::min(a.x + a.width, b.x + b.width);
+    int bottom = std::min(a.y + a.height, b.y + b.height);
+    return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+}
+
 // A run of triangles (3 vertices each) that share a texture and clip rectangle
 struct CanvasDraw {
     TextureId  texture{NoTexture};
     CanvasRect clip;           // always inside the canvas, and never empty
     uint32_t   firstVertex{0}; // index into CanvasFrame::vertices
     uint32_t   vertexCount{0};
+};
+
+// One mesh, or a run of triangles or lines in 3D. The front of a triangle is the side that
+// shows its corners counterclockwise, and only the front is drawn.
+struct CanvasDraw3d {
+    uint32_t   draws2dBefore{0}; // comes after this many of CanvasFrame::draws
+
+    MeshId     mesh{NoMesh};
+    uint32_t   firstVertex{0};   // without a mesh: index into CanvasFrame::vertices3d
+    uint32_t   vertexCount{0};
+    bool       isLines{false};   // 2 vertices each, and light doesn't change their color
+
+    TextureId  texture{NoTexture}; // repeats outside of 0 to 1
+    CanvasRect clip;               // always inside the canvas, and never empty
+
+    // From the mesh's coordinates to the world's, and from there to the screen, with
+    // -1, -1 at the bottom left, 1, 1 at the top right and depths from 0 (near) to 1 (far).
+    // They are stored by column, as in linmath.h.
+    mat4x4     model;
+    mat4x4     viewProjection;
+
+    // In the world's coordinates
+    Vec3f      cameraPosition;
+    Vec3f      lightPosition;
+    Color      lightColor;
 };
 
 // Everything there is to draw in one frame
@@ -50,9 +93,11 @@ struct CanvasFrame {
     Color background;
     std::vector<CanvasVertex> vertices;
     std::vector<CanvasDraw>   draws; // in order, from back to front
+    std::vector<Vertex3dUV>   vertices3d;
+    std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
 };
 
-// What a graphics back end (WebGPU, Metal, ...) implements to get a full Canvas2d.
+// What a graphics back end (WebGPU, Metal, ...) implements to get a full Canvas2d and Canvas3d.
 // CanvasRenderer does the rest.
 class CanvasBackend {
 public:
@@ -66,6 +111,14 @@ public:
     virtual void updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow) = 0;
 
     virtual void destroyTexture(TextureId texture) = 0;
+
+    // For 3D. A back end without these can still draw everything in 2D.
+    // Returns a new mesh's id, which must not be NoMesh. Every 3 indices are a triangle.
+    virtual MeshId createMesh(const std::vector<Vertex3dUV>& /*vertices*/, const std::vector<uint32_t>& /*indices*/)
+    {
+        throw std::logic_error("This graphics back end can't draw 3D meshes");
+    }
+    virtual void destroyMesh(MeshId /*mesh*/) {}
 
     // Fills the window with the background color, then draws the frame. On a high resolution
     // screen the window can have more pixels than the canvas, so scale the positions and

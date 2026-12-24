@@ -1,12 +1,12 @@
 #ifndef GRAPHICS_H
 #define GRAPHICS_H
 
-#include "graphics2d.h"
+#include "sharedgraphics.h"
 #include "webgpuwindow.h"
 
 namespace mssm {
 
-class Graphics : public Graphics2d<WebGpuWindow, Canvas2d>
+class Graphics : public SharedGraphics<WebGpuWindow, Canvas3d, Canvas2dWrapper>
 {
 public:
     Graphics(std::string title, int width, int height);
