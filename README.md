@@ -236,6 +236,53 @@ Vec2d aim = g.gamepad(1).rightStick(); // the second controller
 
 With no controller plugged in, the sticks are at 0 and no button is pressed, so there's nothing to check first. Controllers can be plugged in while the program runs.
 
+### Physics
+
+For things that fall, bounce, stack and tip over, add `physics2d` to `set(LIBRARIES ...)` and include `physics2d.h`. It brings `game2d` along, and works with every back end. The [Box2D](https://box2d.org) library does the work inside.
+
+```cpp
+struct Crate {
+    Sprite sprite;
+    Body2d body;
+};
+
+World2d world;                      // gravity pulls everything in it down
+world.addWall({{0, 500}, 800, 50}); // the ground
+vector<Crate> crates;
+for (int i = 0; i < 10; i++) {
+    Sprite sprite(crateSheet, {400, 450 - 60 * i});
+    crates.push_back({sprite, world.addBox(sprite, 20)}); // 20 kg
+}
+
+while (g.draw()) {
+    world.update(g.elapsedSeconds());
+
+    erase_if(crates, [](const Crate& crate) { return crate.body.hitSpeed() > 500; }); // hit too hard
+    for (Crate& crate : crates) {
+        crate.body.place(crate.sprite); // the sprite goes where the physics put it
+        crate.sprite.draw(g);
+    }
+}
+```
+
+There's also `addCircle`, `addPolygon`, `addPlatform` for a lift, and `addWalls(level)` for the solid tiles of a `TileMap`. A body can be pushed with `applyForce` and `applyImpulse`, and `body.draw(g)` draws its shape without a picture. Copies of a `Body2d` are the same body, and it leaves the world when the last copy is gone.
+
+For a player, use a body that can't turn, and set its velocity:
+
+```cpp
+Body2d player = world.addBox(sprite);
+player.setCanTurn(false);
+player.setFriction(0); // doesn't stick to walls
+
+// in the loop
+player.setVelocity({250 * moveDirection(g).x, player.velocity().y});
+if (player.blocked().bottom && g.onKeyPress(Key::Space)) {
+    player.setVelocity({player.velocity().x, -600});
+}
+```
+
+Box2D's own functions work too, for hinges, springs, motors and much more: `world.id()` and `body.id()` are what they need. They use meters, and `World2d::PixelsPerMeter` is 50. See `slingshot` in the examples repo.
+
 ## 3D games
 
 Add `game3d` to `set(LIBRARIES ...)`, along with `mssm_graphics_webgpu` or `mssm_graphics_vulk`, because NanoVG can't draw in 3D. Then include `game3d.h` and `graphics3d.h`:

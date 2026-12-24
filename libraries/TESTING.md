@@ -25,7 +25,7 @@ Default new work: **T1 and T2**. Keep teaching examples as demos, not the primar
 Defined in [`cmake/MssmAggregateRoot.cmake`](cmake/MssmAggregateRoot.cmake):
 
 - **`MSSM_BUILD_TESTS`** (default `OFF`) — enables `enable_testing()`, includes [`MssmTest.cmake`](cmake/MssmTest.cmake), appends `googletest` and **`MSSM_TEST_LIBRARIES`** to the library build list.
-- **`MSSM_TEST_LIBRARIES`** (default `layout;window;http;paths;fonts;mssm_webgpu;canvas_renderer;sound;mssm_graphics;game2d;game3d`) — libraries that expose a `tests/` subdirectory.
+- **`MSSM_TEST_LIBRARIES`** (default `layout;window;http;paths;fonts;mssm_webgpu;canvas_renderer;sound;mssm_graphics;game2d;game3d;physics2d`) — libraries that expose a `tests/` subdirectory.
 
 Each library enables its tests at the bottom of its `CMakeLists.txt`:
 
