@@ -3,6 +3,6 @@ mssm_add_gtest(webgpu_tests
         webgpu_test.cpp
     LINK_LIBS
         mssm_webgpu
+    LIBRARY_DLLS
+        mssm_wgpu_native
 )
-
-mssm_copy_library_dll(webgpu_tests mssm_wgpu_native)

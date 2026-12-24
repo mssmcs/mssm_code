@@ -8,7 +8,8 @@ function(mssm_add_gtest target)
     # SERIAL: don't run these tests in parallel with others (for tests that share files)
     set(options SERIAL)
     set(oneValueArgs "")
-    set(multiValueArgs SOURCES LINK_LIBS)
+    # LIBRARY_DLLS: linked libraries whose DLL the test needs on Windows
+    set(multiValueArgs SOURCES LINK_LIBS LIBRARY_DLLS)
     cmake_parse_arguments(ARG "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
 
     if(NOT ARG_SOURCES)
@@ -33,7 +34,11 @@ function(mssm_add_gtest target)
         CXX_STANDARD_REQUIRED ON
     )
 
+    # These have to come before gtest_discover_tests, which runs the test after the build
     mssm_copy_mingw_runtime_dlls(${target})
+    foreach(library IN LISTS ARG_LIBRARY_DLLS)
+        mssm_copy_library_dll(${target} ${library})
+    endforeach()
 
     if(ARG_SERIAL)
         gtest_discover_tests(${target} PROPERTIES RUN_SERIAL TRUE)
