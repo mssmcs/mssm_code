@@ -6,9 +6,14 @@
 
 class LayoutText : public LayoutBase {
     TextEditBox editBox;
+    std::string* variable{};
+    void readVariable();
 public:
     LayoutText(Private privateTag, LayoutContext* context, std::string text);
     static std::shared_ptr<LayoutText> make(LayoutContext* context, std::string text) { return std::make_shared<LayoutText>(Private{}, context, text); }
+    std::string getText() const { return editBox.getText(); }
+    void setText(std::string text) { editBox.setText(std::move(text)); }
+    void bind(std::string* textVariable); // the variable has to outlive this
     std::string getTypeStr() const override { return "TextEdit"; }
     void draw(const PropertyBag& parentProps, mssm::Canvas2d& g) override;
     SizeBound2d getBound(const PropertyBag& parentProps) override;

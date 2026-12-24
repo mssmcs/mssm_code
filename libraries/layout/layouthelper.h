@@ -8,7 +8,11 @@
 #include "layoutmenu.h"
 #include "layoutflyout.h"
 #include "layoutexpander.h"
+#include <cmath>
+#include <concepts>
 #include <functional>
+#include <string>
+#include <type_traits>
 
 namespace LayoutHelper {
 
@@ -175,6 +179,9 @@ public:
     Button(std::string label) : label{label} {}
     Button(std::string label, LayoutButton::SimpleButtonCallback callback) : label{label}, callback{callback} {}
 
+    template <std::invocable Callback>
+    Button(std::string label, Callback callback) : label{label}, callback{[callback](int, bool) mutable { callback(); }} {}
+
     operator Builder() const override;
 };
 
@@ -182,9 +189,11 @@ class CheckBox : public BuilderBase<LayoutButton>  {
 private:
     std::string label;
     LayoutButton::SimpleButtonCallback callback{};
+    bool* variable{};
 public:
     CheckBox(LayoutConfig<LayoutButton> config, std::string label) : BuilderBase{config}, label{label} {}
     CheckBox(std::string label) : label{label} {}
+    CheckBox(std::string label, bool* variable) : label{label}, variable{variable} {}
     CheckBox(std::string label, LayoutButton::SimpleButtonCallback callback) : label{label}, callback{callback} {}
 
     operator Builder() const override;
@@ -209,8 +218,62 @@ public:
     operator Builder() const override;
 };
 
+// Numbers with at most two decimals, without zeros at the end
+std::string showNumber(double number);
+
+template <typename T>
+std::string showValue(const T& value)
+{
+    if constexpr (std::is_same_v<T, bool>) {
+        return value ? "yes" : "no";
+    }
+    else if constexpr (std::is_floating_point_v<T>) {
+        return showNumber(value);
+    }
+    else if constexpr (std::is_same_v<T, char>) {
+        return std::string(1, value);
+    }
+    else if constexpr (std::is_arithmetic_v<T>) {
+        return std::to_string(value);
+    }
+    else {
+        return value;
+    }
+}
+
+template <typename T>
+concept Showable = std::is_arithmetic_v<T> || std::same_as<T, std::string>;
+
+template <typename T>
+concept Number = std::is_arithmetic_v<T> && !std::same_as<T, bool> && !std::same_as<T, char>;
+
+// Text on the left, such as "Score: 10". The variable has to outlive the widget.
+class Label : public BuilderBase<LayoutLabel>  {
+private:
+    std::function<std::string()> text;
+public:
+    Label(std::string text) : text{[text] { return text; }} {}
+    template <Showable T>
+    Label(std::string name, const T* variable) : text{[name, variable] { return name + ": " + showValue(*variable); }} {}
+    operator Builder() const override;
+};
+
+// A line of text that the user can edit, with its name above it
+class TextBox : public BuilderBase<LayoutText>  {
+private:
+    std::string name;
+    std::string* variable;
+public:
+    TextBox(std::string name, std::string* variable) : name{name}, variable{variable} {}
+    operator Builder() const override;
+};
+
 class Slider : public BuilderBase<LayoutSlider>  {
 private:
+    Builder label{}; // shown above the slider
+    std::function<double()> getVariable{};
+    std::function<void(double)> setVariable{};
+    bool wholeNumbers{false};
     bool isHorizontal{true};
     double minValue{0};
     double maxValue{100};
@@ -218,6 +281,17 @@ private:
 public:
     Slider(LayoutConfig<LayoutSlider> config, bool isHorizontal) : BuilderBase{config}, isHorizontal{isHorizontal}  {}
     Slider(bool isHorizontal) : isHorizontal{isHorizontal}  {}
+    // Shows the name and value above the slider. The variable has to outlive the widget.
+    template <Number T, Number Min, Number Max>
+    Slider(std::string name, T* variable, Min minValue, Max maxValue)
+        : label{Label{name, variable}}
+        , getVariable{[variable] { return static_cast<double>(*variable); }}
+        , setVariable{[variable](double value) { *variable = static_cast<T>(std::is_integral_v<T> ? std::round(value) : value); }}
+        , wholeNumbers{std::is_integral_v<T>}
+        , minValue{static_cast<double>(minValue)}
+        , maxValue{static_cast<double>(maxValue)}
+        , value{static_cast<double>(*variable)}
+    {}
     operator Builder() const override;
 };
 

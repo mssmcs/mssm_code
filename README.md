@@ -143,6 +143,27 @@ Reference implementation: `libraries/layout/tests/` (`layout_sizebound_tests`, `
 
 Apps can still add their own gtest executables under `<app>/tests/`. Add `googletest` to the app `LIBRARIES` list and use `gtest_discover_tests` as in the `googletest` library template. Prefer `libraries/<lib>/tests/` for code shared across apps.
 
+## Widgets in a game
+
+Add `layout` to your app's `set(LIBRARIES ...)`, and include `widgets.h`:
+
+```cpp
+Widgets ui(g, Corner::topLeft, VStack{
+    Label{"Score", &score},
+    Slider{"Speed", &speed, 0, 10},
+    CheckBox{"Sound", &sound},
+    TextBox{"Name", &name},
+    Button{"Restart", [&] { score = 0; }},
+});
+
+while (g.draw()) {
+    // draw the game here
+    ui.draw(); // last, so it's on top
+}
+```
+
+Each widget is tied to a variable, which has to exist for as long as `ui` does. Use `ui.usesMouse()` and `ui.usesKeyboard()` to tell whether a click or key is meant for a widget instead of the game. It works with every graphics back end. See `widgets_example` in the examples repo.
+
 ## New App Scaffolding
 
 Use scaffold scripts to create a new app folder from a template without inheriting

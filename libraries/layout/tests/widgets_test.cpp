@@ -1,0 +1,286 @@
+#include "canvasrenderer.h"
+#include "paths.h"
+#include "softwarebackend.h"
+#include "widgets.h"
+
+#include <filesystem>
+#include <gtest/gtest.h>
+
+using namespace mssm;
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr int windowWidth = 400;
+constexpr int windowHeight = 300;
+
+// A window that isn't on the screen. It gets its events from the test.
+class TestWindow : public CoreWindow
+{
+public:
+    std::vector<Event> nextEvents;
+
+    TestWindow() : CoreWindow{"Test", windowWidth, windowHeight} {}
+    void setCursor(CoreWindowCursor) override {}
+protected:
+    void configure() override {}
+    void lateConfigure() override {}
+    bool shouldClose() const override { return false; }
+    void handleToggleFullScreen() override {}
+    void pollEvents() override
+    {
+        for (const Event& e : nextEvents) {
+            if (e.evtType == EvtType::MouseMove || e.evtType == EvtType::MousePress || e.evtType == EvtType::MouseRelease) {
+                setMousePos(e.x, e.y);
+            }
+            postEvent(e.x, e.y, e.evtType, e.mods, e.arg);
+        }
+        nextEvents.clear();
+    }
+    bool beginDrawing(bool) override { return true; }
+    void endDrawing(bool) override {}
+};
+
+// The part of a program's Graphics object that Widgets needs
+class TestGraphics : public Canvas2dWrapper
+{
+    TestWindow& window;
+public:
+    TestGraphics(TestWindow& window, Canvas2d& canvas) : Canvas2dWrapper{&canvas}, window{window} {}
+    CoreWindow* getWindow() { return &window; }
+};
+
+} // namespace
+
+class WidgetsTest : public ::testing::Test
+{
+protected:
+    fs::path assets = fs::path(Paths::executablePath()).parent_path() / "assets";
+    SoftwareBackend backend;
+    std::unique_ptr<CanvasRenderer> canvas;
+    TestWindow window;
+    std::unique_ptr<TestGraphics> g;
+
+    void SetUp() override
+    {
+        fs::remove_all(assets);
+        fs::create_directories(assets);
+        fs::copy(SHARED_FONTS_DIR, assets / "fonts");
+        canvas = std::make_unique<CanvasRenderer>(backend);
+        canvas->beginFrame(windowWidth, windowHeight);
+        g = std::make_unique<TestGraphics>(window, *canvas);
+    }
+    void TearDown() override
+    {
+        g.reset();
+        canvas.reset();
+        fs::remove_all(assets);
+    }
+
+    void startFrame(std::vector<Event> events = {})
+    {
+        window.nextEvents = std::move(events);
+        window.update(true);
+        canvas->beginFrame(windowWidth, windowHeight);
+    }
+
+    void frame(Widgets& ui, std::vector<Event> events = {})
+    {
+        startFrame(std::move(events));
+        ui.draw();
+        canvas->endFrame();
+    }
+
+    static Event press(Vec2d p) { return {EvtType::MousePress, int(p.x), int(p.y), ModKey::None, 0}; }
+    static Event release(Vec2d p) { return {EvtType::MouseRelease, int(p.x), int(p.y), ModKey::None, 0}; }
+    static Event drag(Vec2d p) { return {EvtType::MouseMove, int(p.x), int(p.y), ModKey::None, 1}; }
+    static Event move(Vec2d p) { return {EvtType::MouseMove, int(p.x), int(p.y), ModKey::None, 0}; }
+    static Event wheel(Vec2d p, int delta) { return {EvtType::MouseWheel, int(p.x), int(p.y), ModKey::None, delta}; }
+    static Event key(Key k, ModKey mods = ModKey::None) { return {EvtType::KeyPress, 0, 0, mods, int(k)}; }
+
+    void click(Widgets& ui, Vec2d pos)
+    {
+        frame(ui, {press(pos)});
+        frame(ui, {release(pos)});
+    }
+};
+
+namespace {
+
+const Vec2d firstRow{60, 32};    // on the first widget of a panel in the top left corner
+const Vec2d belowCaption{60, 58}; // on a slider or text box in the first row, which has its name above it
+const Vec2d outside{350, 250};
+
+TEST_F(WidgetsTest, ButtonRunsItsAction)
+{
+    int presses = 0;
+    Widgets ui(*g, Corner::topLeft, VStack{Button{"Restart", [&] { presses++; }}});
+    frame(ui);
+    click(ui, firstRow);
+    EXPECT_EQ(presses, 1);
+    click(ui, outside);
+    EXPECT_EQ(presses, 1);
+}
+
+TEST_F(WidgetsTest, CheckBoxAndVariableFollowEachOther)
+{
+    bool sound = true;
+    Widgets ui(*g, Corner::topLeft, VStack{CheckBox{"Sound", &sound}});
+    frame(ui);
+    click(ui, firstRow);
+    EXPECT_FALSE(sound);
+    sound = true; // the program changes it
+    click(ui, firstRow);
+    EXPECT_FALSE(sound);
+    click(ui, firstRow);
+    EXPECT_TRUE(sound);
+}
+
+TEST_F(WidgetsTest, SliderAndVariableFollowEachOther)
+{
+    double speed = 0;
+    Widgets ui(*g, Corner::topLeft, VStack{Slider{"Speed", &speed, 0, 10}});
+    frame(ui);
+    frame(ui, {press(belowCaption)});
+    frame(ui, {drag(belowCaption + Vec2d{50, 0})});
+    EXPECT_GT(speed, 2);
+    EXPECT_LT(speed, 5);
+    frame(ui, {drag(belowCaption + Vec2d{1000, 0})});
+    EXPECT_DOUBLE_EQ(speed, 10);
+    frame(ui, {release(belowCaption)});
+
+    speed = 5; // the program changes it
+    frame(ui, {wheel(belowCaption, 1)});
+    EXPECT_DOUBLE_EQ(speed, 4);
+}
+
+TEST_F(WidgetsTest, SliderKeepsWholeNumbersWhole)
+{
+    int lives = 3;
+    Widgets ui(*g, Corner::topLeft, VStack{Slider{"Lives", &lives, 1, 5}});
+    frame(ui);
+    frame(ui, {wheel(belowCaption, 1)});
+    EXPECT_EQ(lives, 2);
+    frame(ui, {wheel(belowCaption, -1)});
+    frame(ui, {wheel(belowCaption, -1)});
+    EXPECT_EQ(lives, 4);
+}
+
+TEST_F(WidgetsTest, SliderDoesNotChangeAValueOutsideItsRange)
+{
+    double speed = 50;
+    Widgets ui(*g, Corner::topLeft, VStack{Slider{"Speed", &speed, 0, 10}});
+    frame(ui, {move(belowCaption)});
+    frame(ui);
+    EXPECT_DOUBLE_EQ(speed, 50);
+}
+
+TEST_F(WidgetsTest, DraggingFromTheGameOntoASliderDoesNotMoveIt)
+{
+    double speed = 5;
+    Widgets ui(*g, Corner::topLeft, VStack{Slider{"Speed", &speed, 0, 10}});
+    frame(ui);
+    frame(ui, {press(outside)});
+    frame(ui, {drag(belowCaption)});
+    EXPECT_DOUBLE_EQ(speed, 5);
+    EXPECT_FALSE(ui.usesMouse()); // the drag belongs to the game
+}
+
+TEST_F(WidgetsTest, TextBoxAndVariableFollowEachOther)
+{
+    std::string name = "Al";
+    Widgets ui(*g, Corner::topLeft, VStack{TextBox{"Name", &name}});
+    frame(ui);
+    frame(ui, {key('B')});
+    EXPECT_EQ(name, "Al"); // nobody clicked on it yet
+    EXPECT_FALSE(ui.usesKeyboard());
+
+    click(ui, belowCaption + Vec2d{100, 0});
+    EXPECT_TRUE(ui.usesKeyboard());
+    frame(ui, {key('B', ModKey::Shift), key('C')});
+    EXPECT_EQ(name, "AlBc");
+    frame(ui, {key(Key::Backspace)});
+    EXPECT_EQ(name, "AlB");
+
+    name = ""; // the program changes it
+    frame(ui);
+    frame(ui, {key('X')});
+    EXPECT_EQ(name, "x");
+}
+
+TEST_F(WidgetsTest, EnterOrAClickElsewhereEndsTyping)
+{
+    std::string name;
+    Widgets ui(*g, Corner::topLeft, VStack{TextBox{"Name", &name}});
+    frame(ui);
+    click(ui, belowCaption);
+    frame(ui, {key(Key::ENTER)});
+    EXPECT_FALSE(ui.usesKeyboard());
+    click(ui, belowCaption);
+    EXPECT_TRUE(ui.usesKeyboard());
+    click(ui, outside);
+    EXPECT_FALSE(ui.usesKeyboard());
+}
+
+TEST_F(WidgetsTest, TellsTheGameWhichClicksAreItsOwn)
+{
+    Widgets ui(*g, Corner::topLeft, VStack{Label{"Hello"}});
+    frame(ui);
+    startFrame({press(firstRow)});
+    EXPECT_TRUE(ui.usesMouse());
+    ui.draw();
+    startFrame({drag(outside)});
+    EXPECT_TRUE(ui.usesMouse()); // it was pressed on the panel
+    ui.draw();
+    startFrame({release(outside)});
+    EXPECT_TRUE(ui.usesMouse());
+    ui.draw();
+    startFrame({press(outside)});
+    EXPECT_FALSE(ui.usesMouse());
+}
+
+TEST_F(WidgetsTest, DrawsEveryFrameAndShowsNewValues)
+{
+    int score = 0;
+    Widgets ui(*g, Corner::topLeft, VStack{Label{"Score", &score}});
+    frame(ui, {move(outside)});
+    const auto first = backend.pixels;
+    EXPECT_GT(backend.numDrawn(), 0);
+    for (int i = 0; i < 3; i++) {
+        frame(ui);
+        EXPECT_TRUE(backend.pixels == first);
+    }
+    score = 7;
+    frame(ui);
+    EXPECT_FALSE(backend.pixels == first);
+}
+
+TEST_F(WidgetsTest, GoesInTheChosenCorner)
+{
+    const Color background = backend.frame.background;
+    const std::vector<std::pair<Corner, Vec2d>> corners{
+        {Corner::topLeft, {30, 20}}, {Corner::topRight, {370, 20}},
+        {Corner::bottomLeft, {30, 280}}, {Corner::bottomRight, {370, 280}}};
+    for (auto& [corner, inside] : corners) {
+        Widgets ui(*g, corner, VStack{Label{"Hello"}});
+        frame(ui);
+        for (auto& [other, pos] : corners) {
+            const bool drawn = !(backend.at(int(pos.x), int(pos.y)) == background);
+            EXPECT_EQ(drawn, corner == other);
+        }
+    }
+}
+
+TEST(ShowValue, IsShort)
+{
+    EXPECT_EQ(LayoutHelper::showValue(0.1 + 0.2), "0.3");
+    EXPECT_EQ(LayoutHelper::showValue(5.0), "5");
+    EXPECT_EQ(LayoutHelper::showValue(100.0), "100");
+    EXPECT_EQ(LayoutHelper::showValue(-0.001), "0");
+    EXPECT_EQ(LayoutHelper::showValue(2.5f), "2.5");
+    EXPECT_EQ(LayoutHelper::showValue(12), "12");
+    EXPECT_EQ(LayoutHelper::showValue(true), "yes");
+    EXPECT_EQ(LayoutHelper::showValue(std::string{"Al"}), "Al");
+}
+
+} // namespace

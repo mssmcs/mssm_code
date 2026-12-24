@@ -17,6 +17,20 @@ LayoutLabel::~LayoutLabel()
 {
 }
 
+const std::string& LayoutLabel::currentText()
+{
+    if (textSource) {
+        text = textSource();
+    }
+    return text;
+}
+
+void LayoutLabel::setText(std::string newText)
+{
+    text = std::move(newText);
+    context->setNeedsResize();
+}
+
 void LayoutLabel::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
     const RectI contentRect = shrunk(thisRect(), padding);
@@ -24,13 +38,13 @@ void LayoutLabel::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
     if (borderColor.a > 0 || backgroundColor.a > 0) {
         drawRect(g, thisRect(), borderColor, backgroundColor);
     }
-    g.text(tPos, sizeAndFace, text, textColor, hAlign, vAlign);
+    g.text(tPos, sizeAndFace, currentText(), textColor, hAlign, vAlign);
 }
 
 SizeBound2d LayoutLabel::getBound(const PropertyBag& parentProps)
 {
     TextExtents extents;
-    context->textExtents(sizeAndFace, text, extents);
+    context->textExtents(sizeAndFace, currentText(), extents);
     SizeBound2d bound{SizeBound(extents.textWidth), SizeBound(extents.fontHeight, extents.fontHeight)};
     grow(bound, padding);
     return bound;

@@ -35,6 +35,8 @@ layouttooltipanchor.cpp layouttooltipanchor.h
 layoutlabel.cpp layoutlabel.h
 layoutimage.cpp layoutimage.h
 layouttoggle.cpp layouttoggle.h
+windowlayoutcontext.cpp windowlayoutcontext.h
+widgets.cpp widgets.h
 )
 
 target_link_libraries(${NAME} PUBLIC  image_base mssm_paths mssm_window mssm_vec canvas2d mssm_fontinfo svg2)

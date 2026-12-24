@@ -21,6 +21,11 @@ public:
     double wheelStep{0.1};  // fraction of range to move on mouse wheel
     double clickStep{0.1};  // fraction of range to move on click
 private:
+    std::function<double()> getVariable;
+    std::function<void(double)> setVariable;
+    void readVariable();
+    void changeValue(double newValue);
+
     // used during drag operation
     double dragStartValue{};
 public:
@@ -32,6 +37,8 @@ public:
     SizeBound2d getBound(const PropertyBag& parentProps) override;
     void resize(const PropertyBag& parentProps, const RectI& rect) override;
     void foreachChildImpl(std::function<void(LayoutBase*)> f, ForeachContext context, bool includeOverlay, bool includeCollapsed) override;
+    // Ties the value to a variable. The variable can round what it is given.
+    void bind(std::function<double()> get, std::function<void(double)> set);
     void stepValue(int count);
     void applyWheel(int count);
     constexpr double posMax() const { return isHorizontal ? (thisRect().width-handleSize) : (thisRect().height-handleSize); }

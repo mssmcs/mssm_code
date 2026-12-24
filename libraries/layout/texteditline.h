@@ -31,6 +31,7 @@ public:
     void onRight(bool shift) { moveCursor(1, shift); }
 
     std::string getText() const { return text; }
+    void setText(std::string newText);
 
     int selectionStart() const { return selectionDelta > 0 ? cursorPos : cursorPos + selectionDelta; }
     int selectionEnd() const { return selectionDelta > 0 ? cursorPos + selectionDelta : cursorPos; }

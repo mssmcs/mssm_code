@@ -72,7 +72,10 @@ protected:
     ButtonCallback callback;
     int buttonId{0};
     LayoutPtr child;
+    bool* checkedVariable{};
 public:
+    static constexpr int checkMarkWidth{24}; // the child needs this much free space on its left
+    bool showCheckMark{false};
     DrawStyle style{DrawStyle::button};
     int roundRadius{6};
 public:
@@ -99,6 +102,7 @@ public:
     void foreachChildImpl(std::function<void(LayoutBase*)> f, ForeachContext context, bool includeOverlay, bool includeCollapsed) override;
     void onButtonPress(const PropertyBag& parentProps, bool pressValue) override;
     //virtual void setChecked(bool checked);
+    void drawCheckMark(mssm::Canvas2d& g);
     void drawCommon(const PropertyBag& parentProps, mssm::Canvas2d& g, mssm::Color color);
     void drawMomentary(const PropertyBag& parentProps, mssm::Canvas2d &g, DrawMode mode);
     void drawCheckbox(const PropertyBag& parentProps, mssm::Canvas2d &g, DrawMode mode);
@@ -110,6 +114,7 @@ public:
             callback(buttonId, checked);
         });
     }
+    void bind(bool* variable); // for a checkbox. The variable has to outlive this
     void setId(int id) { buttonId = id; }
     int getId() const { return buttonId; }
     //EvtProp onMouse(const PropertyBag& parentProps, MouseEventReason reason, const MouseEvt &evt) override;

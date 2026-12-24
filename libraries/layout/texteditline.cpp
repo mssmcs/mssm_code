@@ -69,6 +69,13 @@ string TextEditLine::removeAt(int offset, int count)
     return result;
 }
 
+void TextEditLine::setText(string newText)
+{
+    text = std::move(newText);
+    clearSelection();
+    constrainInsertionPoint(cursorPos);
+}
+
 void TextEditLine::onDelete()
 {
     if (hasSelection()) {

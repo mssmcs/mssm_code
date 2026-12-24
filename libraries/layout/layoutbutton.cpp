@@ -149,8 +149,20 @@ LayoutButton::LayoutButton(Private privateTag, LayoutContext *context, LayoutPtr
      setParentsOfChildren();
 }
 
+void LayoutButton::bind(bool* variable)
+{
+    checkedVariable = variable;
+    checked = *variable;
+}
+
 void LayoutButton::onButtonPress(const PropertyBag& parentProps, bool pressValue)
 {
+    if (checkedVariable && type == ButtonType::checkbox) {
+        // the program may have changed the variable since this was last drawn
+        checked = !*checkedVariable;
+        *checkedVariable = checked;
+        pressValue = checked;
+    }
     if (callback) {
         callback(parentProps, std::static_pointer_cast<LayoutButton>(shared_from_this()), buttonId, pressValue);
     }
@@ -160,6 +172,9 @@ void LayoutButton::onButtonPress(const PropertyBag& parentProps, bool pressValue
 
 void LayoutButton::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
+    if (checkedVariable) {
+        checked = *checkedVariable;
+    }
     switch (type) {
     case ButtonType::normal:
         drawMomentary(parentProps, g, mode);
@@ -234,11 +249,24 @@ void LayoutButton::drawMomentary(const PropertyBag &parentProps, mssm::Canvas2d 
     }
 }
 
+void LayoutButton::drawCheckMark(mssm::Canvas2d &g)
+{
+    constexpr double size = 14;
+    const RectI rect = thisRect();
+    const Vec2d corner{rect.left() + roundRadius / 2 + 4.0, rect.pos.y + (rect.height - size) / 2};
+    g.rect(corner, size, size, GREY, rgb(10, 10, 10));
+    if (checked) {
+        for (double thickness : {0.0, 1.0}) {
+            g.polyline({corner + Vec2d{3, 6 + thickness}, corner + Vec2d{6, 9 + thickness}, corner + Vec2d{11, 3 + thickness}}, WHITE);
+        }
+    }
+}
+
 void LayoutButton::drawCheckbox(const PropertyBag &parentProps, mssm::Canvas2d &g, DrawMode mode)
 {
     mssm::Color color;
     
-    if (checked) {
+    if (checked && !showCheckMark) {
         color = rgb(101, 101, 101);
     }
     else {
@@ -258,6 +286,10 @@ void LayoutButton::drawCheckbox(const PropertyBag &parentProps, mssm::Canvas2d &
     drawCommon(parentProps, g, color);
     
     child->draw(parentProps, g);
+
+    if (showCheckMark) {
+        drawCheckMark(g);
+    }
 }
 
 void LayoutButton::drawRadio(const PropertyBag &parentProps, mssm::Canvas2d &g, DrawMode mode)

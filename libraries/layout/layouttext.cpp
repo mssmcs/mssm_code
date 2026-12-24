@@ -9,6 +9,19 @@ LayoutText::LayoutText(Private privateTag, LayoutContext *context, std::string t
     setParentsOfChildren();
 }
 
+void LayoutText::bind(std::string* textVariable)
+{
+    variable = textVariable;
+    readVariable();
+}
+
+void LayoutText::readVariable()
+{
+    if (variable && *variable != editBox.getText()) {
+        editBox.setText(*variable);
+    }
+}
+
 LayoutBase::EvtRes LayoutText::onMouse(const PropertyBag& parentProps, MouseEventReason reason, const MouseEvt &evt)
 {
     switch (evt.action) {
@@ -51,8 +64,12 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
     case KeyEvt::Action::press:
     case KeyEvt::Action::repeat:
         if (hasKeyFocus()) {
+            readVariable();
             if (key.key.isPrintableAscii()) {
                 editBox.addChar(static_cast<char>(key.key.keyCode()), key.hasShift());
+                if (variable) {
+                    *variable = editBox.getText();
+                }
                 context->setNeedsPaint();
                 return EvtRes::consumed;
             }
@@ -74,6 +91,13 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
                     editBox.onBackspace();
                     context->setNeedsPaint();
                     break;
+                case Key::ENTER:
+                case Key::ESC:
+                    releaseKeyboard();
+                    break;
+                }
+                if (variable) {
+                    *variable = editBox.getText();
                 }
             }
         }
@@ -86,6 +110,7 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
 
 void LayoutText::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
+    readVariable();
     editBox.draw(g, hasKeyFocus());
 }
 
