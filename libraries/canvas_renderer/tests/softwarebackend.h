@@ -1,0 +1,129 @@
+#ifndef SOFTWAREBACKEND_H
+#define SOFTWAREBACKEND_H
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <vector>
+
+#include "canvasbackend.h"
+
+// A back end that draws to memory without a GPU, so tests can look at the pixels.
+// It is simple and slow. It draws a pixel if the pixel's center is inside a triangle.
+class SoftwareBackend : public mssm::CanvasBackend
+{
+public:
+    struct Texture {
+        int width;
+        int height;
+        int bytesPerPixel;
+        std::vector<unsigned char> pixels;
+    };
+
+    std::map<mssm::TextureId, Texture> textures;
+    mssm::CanvasFrame frame; // the last one drawn
+    std::vector<mssm::Color> pixels;
+
+    mssm::Color at(int x, int y) const { return pixels.at(y * frame.width + x); }
+
+    // How many pixels aren't the background color
+    int numDrawn() const
+    {
+        return static_cast<int>(std::count_if(pixels.begin(), pixels.end(), [this](auto& c) { return !(c == frame.background); }));
+    }
+
+    mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format) override
+    {
+        int bytesPerPixel = format == mssm::TextureFormat::RGBA ? 4 : 1;
+        textures[nextId] = {width, height, bytesPerPixel, std::vector<unsigned char>(width * height * bytesPerPixel)};
+        return nextId++;
+    }
+
+    void updateTexture(mssm::TextureId id, const mssm::CanvasRect& rect, const void* data, int bytesPerRow) override
+    {
+        auto& texture = textures.at(id);
+        for (int row = 0; row < rect.height; row++) {
+            std::copy_n(static_cast<const unsigned char*>(data) + row * bytesPerRow, rect.width * texture.bytesPerPixel,
+                        texture.pixels.begin() + ((rect.y + row) * texture.width + rect.x) * texture.bytesPerPixel);
+        }
+    }
+
+    void destroyTexture(mssm::TextureId id) override { textures.erase(id); }
+
+    void draw(const mssm::CanvasFrame& newFrame) override
+    {
+        frame = newFrame;
+        pixels.assign(frame.width * frame.height, frame.background);
+        for (auto& draw : frame.draws) {
+            const Texture* texture = draw.texture == mssm::NoTexture ? nullptr : &textures.at(draw.texture);
+            for (uint32_t i = 0; i < draw.vertexCount; i += 3) {
+                drawTriangle(&frame.vertices[draw.firstVertex + i], draw.clip, texture);
+            }
+        }
+    }
+
+private:
+    mssm::TextureId nextId{1};
+
+    void drawTriangle(const mssm::CanvasVertex* v, const mssm::CanvasRect& clip, const Texture* texture)
+    {
+        // Twice the area of the triangle a, b, p. The sign says which side of a-b p is on.
+        auto area = [](auto& a, auto& b, double x, double y) {
+            return (double{b.x} - a.x) * (y - a.y) - (double{b.y} - a.y) * (x - a.x);
+        };
+        // A center exactly on an edge belongs to only one of the two triangles that share it
+        auto ownsEdge = [](auto& a, auto& b) { return b.y < a.y || (b.y == a.y && b.x > a.x); };
+
+        mssm::CanvasVertex a = v[0], b = v[1], c = v[2];
+        double total = area(a, b, c.x, c.y);
+        if (total == 0) {
+            return;
+        }
+        if (total < 0) {
+            std::swap(b, c);
+            total = -total;
+        }
+
+        int left = std::max(clip.x, static_cast<int>(std::floor(std::min({a.x, b.x, c.x}))));
+        int right = std::min(clip.x + clip.width, static_cast<int>(std::ceil(std::max({a.x, b.x, c.x}))));
+        int top = std::max(clip.y, static_cast<int>(std::floor(std::min({a.y, b.y, c.y}))));
+        int bottom = std::min(clip.y + clip.height, static_cast<int>(std::ceil(std::max({a.y, b.y, c.y}))));
+
+        for (int y = top; y < bottom; y++) {
+            for (int x = left; x < right; x++) {
+                double wa = area(b, c, x + 0.5, y + 0.5);
+                double wb = area(c, a, x + 0.5, y + 0.5);
+                double wc = area(a, b, x + 0.5, y + 0.5);
+                if (wa < 0 || wb < 0 || wc < 0 || (wa == 0 && !ownsEdge(b, c)) || (wb == 0 && !ownsEdge(c, a))
+                    || (wc == 0 && !ownsEdge(a, b))) {
+                    continue;
+                }
+                mssm::Color color = a.color; // every shape has one color
+                if (texture) {
+                    color = sample(*texture, color, (wa * a.u + wb * b.u + wc * c.u) / total,
+                                   (wa * a.v + wb * b.v + wc * c.v) / total);
+                }
+                blend(pixels[y * frame.width + x], color);
+            }
+        }
+    }
+
+    static mssm::Color sample(const Texture& texture, mssm::Color color, double u, double v)
+    {
+        int x = std::clamp(static_cast<int>(u * texture.width), 0, texture.width - 1);
+        int y = std::clamp(static_cast<int>(v * texture.height), 0, texture.height - 1);
+        auto* p = &texture.pixels[(y * texture.width + x) * texture.bytesPerPixel];
+        if (texture.bytesPerPixel == 1) {
+            return {color.r, color.g, color.b, static_cast<uint8_t>(color.a * p[0] / 255)};
+        }
+        return {color.r * p[0] / 255, color.g * p[1] / 255, color.b * p[2] / 255, color.a * p[3] / 255};
+    }
+
+    static void blend(mssm::Color& below, mssm::Color above)
+    {
+        auto mix = [&](int from, int to) { return static_cast<uint8_t>((to * above.a + from * (255 - above.a) + 127) / 255); };
+        below = {mix(below.r, above.r), mix(below.g, above.g), mix(below.b, above.b), mix(below.a, 255)};
+    }
+};
+
+#endif // SOFTWAREBACKEND_H
