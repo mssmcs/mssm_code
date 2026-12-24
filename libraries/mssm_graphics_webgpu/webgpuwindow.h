@@ -4,28 +4,26 @@
 #include <memory>
 #include <string>
 
-#include "color.h"
+#include "canvasrenderer.h"
 #include "glfwindow.h"
+#include "webgpu_canvas_backend.h"
 #include "webgpu_context.h"
 #include "webgpu_surface.h"
 
-// A window that WebGPU draws to. So far it only fills itself with a color:
-//
-//     WebGpuWindow window("Title", 800, 600);
-//     while (window.update(true)) {
-//         window.setBackground(mssm::BLUE);
-//     }
+// A window with a canvas that WebGPU draws. Apps normally use mssm::Graphics instead.
 class WebGpuWindow : public mssm::CoreWindowGLFW
 {
 private:
-    mssm::WebGpuContext                  context;
-    std::unique_ptr<mssm::WebGpuSurface> surface;
-    WGPUTextureView                      frameView{nullptr}; // owned by surface
-    mssm::Color                          background{mssm::BLACK};
+    // Each of these uses the ones above it, so the order matters
+    mssm::WebGpuContext                        context;
+    std::unique_ptr<mssm::WebGpuSurface>       surface;
+    std::unique_ptr<mssm::WebGpuCanvasBackend> canvasBackend;
+    std::unique_ptr<mssm::CanvasRenderer>      canvas;
 public:
     WebGpuWindow(std::string title, int width, int height);
 
-    void setBackground(mssm::Color c) { background = c; }
+    // Null until the first update()
+    mssm::Canvas2d* getCanvas() { return canvas.get(); }
 
 protected:
     void configure() override;
