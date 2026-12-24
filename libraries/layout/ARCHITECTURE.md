@@ -35,12 +35,12 @@ This document captures the core runtime rules for the layout system and practica
 ## Resize / Invalidation
 
 - `setNeedsResize()` marks geometry/layout dirty and also requests a paint pass. `LayoutManager` runs a full `resize` pass on the root when the flag is set.
-- `setNeedsPaint()` marks visual-only dirt (hover, pressed state, text caret/selection, value slider thumb). Does **not** run `resize()`.
+- `setNeedsPaint()` marks visual-only changes (hover, pressed state, text caret/selection, value slider thumb). Does **not** run `resize()`.
 - Pure visual updates should call `setNeedsPaint()`, not `setNeedsResize()`, unless layout geometry actually changes.
 
-`LayoutManager::draw()` runs `resize()` only when `getNeedsResize()` is true. It draws when `getNeedsPaint()` is true, the keyboard focus caret is active (`isAnyKeyboardFocus()`), or the hover chain is non-empty (hover highlight and menu auto-open).
+`LayoutManager::draw()` runs `resize()` only when `getNeedsResize()` is true. It draws every frame, because the window is cleared for each frame. So `setNeedsPaint()` does nothing for now.
 
-Hold **Alt** during run to see per-frame `resized:` and `painted:` stats in the overlay.
+Hold **Alt** during run to see per-frame stats such as `resized:` in the overlay. Set `LayoutManager::showStatsOnAlt` to false to turn this off.
 
 ### When to call `setNeedsResize()`
 

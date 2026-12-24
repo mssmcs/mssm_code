@@ -1,6 +1,6 @@
 
 set(NAME "mssm_window")
-# DEPENDS_ON: glew
+# DEPENDS_ON: glew vec
 
 # include(${PROJECT_SOURCE_DIR}/cmake/StaticAnalyzers.cmake)
 
@@ -25,9 +25,14 @@ windowbase.h
 windowbase.cpp
 windowevents.h windowevents.cpp
 eventmanager.h eventmanager.cpp
+gamepad.h gamepad.cpp
 )
 
-target_link_libraries(${NAME} PUBLIC glew glfw)
+target_link_libraries(${NAME} PUBLIC glew glfw mssm_vec)
 set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
 
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+if(MSSM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

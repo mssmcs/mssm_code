@@ -106,6 +106,14 @@ void LayoutManager::propagateEvents(const PropertyBag &parentProps, double elaps
             propagateKey(parentProps, screenRect, keyEvt);
             sent = true;
             break;
+        case mssm::EvtType::TextInput:
+            keyEvt.action = KeyEvt::Action::type;
+            keyEvt.key = mssm::Key::None;
+            keyEvt.character = e.arg;
+            keyEvt.mods = e.mods;
+            propagateKey(parentProps, screenRect, keyEvt);
+            sent = true;
+            break;
         case mssm::EvtType::MusicEvent:
             break;
         case mssm::EvtType::WindowResize:
@@ -134,7 +142,6 @@ void LayoutManager::draw(mssm::CoreWindow& window, mssm::Canvas2d &g)
     stats.eventsProcessed = 0;
     stats.overlayCount = context->overlays.size();
     stats.resizedThisFrame = false;
-    stats.paintedThisFrame = false;
 
     PropertyBag parentProps;
 
@@ -179,35 +186,26 @@ void LayoutManager::draw(mssm::CoreWindow& window, mssm::Canvas2d &g)
             stats.resizedThisFrame = true;
         }
 
-        if (context->getNeedsPaint() || context->isAnyKeyboardFocus()) {
-            stats.paintedThisFrame = true;
+        // The window is cleared for each frame, so this has to draw even if nothing changed
+        g.resetClip();
 
-            g.resetClip();
+        layout->draw(parentProps, g);
 
-            layout->draw(parentProps, g);
+        g.resetClip();
 
-            g.resetClip();
-
-            for (LayoutPtr overlay : context->overlays) {
-                overlay->draw(parentProps, g);
-            }
-
-            layout->debugDraw(g);
-
-            window.setCursor(context->getCursor());
-
-            context->setCursor(
-                mssm::CoreWindowCursor::arrow);
-
-            if (layout->hasDragFocus()) {
-                g.rect({0, 0}, g.width() - 1, g.height() - 1, mssm::RED);
-            }
-
-            context->clearNeedsPaint();
+        for (LayoutPtr overlay : context->overlays) {
+            overlay->draw(parentProps, g);
         }
+
+        layout->debugDraw(g);
+
+        window.setCursor(context->getCursor());
+
+        context->setCursor(
+            mssm::CoreWindowCursor::arrow);
     }
 
-    if (window.isAltKeyPressed()) {
+    if (showStatsOnAlt && window.isAltKeyPressed()) {
         constexpr double rightMargin = 10.0;
         constexpr double bottomMargin = 10.0;
         const double rightX = g.width() - rightMargin;
@@ -219,7 +217,6 @@ void LayoutManager::draw(mssm::CoreWindow& window, mssm::Canvas2d &g)
             y -= 4;
         };
 
-        drawRight(std::string("painted: ") + (stats.paintedThisFrame ? "yes" : "no"), 16);
         drawRight(std::string("resized: ") + (stats.resizedThisFrame ? "yes" : "no"), 16);
         drawRight("overlays: " + std::to_string(stats.overlayCount), 16);
         drawRight("nodes: " + std::to_string(stats.nodesVisited), 16);
@@ -265,10 +262,6 @@ void LayoutManager::propagateMouse(const PropertyBag &parentProps, const RectI &
 
 void LayoutManager::propagateKey(const PropertyBag &parentProps, const RectI &clip, KeyEvt &evt)
 {
-    if (evt.key == mssm::Key::Tab) {
-        context->setDebug(true);
-    }
-
     LayoutBase::EvtProp prop = LayoutBase::EvtProp::normal;
 
     if (!context->overlays.empty()) {

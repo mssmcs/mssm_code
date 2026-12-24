@@ -1,6 +1,8 @@
 #include "vulksurfacerendermanager.h"
 #include "vulkstaticmeshinternal.h"
 #include <array>
+#include <stdexcept>
+#include "stb_image.h"
 #include "stb_image_write.h"
 
 VulkSurfaceRenderManager::VulkSurfaceRenderManager() {}
@@ -127,9 +129,23 @@ std::vector<VkImageView> VulkSurfaceRenderManager::imageViews()
     return views;
 }
 
-VulkImageInternal::VulkImageInternal(std::string filename, uint32_t texIndex, bool cachePixels)
-    : filename{filename}, texIndex{texIndex}, cachePixels{cachePixels}
+std::vector<mssm::ImageStyle> VulkSurfaceRenderManager::imageStyles() const
 {
+    std::vector<mssm::ImageStyle> styles;
+    for (auto& img : images) {
+        styles.push_back(img->getStyle());
+    }
+    return styles;
+}
+
+VulkImageInternal::VulkImageInternal(std::string filename, uint32_t texIndex, bool cachePixels, mssm::ImageStyle style)
+    : filename{filename}, texIndex{texIndex}, cachePixels{cachePixels}, style{style}
+{
+    // The pixels are loaded later, but the program can ask for the size right away
+    int channels{};
+    if (!stbi_info(filename.c_str(), &w, &h, &channels)) {
+        throw std::runtime_error("Could not load the image " + filename + ": " + stbi_failure_reason());
+    }
 }
 
 VulkImageInternal::VulkImageInternal(int width, int height, uint32_t texIndex, bool cachePixels)
@@ -150,7 +166,7 @@ void VulkImageInternal::load(VulkCommandPool &commandPool)
     if (!isLoaded) {
         if (filename.empty()) {
             // TODO: do this in one step
-            image.create(commandPool, w, h, VK_FORMAT_R8G8B8A8_SRGB, cachePixels);
+            image.create(commandPool, w, h, VK_FORMAT_R8G8B8A8_UNORM, cachePixels);
             image.setPixels(commandPool, std::span<const mssm::Color>(pixels, w*h));
             delete [] pixels;  // why delete then recreate?  I think because the new set of pixels have been memory mapped
             if (cachePixels) {
@@ -421,15 +437,15 @@ void VulkDrawContext::cmdBindDescriptorSetsImpl(VulkPipelineLayout& layout, Vulk
 
 
 
-std::shared_ptr<mssm::ImageInternal> VulkSurfaceRenderManager::loadImg(std::string filename, bool cachePixels)
+std::shared_ptr<mssm::ImageInternal> VulkSurfaceRenderManager::loadImg(std::string filename, bool cachePixels, mssm::ImageStyle style)
 {
     for (auto& img : images) {
-        if (img->getFilename() == filename) {
+        if (img->getFilename() == filename && img->getStyle() == style) {
             return img;
         }
     }
     imagesDirty = true;
-    auto img = std::make_shared<VulkImageInternal>(filename, images.size(), cachePixels);
+    auto img = std::make_shared<VulkImageInternal>(filename, images.size(), cachePixels, style);
     images.push_back(img);
     return img;
 }

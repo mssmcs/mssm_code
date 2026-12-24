@@ -32,6 +32,7 @@ void main() {
     vec3 norm = fragNormal;
 
     vec4 baseColor = fragColor * texture(texSampler[PushConstants.textureId], fragTexCoord);
+    baseColor.rgb = pow(baseColor.rgb, vec3(2.2)); // light adds up only in linear color
 
     vec4 litColor = vec4(ubo.lightColor, 1.0) * baseColor;
 
@@ -61,5 +62,5 @@ void main() {
 
     result.a = baseColor.a; // hack
 
-    outColor = result;
+    outColor = vec4(pow(result.rgb, vec3(1.0 / 2.2)), result.a); // back to the screen's color
 }

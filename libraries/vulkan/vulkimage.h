@@ -121,7 +121,7 @@ class VulkImage : public VulkHandle<VkImage>
 public:
     VulkImage() {}
     VulkImage(VulkCommandPool &commandPool, std::string filename, bool retainBuffer = false);
-    VulkImage(VulkCommandPool& commandPool, int width, int height, VkFormat format = VK_FORMAT_R8G8B8A8_SRGB, bool retainBuffer = true);
+    VulkImage(VulkCommandPool& commandPool, int width, int height, VkFormat format = VK_FORMAT_R8G8B8A8_UNORM, bool retainBuffer = true);
     VulkImage(VulkImage& other) = delete;
     VulkImage& operator=(VulkImage& other) = delete;
 
@@ -220,7 +220,7 @@ void VulkImage::setPixels(VulkCommandPool &commandPool,  std::span<const PIXEL> 
 class VulkSampler : public VulkHandle<VkSampler> {
 public:
     VulkSampler() {}
-    VulkSampler(VulkDevice &device);
+    VulkSampler(VulkDevice &device, VkFilter filter = VK_FILTER_LINEAR);
     VulkSampler(VulkSampler& other) = delete;
     VulkSampler& operator=(VulkSampler& other) = delete;
     VulkSampler(VulkSampler&& other)

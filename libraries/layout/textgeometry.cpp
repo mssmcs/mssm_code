@@ -10,7 +10,7 @@ void TextGeometry::update(double x,
                           HAlign hAlign,
                           VAlign vAlign)
 {
-    bool sizeChanged = this->sizeAndFace != sizeAndFace;
+    bool sizeChanged = this->sizeAndFace != sizeAndFace || characterXOffsets.empty(); // empty until the first update
     bool textChanged = this->text != text;
     bool alignChanged = this->hAlign != hAlign || this->vAlign != vAlign;
     bool posChanged = x != xPos || y != yPos;

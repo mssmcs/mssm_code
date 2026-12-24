@@ -72,6 +72,7 @@ std::ostream& operator<<(std::ostream& os, const Event& evt)
     case EvtType::MouseWheel:   os << "MouseWheel  "; break;
     case EvtType::MusicEvent:   os << "MusicEvent  "; break;
     case EvtType::WindowResize: os << "WindowResize"; break;
+    case EvtType::TextInput:    os << "TextInput   "; break;
     }
 
     os << " x: " << setw(5) << evt.x << " y: " << setw(5) << evt.y << " arg: " << evt.arg;
@@ -200,6 +201,12 @@ void key(GLFWwindow* window, int key, int /*scancode*/, int action, int mods)
         g->postEvent(g->currMousePosX(), g->currMousePosY(), EvtType::KeyRepeat, cvtMods(mods), key);
         break;
     }
+}
+
+void characterCallback(GLFWwindow* window, unsigned int codepoint)
+{
+    WindowEventSink* g = reinterpret_cast<WindowEventSink*>(glfwGetWindowUserPointer(window));
+    g->postEvent(g->currMousePosX(), g->currMousePosY(), EvtType::TextInput, cvtMods(g_CurrentMods), static_cast<int>(codepoint));
 }
 
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
@@ -351,6 +358,7 @@ GLFWwindow *buildWindow(WindowEventSink* owner, int width, int height, string ti
     glfwSetWindowUserPointer(window, owner);
 
     glfwSetKeyCallback(window, key);
+    glfwSetCharCallback(window, characterCallback);
     glfwSetMouseButtonCallback(window, mouseButtonCallback);
     glfwSetCursorPosCallback(window, mousePosCallback);
     glfwSetScrollCallback(window, scrollWheelCallback);
@@ -462,12 +470,53 @@ void CoreWindowGLFW::handleToggleFullScreen()
     }
 }
 
+static std::vector<GamepadState> readGamepads(GLFWwindow* window)
+{
+    // PadButton must have the same order as GLFW's buttons
+    static_assert(GamepadState::NumButtons == GLFW_GAMEPAD_BUTTON_LAST + 1);
+    static_assert(static_cast<int>(PadButton::A) == GLFW_GAMEPAD_BUTTON_A);
+    static_assert(static_cast<int>(PadButton::Y) == GLFW_GAMEPAD_BUTTON_Y);
+    static_assert(static_cast<int>(PadButton::RightBumper) == GLFW_GAMEPAD_BUTTON_RIGHT_BUMPER);
+    static_assert(static_cast<int>(PadButton::Start) == GLFW_GAMEPAD_BUTTON_START);
+    static_assert(static_cast<int>(PadButton::RightStick) == GLFW_GAMEPAD_BUTTON_RIGHT_THUMB);
+    static_assert(static_cast<int>(PadButton::Up) == GLFW_GAMEPAD_BUTTON_DPAD_UP);
+    static_assert(static_cast<int>(PadButton::Left) == GLFW_GAMEPAD_BUTTON_DPAD_LEFT);
+
+    // Like the keyboard, a controller only works in the window that's in front
+    bool isInFront = glfwGetWindowAttrib(window, GLFW_FOCUSED);
+
+    // Programs without a controller must keep working even if the system can't look for one
+    GLFWerrorfun onError = glfwSetErrorCallback(nullptr);
+
+    std::vector<GamepadState> devices(GLFW_JOYSTICK_LAST + 1);
+    for (int i = 0; i <= GLFW_JOYSTICK_LAST; i++) {
+        GLFWgamepadstate glfw;
+        if (!glfwGetGamepadState(i, &glfw)) {
+            continue; // nothing there, or not a game controller
+        }
+        GamepadState& state = devices[i];
+        state.isConnected = true;
+        if (isInFront) {
+            for (int button = 0; button < GamepadState::NumButtons; button++) {
+                state.buttons[button] = glfw.buttons[button] == GLFW_PRESS;
+            }
+            state.leftStick = {glfw.axes[GLFW_GAMEPAD_AXIS_LEFT_X], glfw.axes[GLFW_GAMEPAD_AXIS_LEFT_Y]};
+            state.rightStick = {glfw.axes[GLFW_GAMEPAD_AXIS_RIGHT_X], glfw.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y]};
+            state.leftTrigger = (glfw.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1) / 2; // GLFW's go from -1 to 1
+            state.rightTrigger = (glfw.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1) / 2;
+        }
+    }
+    glfwSetErrorCallback(onError);
+    return devices;
+}
+
 void CoreWindowGLFW::pollEvents()
 {
     if (isOpenGL) {
         glfwSwapBuffers(window);
     }
     glfwPollEvents();
+    updateGamepads(readGamepads(window));
 }
 
 } // namespace mssm

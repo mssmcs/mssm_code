@@ -43,10 +43,12 @@ public:
     enum class Action {
         press,
         repeat,
-        release
+        release,
+        type // a character was typed. This comes after the press or repeat of its key
     };
     Action action{};
     mssm::Key key{mssm::Key::None};
+    int character{0}; // only for type (Unicode)
     mssm::ModKey  mods;
     Vec2d pos;
     bool insideElement{false};
@@ -91,7 +93,6 @@ class LayoutContext : public TextMetrics {
     LayoutPtr keyFocus{};
     LayoutPtr dragFocus{};
     bool needsResize{true};
-    bool needsPaint{true};
     RectI windowRect;
     bool debug{false};
     std::vector<HoverItem> hoverChain;
@@ -132,13 +133,12 @@ public:
 
     virtual void debugMouse(const RectI& rect, MouseEventReason reason, const MouseEvt& evt) = 0;
 
-    void setNeedsResize() { needsResize = true; needsPaint = true; }
+    void setNeedsResize() { needsResize = true; }
     bool getNeedsResize() const { return needsResize; }
     void clearNeedsResize() { needsResize = false; }
 
-    void setNeedsPaint() { needsPaint = true; }
-    bool getNeedsPaint() const { return needsPaint; }
-    void clearNeedsPaint() { needsPaint = false; }
+    // For changes that only affect drawing. Every frame is drawn, so this does nothing for now.
+    void setNeedsPaint() {}
 
     void pushOverlay(LayoutPtr overlay);
     void removeOverlay(LayoutPtr overlay);

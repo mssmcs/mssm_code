@@ -34,9 +34,9 @@ protected:
 
     // ImageLoader interface
 public:
-    std::shared_ptr<ImageInternal> loadImg(std::string filename, bool cachePixels) override
+    std::shared_ptr<ImageInternal> loadImg(std::string filename, bool cachePixels, ImageStyle style) override
     {
-        return imageLoader->loadImg(Paths::findAsset(filename), cachePixels);
+        return imageLoader->loadImg(Paths::findAsset(filename), cachePixels, style);
     }
     std::shared_ptr<ImageInternal> createImg(int width, int height, Color c, bool cachePixels) override
     {

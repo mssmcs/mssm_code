@@ -114,6 +114,8 @@ class VulkCanvas : public VulkCanvasBase, public mssm::Canvas3d
     std::vector<VkRect2D> clipRects;
 
     VulkSampler textureSampler;
+    VulkSampler pixelArtSampler;
+    std::vector<VkSampler> imageSamplers(); // one for each of the render manager's images
 
     VulkImage *fontAtlas;
 

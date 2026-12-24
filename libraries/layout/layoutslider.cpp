@@ -18,7 +18,9 @@ LayoutSlider::LayoutSlider(Private privateTag,
 LayoutBase::EvtRes LayoutSlider::onMouse(const PropertyBag& parentProps, MouseEventReason reason, const MouseEvt &evt)
 {
     const int dragThreshold = 10;
-    
+
+    readVariable();
+
     switch (evt.action) {
     case MouseEvt::Action::exitOverlayParent:
         break;
@@ -33,13 +35,15 @@ LayoutBase::EvtRes LayoutSlider::onMouse(const PropertyBag& parentProps, MouseEv
         hovering = true;
         break;
     case MouseEvt::Action::drag:
+        if (!hasDragFocus()) {
+            break; // the drag started somewhere else
+        }
         hovering = true;
         if (evt.dragMax > dragThreshold) {
             int dragDistPixels = isHorizontal ? evt.dragDelta.x : evt.dragDelta.y;
             auto origPos = posFromValue(dragStartValue);
             auto newPos = origPos + dragDistPixels;
-            value = valueFromPos(newPos);
-            context->setNeedsPaint();
+            changeValue(valueFromPos(newPos));
         }
         break;
     case MouseEvt::Action::press:
@@ -67,6 +71,8 @@ LayoutBase::EvtRes LayoutSlider::onMouse(const PropertyBag& parentProps, MouseEv
 
 void LayoutSlider::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
+    readVariable();
+
     // do in resize?
     handleSize = std::max(minHandleSize, static_cast<int>((isHorizontal ? width : height)*proportion));
     int handlePos = posFromValue(value);
@@ -78,7 +84,7 @@ void LayoutSlider::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
     
     drawRect(g, *this, TRANS, hovering ? medGrey : darkGrey);
     handleRect.shrink(2);
-    drawRect(g, handleRect, TRANS, hovering ? ltGrey : medGrey);
+    drawRect(g, handleRect, TRANS, hovering ? rgb(130, 130, 130) : ltGrey);
 }
 
 SizeBound2d LayoutSlider::getBound(const PropertyBag& parentProps)
@@ -95,13 +101,36 @@ void LayoutSlider::foreachChildImpl(std::function<void(LayoutBase *)> f, Foreach
 {
 }
 
+void LayoutSlider::bind(std::function<double()> get, std::function<void(double)> set)
+{
+    getVariable = std::move(get);
+    setVariable = std::move(set);
+    readVariable();
+}
+
+void LayoutSlider::readVariable()
+{
+    if (getVariable) {
+        value = getVariable();
+    }
+}
+
+void LayoutSlider::changeValue(double newValue)
+{
+    value = newValue;
+    if (setVariable) {
+        setVariable(value);
+        readVariable();
+    }
+    context->setNeedsPaint();
+}
+
 void LayoutSlider::stepValue(int count)
 {
     double t = tFromValue(value);
     t += count * clickStep;
     t = std::clamp(t, 0., 1.);
-    value = valueFromT(t);
-    context->setNeedsPaint();
+    changeValue(valueFromT(t));
 }
 
 void LayoutSlider::applyWheel(int count)
@@ -109,6 +138,5 @@ void LayoutSlider::applyWheel(int count)
     double t = tFromValue(value);
     t -= count * wheelStep;
     t = std::clamp(t, 0., 1.);
-    value = valueFromT(t);
-    context->setNeedsPaint();
+    changeValue(valueFromT(t));
 }

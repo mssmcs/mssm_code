@@ -20,7 +20,7 @@ public:
 
     // ImageLoader interface
 public:
-    std::shared_ptr<mssm::ImageInternal> loadImg(std::string filename, bool cachePixels) override;
+    std::shared_ptr<mssm::ImageInternal> loadImg(std::string filename, bool cachePixels, ImageStyle style) override;
     std::shared_ptr<mssm::ImageInternal> createImg(int width,
                                              int height,
                                              Color c,

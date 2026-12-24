@@ -9,6 +9,19 @@ LayoutText::LayoutText(Private privateTag, LayoutContext *context, std::string t
     setParentsOfChildren();
 }
 
+void LayoutText::bind(std::string* textVariable)
+{
+    variable = textVariable;
+    readVariable();
+}
+
+void LayoutText::readVariable()
+{
+    if (variable && *variable != editBox.getText()) {
+        editBox.setText(*variable);
+    }
+}
+
 LayoutBase::EvtRes LayoutText::onMouse(const PropertyBag& parentProps, MouseEventReason reason, const MouseEvt &evt)
 {
     switch (evt.action) {
@@ -51,10 +64,9 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
     case KeyEvt::Action::press:
     case KeyEvt::Action::repeat:
         if (hasKeyFocus()) {
+            readVariable();
             if (key.key.isPrintableAscii()) {
-                editBox.addChar(static_cast<char>(key.key.keyCode()), key.hasShift());
-                context->setNeedsPaint();
-                return EvtRes::consumed;
+                return EvtRes::consumed; // the character comes separately
             }
             else {
                 switch (key.key) {
@@ -74,8 +86,27 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
                     editBox.onBackspace();
                     context->setNeedsPaint();
                     break;
+                case Key::ENTER:
+                case Key::ESC:
+                    releaseKeyboard();
+                    break;
+                }
+                if (variable) {
+                    *variable = editBox.getText();
                 }
             }
+        }
+        break;
+    case KeyEvt::Action::type:
+        // The text is one byte per character, so it can only hold ASCII
+        if (hasKeyFocus() && key.character >= 32 && key.character <= 126) {
+            readVariable();
+            editBox.addChar(static_cast<char>(key.character));
+            if (variable) {
+                *variable = editBox.getText();
+            }
+            context->setNeedsPaint();
+            return EvtRes::consumed;
         }
         break;
     case KeyEvt::Action::release:
@@ -86,6 +117,7 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
 
 void LayoutText::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
+    readVariable();
     editBox.draw(g, hasKeyFocus());
 }
 

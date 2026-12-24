@@ -69,6 +69,13 @@ string TextEditLine::removeAt(int offset, int count)
     return result;
 }
 
+void TextEditLine::setText(string newText)
+{
+    text = std::move(newText);
+    clearSelection();
+    constrainInsertionPoint(cursorPos);
+}
+
 void TextEditLine::onDelete()
 {
     if (hasSelection()) {
@@ -110,14 +117,4 @@ void TextEditLine::addChar(char c)
     }
     text.insert(cursorPos, 1, c);
     cursorPos++;
-}
-
-void TextEditLine::addChar(char c, bool shift)
-{
-    if (std::isupper(c) && !shift) {
-        c = std::tolower(c);
-    } else if (std::islower(c) && shift) {
-        c = std::toupper(c);
-    }
-    addChar(c);
 }

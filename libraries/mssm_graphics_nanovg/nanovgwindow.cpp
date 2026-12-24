@@ -78,17 +78,18 @@ int nvgCreateImageCache(NVGcontext* ctx, unsigned char*& cachedImg, const char* 
 //     }
 // }
 
-std::shared_ptr<mssm::ImageInternal> NanovgWindow::loadImg(std::string filename, bool cachePixels)
+std::shared_ptr<mssm::ImageInternal> NanovgWindow::loadImg(std::string filename, bool cachePixels, ImageStyle style)
 {
     auto fpath = Paths::findAsset(filename);
     unsigned char* cachedImage = nullptr;
     int idx;
+    int flags = style == ImageStyle::pixelArt ? NVG_IMAGE_NEAREST : 0;
 
     if (cachePixels) {
-        idx = nvgCreateImageCache(vg, cachedImage, fpath.c_str(), 0);
+        idx = nvgCreateImageCache(vg, cachedImage, fpath.c_str(), flags);
     }
     else {
-        idx = nvgCreateImage(vg, fpath.c_str(), 0);
+        idx = nvgCreateImage(vg, fpath.c_str(), flags);
     }
 
     if (idx) {

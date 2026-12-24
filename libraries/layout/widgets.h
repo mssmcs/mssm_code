@@ -1,0 +1,85 @@
+#ifndef WIDGETS_H
+#define WIDGETS_H
+
+// Buttons, sliders and other widgets in a corner of the window, on top of a game:
+//
+//     double speed = 5;
+//     int    score = 0;
+//
+//     Widgets ui(g, Corner::topLeft, VStack{
+//         Label{"Score", &score},
+//         Slider{"Speed", &speed, 0, 10},
+//         Button{"Restart", [&] { score = 0; }},
+//     });
+//
+//     while (g.draw()) {
+//         ... draw the game ...
+//         ui.draw();
+//     }
+//
+// To use this, add layout to the LIBRARIES in the app's CMakeLists.txt.
+
+#include "layouthelper.h"
+#include "layoutmanager.h"
+#include "windowlayoutcontext.h"
+
+#include <functional>
+#include <memory>
+
+namespace mssm {
+
+using LayoutHelper::Button;
+using LayoutHelper::CheckBox;
+using LayoutHelper::HStack;
+using LayoutHelper::Label;
+using LayoutHelper::Slider;
+using LayoutHelper::TextBox;
+using LayoutHelper::VStack;
+
+enum class Corner {
+    topLeft,
+    topRight,
+    bottomLeft,
+    bottomRight
+};
+
+class Widgets
+{
+    class Panel;
+
+    CoreWindow& window;
+    Canvas2d& canvas;
+    std::function<void()> prepareCanvas;
+    WindowLayoutContext context;
+    std::shared_ptr<Panel> panel;
+    LayoutManager manager;
+public:
+    // g is the program's Graphics or Graphics3d. It has to outlive this, and so do the
+    // variables that the widgets use.
+    template <typename GRAPHICS>
+    Widgets(GRAPHICS& g, Corner corner, LayoutHelper::Wrapper widgets)
+        : Widgets(*g.getWindow(), g, corner, widgets)
+    {
+        if constexpr (requires { g.resetModelMatrix(); }) {
+            // Some back ends still use the last mesh's matrix, which would move the widgets
+            prepareCanvas = [&g] { g.resetModelMatrix(); };
+        }
+    }
+    Widgets(CoreWindow& window, Canvas2d& canvas, Corner corner, LayoutHelper::Builder widgets);
+    ~Widgets();
+    Widgets(const Widgets&) = delete;
+    Widgets& operator=(const Widgets&) = delete;
+
+    // Also handles the mouse and keyboard, so call this once in every frame, after drawing the game
+    void draw();
+
+    // Is the mouse on a widget? While a button is held down, this is about where it was pressed.
+    bool usesMouse() const;
+
+    // Is the user typing in a text box?
+    bool usesKeyboard() const { return context.isAnyKeyboardFocus(); }
+};
+
+} // namespace mssm
+
+#endif // WIDGETS_H

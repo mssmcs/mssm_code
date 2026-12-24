@@ -143,6 +143,99 @@ Reference implementation: `libraries/layout/tests/` (`layout_sizebound_tests`, `
 
 Apps can still add their own gtest executables under `<app>/tests/`. Add `googletest` to the app `LIBRARIES` list and use `gtest_discover_tests` as in the `googletest` library template. Prefer `libraries/<lib>/tests/` for code shared across apps.
 
+## Widgets in a game
+
+Add `layout` to your app's `set(LIBRARIES ...)`, and include `widgets.h`:
+
+```cpp
+Widgets ui(g, Corner::topLeft, VStack{
+    Label{"Score", &score},
+    Slider{"Speed", &speed, 0, 10},
+    CheckBox{"Sound", &sound},
+    TextBox{"Name", &name},
+    Button{"Restart", [&] { score = 0; }},
+});
+
+while (g.draw()) {
+    // draw the game here
+    ui.draw(); // last, so it's on top
+}
+```
+
+Each widget is tied to a variable, which has to exist for as long as `ui` does. Use `ui.usesMouse()` and `ui.usesKeyboard()` to tell whether a click or key is meant for a widget instead of the game. It works with every graphics back end. See `widgets_example` in the examples repo.
+
+## 2D games
+
+Add `game2d` to your app's `set(LIBRARIES ...)`, and include `game2d.h`:
+
+```cpp
+SpriteSheet sheet(g, "hero.png", 16, 16, ImageStyle::pixelArt); // cut into 16 x 16 frames
+Animation walk{1, 4, 10};                                       // frames 1 to 4, 10 per second
+
+Sprite hero(sheet, {100, 200});
+hero.velocity = {50, 0};
+hero.play(walk);
+
+while (g.draw()) {
+    hero.update(g.elapsedSeconds()); // moves and animates
+    hero.draw(g);
+}
+```
+
+`hero.touches(other)` checks for a collision, and `pushOut(ball.circle(), wall)` says how far to move something so that it no longer overlaps. `ImageStyle::pixelArt` keeps enlarged pixels sharp, for an `Image` too. It works with every graphics back end. See `catch_the_fruit` in the examples repo.
+
+### Levels, cameras and timers
+
+A `TileMap` is a level that you type as rows of letters. A `Camera2d` scrolls and zooms: draw with it instead of `g`, and use `g` for what stays in place, such as the score. A `Timer` goes off once or again and again.
+
+```cpp
+SpriteSheet tiles(g, "tiles.png", 16, 16, ImageStyle::pixelArt);
+TileMap level(tiles, 48, {{'#', 0}, {'=', 2}}, { // 48 pixel tiles. # is frame 0, and = is frame 2.
+    "....===......",
+    "H............",
+    "#####..######",
+});
+level.setSolid("#=");             // these stop sprites
+hero.pos = level.take('H').at(0); // the center of the H, which becomes empty
+
+Camera2d camera(g);
+Timer    spawn = Timer::every(1.5);
+
+while (g.draw()) {
+    double seconds = g.elapsedSeconds();
+
+    hero.velocity.y += 1500 * seconds;                 // gravity
+    bool standing = hero.update(seconds, level).bottom; // moves, but not into solid tiles
+
+    camera.follow(hero.pos);
+    camera.keepInside(level.bounds());
+    level.draw(camera);
+    hero.draw(camera);
+
+    if (spawn.update(seconds)) {
+        // another 1.5 seconds have passed
+    }
+}
+```
+
+`camera.toWorld(g.mousePos())` is where the mouse is in the level. See `coin_run` in the examples repo.
+
+### Game controllers
+
+Every program can read game controllers. This doesn't need `game2d`. `moveDirection` combines the arrow keys, WASD and the left stick:
+
+```cpp
+hero.velocity = 250 * moveDirection(g); // its length is at most 1, so diagonals aren't faster
+
+if (g.onKeyPress(Key::Space) || g.gamepad().onPress(PadButton::A)) {
+    // jump
+}
+
+Vec2d aim = g.gamepad(1).rightStick(); // the second controller
+```
+
+With no controller plugged in, the sticks are at 0 and no button is pressed, so there's nothing to check first. Controllers can be plugged in while the program runs.
+
 ## New App Scaffolding
 
 Use scaffold scripts to create a new app folder from a template without inheriting

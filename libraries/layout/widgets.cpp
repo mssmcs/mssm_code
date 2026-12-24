@@ -1,0 +1,84 @@
+#include "widgets.h"
+
+#include "layoutadapter.h"
+#include "rectdraw.h"
+
+using namespace mssm;
+
+// Fills the window, and puts its child in a corner with a background behind it
+class Widgets::Panel : public LayoutAdapter
+{
+    static constexpr int gap = 10;       // between the panel and the edge of the window
+    static constexpr int padding = 8;    // around the widgets
+    static constexpr int minWidth = 200; // so the panel doesn't change size with every number
+
+    Corner corner;
+    RectI background;
+public:
+    Panel(Private privateTag, LayoutContext* context, Corner corner, LayoutPtr child)
+        : LayoutAdapter{privateTag, context, child}, corner{corner}
+    {
+    }
+    static std::shared_ptr<Panel> make(LayoutContext* context, Corner corner, LayoutPtr child)
+    {
+        return std::make_shared<Panel>(Private{}, context, corner, child);
+    }
+
+    std::string getTypeStr() const override { return "Panel"; }
+
+    bool contains(Vec2d pos) const { return background.within(pos); }
+
+    void resize(const PropertyBag& parentProps, const RectI& rect) override
+    {
+        setRect(rect);
+        const auto bound = child->getBound(parentProps);
+        const int w = std::min(std::max(bound.xBound.minSize + 2 * padding, minWidth), std::max(0, rect.width - 2 * gap));
+        const int h = std::min(bound.yBound.minSize + 2 * padding, std::max(0, rect.height - 2 * gap));
+        const bool left = corner == Corner::topLeft || corner == Corner::bottomLeft;
+        const bool top = corner == Corner::topLeft || corner == Corner::topRight;
+        const int x = left ? rect.pos.x + gap : rect.pos.x + rect.width - gap - w;
+        const int y = top ? rect.pos.y + gap : rect.pos.y + rect.height - gap - h;
+        background = RectI{{x, y}, w, h};
+        child->resize(parentProps, shrunk(background, Padding{padding}));
+    }
+
+    void draw(const PropertyBag& parentProps, Canvas2d& g) override
+    {
+        drawRoundedRect(g, background, 0, 6, rgb(70, 70, 70), Color{20, 20, 20, 210});
+        child->draw(parentProps, g);
+    }
+};
+
+Widgets::Widgets(CoreWindow& window, Canvas2d& canvas, Corner corner, LayoutHelper::Builder widgets)
+    : window{window}
+    , canvas{canvas}
+    , context{window, canvas}
+    , panel{Panel::make(&context, corner, widgets(&context))}
+    , manager{&context, panel}
+{
+    manager.showStatsOnAlt = false; // a game may use Alt
+}
+
+Widgets::~Widgets() = default;
+
+void Widgets::draw()
+{
+    if (prepareCanvas) {
+        prepareCanvas();
+    }
+    if (window.getMousePressed() != MouseButton::None) {
+        context.setKeyboardFocus({}); // a text box takes it back if the click was on it
+    }
+    context.setNeedsResize(); // the program may have changed a variable that is shown
+    manager.draw(window, canvas);
+}
+
+bool Widgets::usesMouse() const
+{
+    for (MouseButton button : {MouseButton{MouseButton::Left}, MouseButton{MouseButton::Middle}, MouseButton{MouseButton::Right}}) {
+        if (window.isMousePressed(button) || window.onMouseRelease(button)) {
+            return panel->contains(window.mouseDragStart<Vec2d>(button));
+        }
+    }
+    return panel->contains(window.mousePos<Vec2d>());
+}

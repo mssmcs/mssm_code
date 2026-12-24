@@ -9,7 +9,7 @@ layout(location = 0) out vec4 outColor;
 layout(set=0, binding = 1) uniform sampler2D texSampler[2];
 
 void main() {
-    outColor = texture(texSampler[fragTexIndex], fragTexCoord);
+    outColor = texture(texSampler[fragTexIndex], fragTexCoord) * fragColor;
 }
 
 

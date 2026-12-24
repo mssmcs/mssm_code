@@ -18,9 +18,9 @@ Graphics::Graphics(std::string title, int width, int height)
     m_imageLoader = backend->getImageLoader();
 }
 
-std::shared_ptr<mssm::ImageInternal> mssm::Graphics::loadImg(std::string filename, bool cachePixels)
+std::shared_ptr<mssm::ImageInternal> mssm::Graphics::loadImg(std::string filename, bool cachePixels, ImageStyle style)
 {
-    return m_imageLoader->loadImg(Paths::findAsset(filename), cachePixels);
+    return m_imageLoader->loadImg(Paths::findAsset(filename), cachePixels, style);
 }
 
 std::shared_ptr<mssm::ImageInternal> mssm::Graphics::createImg(int width,

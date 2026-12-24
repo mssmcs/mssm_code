@@ -56,7 +56,7 @@ public:
 
 } // namespace
 
-std::shared_ptr<ImageInternal> CanvasImageLoader::loadImg(std::string filename, bool cachePixels)
+std::shared_ptr<ImageInternal> CanvasImageLoader::loadImg(std::string filename, bool cachePixels, ImageStyle style)
 {
     static_assert(sizeof(Color) == 4, "stb_image gives 4 bytes per pixel");
 
@@ -69,7 +69,8 @@ std::shared_ptr<ImageInternal> CanvasImageLoader::loadImg(std::string filename, 
         throw std::runtime_error("Could not load the image " + filename + ": " + stbi_failure_reason());
     }
     return std::make_shared<CanvasImage>(backend, width, height, reinterpret_cast<const Color*>(pixels.get()),
-                                         cachePixels, TextureFilter::Smooth);
+                                         cachePixels,
+                                         style == ImageStyle::pixelArt ? TextureFilter::Sharp : TextureFilter::Smooth);
 }
 
 std::shared_ptr<ImageInternal> CanvasImageLoader::createImg(int width, int height, Color c, bool cachePixels)

@@ -107,13 +107,15 @@ class VulkImageInternal : public mssm::ImageInternal
     bool isLoaded{false};
     bool pixelsDirty{false};
     bool cachePixels{false};
+    mssm::ImageStyle style{mssm::ImageStyle::smooth};
 public:
-    VulkImageInternal(std::string filename, uint32_t texIndex, bool cachePixels);
+    VulkImageInternal(std::string filename, uint32_t texIndex, bool cachePixels, mssm::ImageStyle style);
     VulkImageInternal(int width, int height, uint32_t texIndex, bool cachePixels);
     void load(VulkCommandPool& commandPool);
     virtual uint32_t textureIndex() const override;
     VkImageView imageView() const { return image.imageView(); }
     std::string getFilename() const { return filename; }
+    mssm::ImageStyle getStyle() const { return style; }
 
     // ImageInternal interface
 protected:
@@ -235,7 +237,11 @@ public:
     bool getImagesDirty() { return imagesDirty; }
     void clearImagesDirty() { imagesDirty = false; }
 
+    // Shows from the next frame on, because each frame starts by clearing the window
+    void setBackground(mssm::Color c) { drawContext->backgroundColor = c; }
+
     std::vector<VkImageView> imageViews();
+    std::vector<mssm::ImageStyle> imageStyles() const; // in the same order as imageViews
 
 protected:
     bool beforeDrawCommands(uint32_t &imageIndexOut);
@@ -266,7 +272,7 @@ protected:
 
     // ImageLoader interface
 public:
-    std::shared_ptr<mssm::ImageInternal> loadImg(std::string filename, bool cachePixels) override;
+    std::shared_ptr<mssm::ImageInternal> loadImg(std::string filename, bool cachePixels, mssm::ImageStyle style) override;
     std::shared_ptr<mssm::ImageInternal> createImg(int width,
                                                    int height,
                                                    mssm::Color c,

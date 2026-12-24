@@ -14,10 +14,15 @@ Image::Image(ImageLoader& imageLoader)
 {
 }
 
-Image::Image(ImageLoader& imageLoader, const std::string &filename, bool cachePixels)
+Image::Image(ImageLoader& imageLoader, const std::string &filename, bool cachePixels, ImageStyle style)
     : imageLoader(imageLoader)
 {
-    load(filename, cachePixels);
+    load(filename, cachePixels, style);
+}
+
+Image::Image(ImageLoader& imageLoader, const std::string &filename, ImageStyle style)
+    : Image(imageLoader, filename, false, style)
+{
 }
 
 Image::Image(ImageLoader& imageLoader, int width, int height, mssm::Color c, bool cachePixels)
@@ -38,9 +43,9 @@ void Image::set(int width, int height, mssm::Color c, bool cachePixels)
     img = imageLoader.createImg(width, height, c, cachePixels);
 }
 
-void Image::load(const std::string& filename, bool cachePixels)
+void Image::load(const std::string& filename, bool cachePixels, ImageStyle style)
 {
-    img = imageLoader.loadImg(filename, cachePixels);
+    img = imageLoader.loadImg(filename, cachePixels, style);
 }
 
 void Image::save(const std::string& pngFileName)

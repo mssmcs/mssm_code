@@ -2,287 +2,233 @@
 #include "miniaudio.h"
 
 #include "soundengine.h"
-#include <iostream>
 
 #include <algorithm>
 #include <iostream>
-#include <memory>
-#include <mutex>
-#include <vector>
 
 using namespace std;
 
 SoundHandle::SoundHandle(std::shared_ptr<SoundEngine::Sound> sound)
-    : sound{sound}
+    : sound{std::move(sound)}
 {}
 
-void SoundHandle::play()
+void SoundHandle::play(double volume, bool loop)
 {
-    sound->engine.play(sound);
-}
-
-
-bool SoundHandle::isPlaying()
-{
-    return sound->playingCount > 0;
-}
-
-void soundEndCallback(void *enginePtr, ma_sound *sound)
-{
- //   cout << "Callback was called" << endl;
-    SoundEngine &engine = *reinterpret_cast<SoundEngine *>(enginePtr);
-    engine.onSoundEnd(sound);
-}
-
-SoundEngine::Sound::Sound(SoundEngine &engine, string filename)
-    : engine{engine}
-    // , loops{loop}
-{
-    ma_sound *ms = createInstance();
- //   cout << "New sound from file" << ms << " " << filename << endl;
-    ma_result result = ma_sound_init_from_file(engine.engine, filename.c_str(), 0, NULL, NULL, ms);
-    if (result == MA_SUCCESS) {
-        ma_sound_set_end_callback(ms, soundEndCallback, &engine);
-    }
-    else {
-        if (result == MA_DOES_NOT_EXIST) {
-            cout << "SoundEngine: File not found: " << filename << endl;
-        }
-        cout << "SoundEngine: Some kinda error" << endl;
-        instances.clear();
+    if (sound && sound->engine) {
+        sound->engine->play(sound, volume, loop);
     }
 }
 
-SoundEngine::Sound::~Sound()
+void SoundHandle::stop()
 {
-   // cout << "Sound destructed" << endl;
-}
-
-void SoundEngine::Sound::play()
-{
-    // if (loops && playingCount > 0) {
-    //     cout << "Attempt to replay looping sound!" << endl;
-    //     return;
-    // }
-
-    if (disconnected()) {
-        cout << "Can't play disconnected sound" << endl;
-        return;
-    }
-    SoundInstance &snd = getPlayableSound();
-  //  cout << "Playing: " << &snd.ms << endl;
-    ma_sound_seek_to_pcm_frame(snd.ms, 0);
-    auto result = ma_sound_start(snd.ms);
-    if (result != MA_SUCCESS) {
-        cout << "SoundEngine: Some kinda error playing" << result << endl;
-    }
-    snd.isPlaying = true;
-    playingCount++;
-    //cout << "Playing count is now: " << playingCount << endl;
-}
-
-void SoundEngine::Sound::stop()
-{
-    //cout << "Stopping instances for a sound" << endl;
-    for (auto &inst : instances) {
-        inst->stop();
+    if (sound) {
+        sound->stop();
     }
 }
 
-void SoundEngine::Sound::disconnect()
+void SoundHandle::setVolume(double volume)
 {
-    stop();
-    instances.clear();
+    if (sound) {
+        sound->setVolume(volume);
+    }
 }
 
-SoundEngine::SoundInstance *SoundEngine::Sound::findInstance(ma_sound *ms)
+bool SoundHandle::isPlaying() const
 {
-    for (auto &snd : instances) {
-        if (snd->ms == ms) {
-            return snd.get();
-        }
-    }
-    return nullptr;
+    return sound && sound->isPlaying();
 }
 
 SoundEngine::SoundInstance::SoundInstance()
-{
-    ms = new ma_sound{};
-}
+    : ms{std::make_unique<ma_sound>()}
+{}
 
 SoundEngine::SoundInstance::~SoundInstance()
 {
-    //cout << "Releasing instance" << endl;
-    ma_sound_uninit(ms);
+    if (loaded) {
+        ma_sound_uninit(ms.get());
+    }
+}
 
-    delete ms;
+unique_ptr<SoundEngine::SoundInstance> SoundEngine::SoundInstance::load(ma_engine *engine, const string &filename)
+{
+    unique_ptr<SoundInstance> instance{new SoundInstance};
+    ma_result result = ma_sound_init_from_file(engine, filename.c_str(), 0, nullptr, nullptr, instance->ms.get());
+    if (result != MA_SUCCESS) {
+        cerr << "Can't load sound " << filename << ": " << ma_result_description(result) << endl;
+        return nullptr;
+    }
+    instance->loaded = true;
+    return instance;
+}
+
+unique_ptr<SoundEngine::SoundInstance> SoundEngine::SoundInstance::copy(ma_engine *engine, const SoundInstance &original)
+{
+    unique_ptr<SoundInstance> instance{new SoundInstance};
+    ma_result result = ma_sound_init_copy(engine, original.ms.get(), 0, nullptr, instance->ms.get());
+    if (result != MA_SUCCESS) {
+        cerr << "Can't copy sound: " << ma_result_description(result) << endl;
+        return nullptr;
+    }
+    instance->loaded = true;
+    return instance;
+}
+
+void SoundEngine::SoundInstance::play(double volume, bool loop)
+{
+    setVolume(volume);
+    ma_sound_set_looping(ms.get(), loop);
+    ma_sound_seek_to_pcm_frame(ms.get(), 0);
+    ma_result result = ma_sound_start(ms.get());
+    if (result != MA_SUCCESS) {
+        cerr << "Can't play sound: " << ma_result_description(result) << endl;
+    }
 }
 
 void SoundEngine::SoundInstance::stop()
 {
-    if (isPlaying) {
-        //cout << "Calling stop on a sound" << endl;
-        ma_sound_stop(ms);
-    }
+    ma_sound_stop(ms.get());
 }
 
-ma_sound *SoundEngine::Sound::createInstance()
+void SoundEngine::SoundInstance::setVolume(double volume)
 {
-    instances.push_back(std::make_unique<SoundInstance>());
-    ma_sound *ms = instances.back()->ms;
-    return ms;
+    ma_sound_set_volume(ms.get(), static_cast<float>(std::clamp(volume, 0.0, 1.0)));
 }
 
-SoundEngine::SoundInstance &SoundEngine::Sound::duplicate()
+bool SoundEngine::SoundInstance::isPlaying() const
 {
-    ma_sound *ms = createInstance();
-    //cout << "Duplicating " << &instances.front()->ms << " to make sound: " << ms << endl;
-    auto result = ma_sound_init_copy(engine.engine, instances.front()->ms, 0, nullptr, ms);
-    if (result != MA_SUCCESS) {
-        cout << "SoundEngine: Some kinda error copying" << result << endl;
-    }
-    ma_sound_set_end_callback(ms, soundEndCallback, &engine);
-    return *instances.back();
+    return ma_sound_is_playing(ms.get()) && !ma_sound_at_end(ms.get());
 }
 
-SoundEngine::SoundInstance &SoundEngine::Sound::getPlayableSound()
+bool SoundEngine::SoundInstance::isReusable() const
 {
-    if (instances.empty()) {
-        throw logic_error("getPlayableSound called on disconnected SoundInstance");
-    }
-    for (auto &snd : instances) {
-        if (!snd->isPlaying) {
-            return *snd;
+    // The mixer stops a finished sound a moment after it reaches the end
+    return !ma_sound_is_playing(ms.get());
+}
+
+SoundEngine::Sound::Sound(SoundEngine &engine, const string &filename)
+    : engine{&engine}
+{
+    if (engine.engine) {
+        if (auto instance = SoundInstance::load(engine.engine.get(), filename)) {
+            instances.push_back(std::move(instance));
         }
     }
-    return duplicate();
 }
 
-SoundEngine::SoundEngine()
+void SoundEngine::Sound::play(double volume, bool loop)
 {
-    engine = new ma_engine{}; // this allows header to only contain pointers,
-//    so no need to include miniaudio.h there
+    if (SoundInstance *instance = getPlayableSound()) {
+        instance->play(volume, loop);
+    }
+}
 
+void SoundEngine::Sound::stop()
+{
+    for (auto &instance : instances) {
+        instance->stop();
+    }
+}
+
+void SoundEngine::Sound::setVolume(double volume)
+{
+    for (auto &instance : instances) {
+        instance->setVolume(volume);
+    }
+}
+
+bool SoundEngine::Sound::isPlaying() const
+{
+    return std::any_of(instances.begin(), instances.end(), [](auto &instance) { return instance->isPlaying(); });
+}
+
+void SoundEngine::Sound::disconnect()
+{
+    instances.clear();
+    engine = nullptr;
+}
+
+SoundEngine::SoundInstance *SoundEngine::Sound::getPlayableSound()
+{
+    if (instances.empty()) {
+        return nullptr; // it couldn't be loaded
+    }
+    for (auto &instance : instances) {
+        if (instance->isReusable()) {
+            return instance.get();
+        }
+    }
+    auto instance = SoundInstance::copy(engine->engine.get(), *instances.front());
+    if (!instance) {
+        return nullptr;
+    }
+    instances.push_back(std::move(instance));
+    return instances.back().get();
+}
+
+SoundEngine::SoundEngine(Output output)
+    : engine{std::make_unique<ma_engine>()} // this allows the header to only contain pointers,
+                                            // so no need to include miniaudio.h there
+{
     ma_engine_config engineConfig = ma_engine_config_init();
+    if (output == Output::none) {
+        engineConfig.noDevice = MA_TRUE;
+        engineConfig.channels = mixChannels;
+        engineConfig.sampleRate = mixSampleRate;
+    }
 
-    ma_result result = ma_engine_init(&engineConfig, engine);
+    ma_result result = ma_engine_init(&engineConfig, engine.get());
     if (result != MA_SUCCESS) {
+        cerr << "Can't start sound: " << ma_result_description(result) << endl;
+        engine.reset();
     }
 }
 
 SoundEngine::~SoundEngine()
 {
-    //cout << "Stopping..." << endl;
-    {
-        std::lock_guard<std::mutex> guard(sound_mutex); //HEY
-
-        ignoreCallback = true;
-
-        for (auto &snd : playing) {
-            snd->stop();
+    // A program can still hold sounds after the engine is gone
+    for (auto &weak : allSounds) {
+        if (auto sound = weak.lock()) {
+            sound->disconnect();
         }
     }
+    playing.clear();
 
-    disconnectSounds();
-
-   // cout << "Clearing..." << endl;
-
-    {
-        std::lock_guard<std::mutex> guard(sound_mutex);
-        playing.clear();
-
-        //cout << "Closing Engine" << endl;
-        ma_engine_uninit(engine);
-    }
-
-    delete engine;
-}
-
-void SoundEngine::onSoundEnd(ma_sound *sound)
-{
-    std::lock_guard<std::mutex> guard(sound_mutex);
-
-    if (ignoreCallback) {
-        cout << "Callback Ignored" << endl;
-        return;
-    }
-
-    //cout << "Sound Ended: " << sound << endl;
-    SoundInstance *snd;
-    auto i = std::find_if(playing.begin(), playing.end(), [sound, &snd](auto &s) {
-        snd = s->findInstance(sound);
-        return snd != nullptr;
-    });
-
-    if (i != playing.end()) {
-        auto s = *i;
-        // if (s->loops) {
-        //     ma_sound_seek_to_pcm_frame(&snd->ms, 0);
-        //     ma_sound_start(&snd->ms);
-        // }
-        // else {
-            snd->isPlaying = false;
-            s->playingCount--;
-            //cout << "_ Playing count is now: " << s->playingCount << endl;
-        // }
-    } else {
-        cout << "playing sound not found" << endl;
+    if (engine) {
+        ma_engine_uninit(engine.get());
     }
 }
 
-SoundHandle SoundEngine::create(string filename/*, bool looping*/)
+SoundHandle SoundEngine::create(const string &filename)
 {
     cleanup();
 
-    std::lock_guard<std::mutex> guard(sound_mutex);
-    auto snd = std::make_shared<Sound>(*this, filename/*, looping*/);
-    allSounds.push_back(snd);
-    return snd;
+    auto sound = std::make_shared<Sound>(*this, filename);
+    allSounds.push_back(sound);
+    return SoundHandle{sound};
+}
+
+vector<float> SoundEngine::mix(int frameCount)
+{
+    vector<float> samples(static_cast<size_t>(frameCount) * mixChannels);
+    if (engine) {
+        ma_engine_read_pcm_frames(engine.get(), samples.data(), frameCount, nullptr);
+    }
+    return samples;
 }
 
 void SoundEngine::cleanup()
 {
-    std::lock_guard<std::mutex> guard(sound_mutex);
-
-    // remove any sounds from playing list that aren't actually playing
-    playing.erase(std::remove_if(playing.begin(), playing.end(), [](std::shared_ptr<Sound> sound) -> bool {
-                      return sound->playingCount == 0;
-                  }), playing.end());
-
-    allSounds.erase(std::remove_if(allSounds.begin(),
-                                   allSounds.end(),
-                                   [](std::weak_ptr<Sound> sound) -> bool {
-                                       return sound.expired();
-                                   }),
-                    allSounds.end());
+    std::erase_if(playing, [](auto &sound) { return !sound->isPlaying(); });
+    std::erase_if(allSounds, [](auto &sound) { return sound.expired(); });
 }
 
-void SoundEngine::disconnectSounds()
+void SoundEngine::play(const shared_ptr<Sound> &sound, double volume, bool loop)
 {
     cleanup();
 
-    std::lock_guard<std::mutex> guard(sound_mutex);
+    sound->play(volume, loop);
 
-    for (auto &s : allSounds) {
-        if (!s.expired()) {
-            auto sp = s.lock();
-            sp->disconnect();
-        }
-    }
-}
-
-void SoundEngine::play(shared_ptr<Sound> &sound)
-{
-    cleanup();
-
-    std::lock_guard<std::mutex> guard(sound_mutex);
-
-    if (sound->playingCount == 0) {
-        if (playing.empty()) {
-            // hasResources.acquire();
-        }
+    if (std::find(playing.begin(), playing.end(), sound) == playing.end()) {
         playing.push_back(sound);
     }
-
-    sound->play();
 }

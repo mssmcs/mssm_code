@@ -5,6 +5,8 @@
 #include "image.h"
 #include "paths.h"
 #include "polypartition.h"
+#include <algorithm>
+#include <cmath>
 #include <vector>
 #include "vertexattrvulk.h"
 
@@ -122,6 +124,7 @@ void VulkCanvas::initializePipelines()
     uniformBuffer = std::make_unique<VulkUniformBuffer<UniformBufferObject>>(device, renderManager.getNumFramesInFlight());
 
     textureSampler = VulkSampler(device);
+    pixelArtSampler = VulkSampler(device, VK_FILTER_NEAREST);
 
     fontAtlas = addTexture(TextRenderer::AtlasSize, TextRenderer::AtlasSize, VK_FORMAT_R8_UNORM);
 
@@ -229,12 +232,21 @@ void VulkCanvas::initializePipelines()
     for (int i = 0; i < renderManager.getNumFramesInFlight(); i++) {
         VulkDescSetUpdates updates(*descSetLayout1, descSet1.handle(i));
         updates.addBufferUpdate(0, uniformBuffer->buffer(i));
-        updates.addImageUpdate(1, renderManager.imageViews(), textureSampler, maxNumTextures);
+        updates.addImageUpdate(1, renderManager.imageViews(), imageSamplers(), maxNumTextures);
         updates.apply();
     }
 
     std::cerr << "Done Creating pipelines" << std::endl;
 
+}
+
+std::vector<VkSampler> VulkCanvas::imageSamplers()
+{
+    std::vector<VkSampler> samplers;
+    for (auto style : renderManager.imageStyles()) {
+        samplers.push_back(style == mssm::ImageStyle::pixelArt ? pixelArtSampler : textureSampler);
+    }
+    return samplers;
 }
 
 void VulkCanvas::setModelMatrix(mat4x4& model)
@@ -390,14 +402,14 @@ void VulkCanvas::beginPaint()
         for (int i = 0; i < renderManager.getNumFramesInFlight(); i++) {
             VulkDescSetUpdates updates(*descSetLayout1, descSet1.handle(i));
             updates.addBufferUpdate(0, uniformBuffer->buffer(i));
-            updates.addImageUpdate(1, views, textureSampler, maxNumTextures);
+            updates.addImageUpdate(1, views, imageSamplers(), maxNumTextures);
             updates.apply();
         }
         renderManager.clearImagesDirty();
     }
 
     VulkDescSetUpdates updates2(*descSetLayout2, descSet2.handle(renderManager.flightNumber()));
-    updates2.addImageUpdate(2, { fontAtlas->imageView() }, textureSampler, 1);
+    updates2.addImageUpdate(2, { fontAtlas->imageView() }, { textureSampler }, 1);
     updates2.apply();
 
     resetModelMatrix();
@@ -428,7 +440,10 @@ int VulkCanvas::height()
     return extent.height;
 }
 
-void VulkCanvas::setBackground(mssm::Color c) {}
+void VulkCanvas::setBackground(mssm::Color c)
+{
+    renderManager.setBackground(c);
+}
 
 void VulkCanvas::line(Vec2d p1, Vec2d p2, mssm::Color c)
 {
@@ -625,28 +640,28 @@ void VulkCanvas::point(Vec2d pos, mssm::Color color)
     dc->commandBuffer->draw(1, 1, startIdx, 0);
 }
 
+// The shaders multiply an image's colors by this
+static mssm::Color withAlpha(double alpha)
+{
+    return {255, 255, 255, static_cast<int>(std::lround(std::clamp(alpha, 0.0, 1.0) * 255))};
+}
+
 void VulkCanvas::image(Vec2d pos, const mssm::Image &img, double alpha)
 {
-    if (alpha != 1.0) {
-        throw std::logic_error("Image Alpha not implemented in vulkan");
-    }
     vTexturedRect->ensureSpace(1);
-    auto idx = vTexturedRect->push(pos, static_cast<double>(img.width()), static_cast<double>(img.height()), WHITE, img.textureIndex()); // img.width(), img.height(), WHITE, WHITE);
+    auto idx = vTexturedRect->push(pos, static_cast<double>(img.width()), static_cast<double>(img.height()), withAlpha(alpha), img.textureIndex()); // img.width(), img.height(), WHITE, WHITE);
     dc->cmdBindPipeline(this->plTexturedRect, pipelineDS);
     dc->commandBuffer->draw(4, 1, 0, idx);
 }
 
 void VulkCanvas::image(Vec2d pos, const mssm::Image &img, Vec2d src, int srcw, int srch, double alpha)
 {
-    if (alpha != 1.0) {
-        throw std::logic_error("Image Alpha not implemented in vulkan");
-    }
     vTexturedRectUV->ensureSpace(1);
     Vec2f fPos(pos);
     Vec2f fSize(srcw, srch);
     Vec2f uvPos(src.x/img.width(), src.y/img.height());
     Vec2f uvSize(static_cast<float>(srcw)/img.width(), static_cast<float>(srch)/img.height());
-    Vec4f fillColor = WHITE.toRealVec4<Vec4f>();
+    Vec4f fillColor = withAlpha(alpha).toRealVec4<Vec4f>();
     auto idx = vTexturedRectUV->push(fPos, fSize, uvPos, uvSize, fillColor, img.textureIndex()); // img.width(), img.height(), WHITE, WHITE);
     dc->cmdBindPipeline(this->plTexturedRectUV, pipelineDS);
     dc->commandBuffer->draw(4, 1, 0, idx);
@@ -655,26 +670,20 @@ void VulkCanvas::image(Vec2d pos, const mssm::Image &img, Vec2d src, int srcw, i
 
 void VulkCanvas::image(Vec2d pos, double w, double h, const mssm::Image &img, double alpha)
 {
-    if (alpha != 1.0) {
-        throw std::logic_error("Image Alpha not implemented in vulkan");
-    }
     vTexturedRect->ensureSpace(1);
-    auto idx = vTexturedRect->push(pos, w, h, WHITE, img.textureIndex()); // img.width(), img.height(), WHITE, WHITE);
+    auto idx = vTexturedRect->push(pos, w, h, withAlpha(alpha), img.textureIndex()); // img.width(), img.height(), WHITE, WHITE);
     dc->cmdBindPipeline(this->plTexturedRect, pipelineDS);
     dc->commandBuffer->draw(4, 1, 0, idx);
 }
 
 void VulkCanvas::image(Vec2d pos, double w, double h, const mssm::Image &img, Vec2d src, int srcw, int srch, double alpha)
 {
-    if (alpha != 1.0) {
-        throw std::logic_error("Image Alpha not implemented in vulkan");
-    }
     vTexturedRectUV->ensureSpace(1);
     Vec2f fPos(pos);
     Vec2f fSize(w, h);
     Vec2f uvPos(src.x/img.width(), src.y/img.height());
     Vec2f uvSize(static_cast<float>(srcw)/img.width(), static_cast<float>(srch)/img.height());
-    Vec4f fillColor = WHITE.toRealVec4<Vec4f>();
+    Vec4f fillColor = withAlpha(alpha).toRealVec4<Vec4f>();
     auto idx = vTexturedRectUV->push(fPos, fSize, uvPos, uvSize, fillColor, img.textureIndex()); // img.width(), img.height(), WHITE, WHITE);
     dc->cmdBindPipeline(this->plTexturedRectUV, pipelineDS);
     dc->commandBuffer->draw(4, 1, 0, idx);
@@ -683,7 +692,7 @@ void VulkCanvas::image(Vec2d pos, double w, double h, const mssm::Image &img, Ve
 void VulkCanvas::imageC(Vec2d center, double angle, const mssm::Image &img, double alpha)
 {
     setModelMatrixRotate(center, angle);
-    image(center - Vec2d{img.width()/2, img.height()/2}, img, alpha);
+    image(center - Vec2d{img.width()/2.0, img.height()/2.0}, img, alpha);
     resetModelMatrix();
 //    ellipse(center, 10,10,WHITE, TRANS);
 }
@@ -691,7 +700,7 @@ void VulkCanvas::imageC(Vec2d center, double angle, const mssm::Image &img, doub
 void VulkCanvas::imageC(Vec2d center, double angle, const mssm::Image &img, Vec2d src, int srcw, int srch, double alpha)
 {
     setModelMatrixRotate(center, angle);
-    image(center - Vec2d{img.width()/2, img.height()/2}, img, src, srcw, srch, alpha);
+    image(center - Vec2d{srcw/2.0, srch/2.0}, img, src, srcw, srch, alpha);
     resetModelMatrix();
 //    ellipse(center, 10,10,WHITE, TRANS);
 }

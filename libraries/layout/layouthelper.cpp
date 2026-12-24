@@ -1,5 +1,8 @@
 #include "layouthelper.h"
 
+#include <iomanip>
+#include <sstream>
+
 LayoutHelper::HStack::operator LayoutHelper::Builder() const
 {
     auto tmp = children;
@@ -141,9 +144,19 @@ CheckBox::operator Builder() const
     std::string txt = label;
     auto config = this->config;
     auto callback = this->callback;
+    auto variable = this->variable;
 
-    return [txt, config, callback](LayoutContext *context) {
-        auto widget = LayoutButton::make(context, LayoutLabel::make(context, txt), 0, LayoutButton::ButtonType::checkbox);
+    return [txt, config, callback, variable](LayoutContext *context) {
+        auto label = LayoutLabel::make(context, txt);
+        if (variable) {
+            label->setHAlign(HAlign::left);
+            label->setPadding(Padding{4, 4, LayoutButton::checkMarkWidth, 4});
+        }
+        auto widget = LayoutButton::make(context, label, 0, LayoutButton::ButtonType::checkbox);
+        if (variable) {
+            widget->showCheckMark = true;
+            widget->bind(variable);
+        }
         config.applyTo(widget);
         if (callback) {
             widget->setCallback(callback);
@@ -154,15 +167,58 @@ CheckBox::operator Builder() const
 
 Slider::operator Builder() const
 {
-    bool isHorizontal = this->isHorizontal;
-    double minValue = this->minValue;
-    double maxValue = this->maxValue;
-    double value = this->value;
-    auto config = this->config;
-    return [isHorizontal, minValue, maxValue, value, config](LayoutContext *context) {
-        auto widget = LayoutSlider::make(context, isHorizontal, minValue, maxValue, value);
+    return [slider = *this](LayoutContext *context) -> LayoutPtr {
+        auto widget = LayoutSlider::make(context, slider.isHorizontal, slider.minValue, slider.maxValue, slider.value);
+        if (slider.setVariable) {
+            widget->bind(slider.getVariable, slider.setVariable);
+        }
+        if (slider.wholeNumbers && slider.maxValue > slider.minValue) {
+            // the wheel moves by at least one
+            widget->wheelStep = std::max(widget->wheelStep, 1 / (slider.maxValue - slider.minValue));
+        }
+        slider.config.applyTo(widget);
+        if (!slider.label) {
+            return widget;
+        }
+        return LayoutStacked::make(context, false, Justify::begin, CrossJustify::stretch, {slider.label(context), widget});
+    };
+}
+
+std::string showNumber(double number)
+{
+    if (!std::isfinite(number)) {
+        return std::to_string(number);
+    }
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(2) << number;
+    std::string text = out.str();
+    text.erase(text.find_last_not_of('0') + 1);
+    if (text.back() == '.') {
+        text.pop_back();
+    }
+    return text == "-0" ? "0" : text;
+}
+
+Label::operator Builder() const
+{
+    return [text = text, config = config](LayoutContext *context) {
+        auto widget = LayoutLabel::make(context, text());
+        widget->setTextSource(text);
+        widget->setHAlign(HAlign::left);
         config.applyTo(widget);
         return widget;
+    };
+}
+
+TextBox::operator Builder() const
+{
+    return [name = name, variable = variable, config = config](LayoutContext *context) {
+        auto widget = LayoutText::make(context, *variable);
+        widget->bind(variable);
+        config.applyTo(widget);
+        auto label = LayoutLabel::make(context, name);
+        label->setHAlign(HAlign::left);
+        return LayoutStacked::make(context, false, Justify::begin, CrossJustify::stretch, {label, widget});
     };
 }
 
