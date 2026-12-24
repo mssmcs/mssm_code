@@ -19,6 +19,10 @@
 #ifndef FONS_H
 #define FONS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define FONS_INVALID -1
 
 enum FONSflags {
@@ -137,6 +141,10 @@ int fonsValidateTexture(FONScontext* s, int* dirty);
 
 // Draws the stash texture for debugging
 void fonsDrawDebug(FONScontext* s, float x, float y);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // FONTSTASH_H
 

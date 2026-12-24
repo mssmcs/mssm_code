@@ -5,7 +5,6 @@
 #include "image.h"
 #include "paths.h"
 #include "polypartition.h"
-#include "vfontrenderer.h"
 #include <vector>
 #include "vertexattrvulk.h"
 
@@ -124,16 +123,17 @@ void VulkCanvas::initializePipelines()
 
     textureSampler = VulkSampler(device);
 
-    fontAtlas = addTexture(512, 512, VK_FORMAT_R8_UNORM);
+    fontAtlas = addTexture(TextRenderer::AtlasSize, TextRenderer::AtlasSize, VK_FORMAT_R8_UNORM);
 
-    fontRenderer = std::unique_ptr<VulkFontRenderer>(new VulkFontRenderer(renderManager.getGraphicsCommandPool(),
-                                        fontAtlas,
-                                        [this](const float *verts,
-                                               const float *tcoords,
-                                               const unsigned int *colors,
-                                               int nverts) {
-                                            renderFont(verts, tcoords, colors, nverts);
-                                        }));
+    textRenderer = std::make_unique<TextRenderer>(
+        [this](int x, int y, int width, int height, const unsigned char *atlas) {
+            VkRect2D rect{{x, y}, {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}};
+            size_t numPixels = size_t{fontAtlas->width()} * fontAtlas->height();
+            fontAtlas->updatePixels<unsigned char>(renderManager.getGraphicsCommandPool(), rect, {atlas, numPixels});
+        },
+        [this](const float *positions, const float *texCoords, int numVertices, mssm::Color color) {
+            renderFont(positions, texCoords, numVertices, color);
+        });
 
 
 
@@ -293,13 +293,13 @@ void VulkCanvas::setModelMatrixRotate(Vec2d center, double angle)
 
 void VulkCanvas::renderFont(const float *verts,
                             const float *tcoords,
-                            const unsigned int *colors,
-                            int nverts)
+                            int nverts,
+                            mssm::Color color)
 {
     vBuff2dUV->ensureSpace(nverts);
     auto idx = vBuff2dUV->nextVertIdx();
     for (int i = 0; i < nverts; i++) {
-        vBuff2dUV->push(Vec2d{verts[i * 2], verts[i * 2 + 1]}, mssm::Color::fromIntARGB(colors[i]), Vec2f{tcoords[i * 2], tcoords[i * 2 + 1]});
+        vBuff2dUV->push(Vec2d{verts[i * 2], verts[i * 2 + 1]}, color, Vec2f{tcoords[i * 2], tcoords[i * 2 + 1]});
     }
 
     dc->cmdBindPipeline(plFontTri, pipelineDS);
@@ -595,24 +595,24 @@ void VulkCanvas::text(Vec2d pos,
                       VAlign vAlign = VAlign::baseline)
 {
     //  throw std::runtime_error("VulkCanvas::text() not implemented");
-   fontRenderer->draw(pos, sizeAndFace, str, textcolor, hAlign, vAlign);
+   textRenderer->draw(pos.x, pos.y, sizeAndFace, str, textcolor, hAlign, vAlign);
 }
 
 void VulkCanvas::textExtents(const FontInfo &sizeAndFace,
                              const std::string &str,
                              TextExtents &extents)
 {
-    fontRenderer->textExtents(sizeAndFace, str, extents);
+    textRenderer->textExtents(sizeAndFace, str, extents);
 }
 
 double VulkCanvas::textWidth(const FontInfo &sizeAndFace, const std::string &str)
 {
-    return fontRenderer->textWidth(sizeAndFace, str);
+    return textRenderer->textWidth(sizeAndFace, str);
 }
 
 std::vector<double> VulkCanvas::getCharacterXOffsets(const FontInfo& sizeAndFace, double startX, const std::string& text)
 {
-    return fontRenderer->getCharacterXOffsets(sizeAndFace, startX, text);
+    return textRenderer->getCharacterXOffsets(sizeAndFace, startX, text);
 }
 
 

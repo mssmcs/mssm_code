@@ -9,7 +9,7 @@
 #include "vec2d.h"
 #include "vec3d.h"
 #include "linmath.h"
-#include "vfontrenderer.h"
+#include "textrenderer.h"
 
 #include <numbers>
 
@@ -85,7 +85,7 @@ class VulkCanvas : public VulkCanvasBase, public mssm::Canvas3d
 
     enum class EllipseForm { full, chord, arc, pie };
 
-    std::unique_ptr<VulkFontRenderer> fontRenderer;
+    std::unique_ptr<TextRenderer> textRenderer;
 
     VulkDescSetLayout* descSetLayout1;
     VulkDescSetLayout* descSetLayout2;
@@ -165,8 +165,8 @@ protected:
 
     void renderFont(const float *verts,
                     const float *tcoords,
-                    const unsigned int *colors,
-                    int nverts);
+                    int nverts,
+                    mssm::Color color);
 
 public:
     void drawTimeStats();
