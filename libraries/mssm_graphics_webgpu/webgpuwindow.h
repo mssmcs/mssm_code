@@ -5,6 +5,7 @@
 #include <string>
 
 #include "canvasimageloader.h"
+#include "canvasmeshloader.h"
 #include "canvasrenderer.h"
 #include "glfwindow.h"
 #include "webgpu_canvas_backend.h"
@@ -21,12 +22,14 @@ private:
     std::unique_ptr<mssm::WebGpuCanvasBackend> canvasBackend;
     std::unique_ptr<mssm::CanvasRenderer>      canvas;
     std::unique_ptr<mssm::CanvasImageLoader>   imageLoader;
+    std::unique_ptr<mssm::CanvasMeshLoader>    meshLoader;
 public:
     WebGpuWindow(std::string title, int width, int height);
 
     // These are null until the first update()
-    mssm::Canvas2d* getCanvas() { return canvas.get(); }
+    mssm::Canvas3d* getCanvas() { return canvas.get(); }
     mssm::ImageLoader* getImageLoader() { return imageLoader.get(); }
+    MeshLoader* getMeshLoader() { return meshLoader.get(); }
 
 protected:
     void configure() override;

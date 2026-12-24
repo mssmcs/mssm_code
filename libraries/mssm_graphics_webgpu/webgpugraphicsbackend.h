@@ -4,7 +4,7 @@
 #include "graphicsbackend.h"
 #include "webgpuwindow.h"
 
-class WebGpuGraphicsBackend : public GraphicsBackend<WebGpuWindow, mssm::Canvas2d>
+class WebGpuGraphicsBackend : public GraphicsBackend<WebGpuWindow, mssm::Canvas3d>
 {
 public:
     WebGpuGraphicsBackend(std::string title, int width, int height);

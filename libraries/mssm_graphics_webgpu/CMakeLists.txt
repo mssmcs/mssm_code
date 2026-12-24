@@ -4,6 +4,8 @@ set(NAME "mssm_graphics_webgpu")
 add_library(${NAME} STATIC
     graphics.h
     graphics.cpp
+    graphics3d.h
+    graphics3d.cpp
     webgpugraphicsbackend.h
     webgpugraphicsbackend.cpp
     webgpuwindow.h

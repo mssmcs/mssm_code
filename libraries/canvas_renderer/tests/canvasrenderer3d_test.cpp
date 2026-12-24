@@ -1,0 +1,221 @@
+#include <filesystem>
+#include <gtest/gtest.h>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+
+#include "canvasimageloader.h"
+#include "canvasmeshloader.h"
+#include "canvasrenderer.h"
+#include "paths.h"
+#include "softwarebackend.h"
+
+using namespace mssm;
+namespace fs = std::filesystem;
+
+// A 200 x 100 canvas. The camera is 10 in front of 0, 0, 0 and sees 90 degrees from the bottom
+// to the top, so there it sees 10 up, 10 down, 20 left and 20 right.
+class CanvasRenderer3dTest : public ::testing::Test
+{
+protected:
+    fs::path assets = fs::path(Paths::executablePath()).parent_path() / "assets";
+    SoftwareBackend backend;
+    CanvasMeshLoader loader{backend};
+    std::unique_ptr<CanvasRenderer> canvas;
+
+    void SetUp() override
+    {
+        fs::remove_all(assets);
+        fs::create_directories(assets);
+        fs::copy(SHARED_FONTS_DIR, assets / "fonts");
+        canvas = std::make_unique<CanvasRenderer>(backend);
+        canvas->setCameraParams({0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 1, 100);
+        canvas->beginFrame(200, 100);
+    }
+    void TearDown() override { fs::remove_all(assets); }
+
+    const std::vector<CanvasDraw3d>& finish()
+    {
+        canvas->endFrame();
+        return backend.frame.draws3d;
+    }
+
+    static TriangularMesh<Vertex3dUV> triangle()
+    {
+        TriangularMesh<Vertex3dUV> mesh;
+        for (Vec3d p : {Vec3d{0, 0, 0}, Vec3d{5, 0, 0}, Vec3d{0, 5, 0}}) {
+            mesh.vertices.push_back(Vertex3dUV{p, Vec3d{0, 0, 1}, WHITE, Vec2f{0, 0}});
+        }
+        mesh.indices = {0, 1, 2};
+        return mesh;
+    }
+
+    // Where a point ends up on the canvas, and its depth in z
+    static Vec3d onScreen(const CanvasDraw3d& draw, float x, float y, float z)
+    {
+        const vec4 point = {x, y, z, 1};
+        vec4 world, clip;
+        mat4x4_mul_vec4(world, draw.model, point);
+        mat4x4_mul_vec4(clip, draw.viewProjection, world);
+        return {(clip[0] / clip[3] + 1) * 100, (1 - clip[1] / clip[3]) * 50, clip[2] / clip[3]};
+    }
+
+    static void expectNear(Vec3d actual, Vec3d expected)
+    {
+        EXPECT_NEAR(actual.x, expected.x, 0.001);
+        EXPECT_NEAR(actual.y, expected.y, 0.001);
+        EXPECT_NEAR(actual.z, expected.z, 0.001);
+    }
+};
+
+TEST_F(CanvasRenderer3dTest, CameraPutsPointsOnTheScreen)
+{
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    auto& draw = finish().at(0);
+    EXPECT_TRUE(draw.isLines);
+    EXPECT_EQ(draw.vertexCount, 2u);
+    double middleDepth = 100.0 / 99 * (1 - 1.0 / 10);
+    expectNear(onScreen(draw, 0, 0, 0), {100, 50, middleDepth});
+    expectNear(onScreen(draw, 20, 10, 0), {200, 0, middleDepth}); // top right
+    expectNear(onScreen(draw, 0, 0, 9), {100, 50, 0});            // near
+    expectNear(onScreen(draw, 0, 0, -90), {100, 50, 1});          // far
+}
+
+TEST_F(CanvasRenderer3dTest, ViewportSqueezesThePictureAndCutsOffTheRest)
+{
+    canvas->setViewport(100, 20, 50, 40);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->resetViewport();
+    auto& draw = finish().at(0);
+    EXPECT_EQ(draw.clip, (CanvasRect{100, 20, 50, 40}));
+    Vec3d topRight = onScreen(draw, 20, 10, 0);
+    EXPECT_NEAR(topRight.x, 150, 0.001);
+    EXPECT_NEAR(topRight.y, 20, 0.001);
+    Vec3d bottomLeft = onScreen(draw, -20, -10, 0);
+    EXPECT_NEAR(bottomLeft.x, 100, 0.001);
+    EXPECT_NEAR(bottomLeft.y, 60, 0.001);
+}
+
+TEST_F(CanvasRenderer3dTest, ShapesJoinUntilSomethingChanges)
+{
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->line3d({0, 0, 0}, {0, 1, 0}, GREEN);
+    canvas->polygon3d({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}, TRANSPARENT, BLUE); // triangles
+    canvas->polygon3d({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, TRANSPARENT, BLUE);
+    canvas->setLightParams({1, 2, 3}, YELLOW);
+    canvas->polygon3d({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, TRANSPARENT, BLUE);
+    canvas->pushClip(0, 0, 10, 10, false);
+    canvas->polygon3d({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, TRANSPARENT, BLUE);
+    canvas->popClip();
+    canvas->polygon3d({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, TRANSPARENT, BLUE);
+
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 5u);
+    EXPECT_EQ(draws[0].vertexCount, 4u);
+    EXPECT_EQ(draws[1].firstVertex, 4u);
+    EXPECT_EQ(draws[1].vertexCount, 9u);
+    EXPECT_EQ(draws[1].lightColor, WHITE);
+    EXPECT_EQ(draws[2].lightColor, YELLOW);
+    EXPECT_EQ(draws[2].lightPosition.z, 3);
+    EXPECT_EQ(draws[3].clip, (CanvasRect{0, 0, 10, 10}));
+    EXPECT_EQ(draws[4].clip, (CanvasRect{0, 0, 200, 100}));
+}
+
+TEST_F(CanvasRenderer3dTest, Keeps2dAnd3dInOrder)
+{
+    canvas->rect({0, 0}, 5, 5, TRANSPARENT, RED);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->rect({0, 0}, 5, 5, TRANSPARENT, RED);
+    canvas->rect({0, 0}, 5, 5, TRANSPARENT, RED);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(draws[0].draws2dBefore, 1u);
+    EXPECT_EQ(draws[1].draws2dBefore, 2u);
+    ASSERT_EQ(backend.frame.draws.size(), 2u);
+    EXPECT_EQ(backend.frame.draws[1].vertexCount, 12u);
+}
+
+TEST_F(CanvasRenderer3dTest, PolygonFacesItsFrontAndHasABorder)
+{
+    canvas->polygon3d({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}, RED, BLUE);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(draws[0].vertexCount, 6u);
+    EXPECT_EQ(backend.frame.vertices3d[0].normal.z, 1);
+    EXPECT_TRUE(draws[1].isLines);
+    EXPECT_EQ(draws[1].vertexCount, 8u);
+}
+
+TEST_F(CanvasRenderer3dTest, ModelMatrixLastsUntilTheNextFrameAndCameraStays)
+{
+    mat4x4 model;
+    mat4x4_translate(model, 5, 0, 0);
+    canvas->setModelMatrix(model);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    EXPECT_NEAR(onScreen(finish().at(0), 0, 0, 0).x, 125, 0.001);
+
+    canvas->beginFrame(200, 100);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    auto& draw = finish().at(0);
+    EXPECT_NEAR(onScreen(draw, 5, 0, 0).x, 125, 0.001);
+    EXPECT_EQ(draw.cameraPosition.z, 10);
+}
+
+TEST_F(CanvasRenderer3dTest, TriangleWriterDrawsWhenFinished)
+{
+    auto v = triangle().vertices;
+    auto writer = canvas->getTriangleWriter(1); // more is fine
+    writer->push(v[0], v[1], v[2]);
+    writer->push(v[0]);
+    writer->push(v[1], v[2]);
+    writer->push(v[0]); // only a part of a triangle
+    writer->finish();
+    writer->finish();
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_FALSE(draws[0].isLines);
+    EXPECT_EQ(draws[0].vertexCount, 6u);
+}
+
+TEST_F(CanvasRenderer3dTest, MeshLivesUntilItIsDrawn)
+{
+    mat4x4 model;
+    mat4x4_translate(model, 5, 0, 0);
+    {
+        StaticMesh mesh{loader, triangle()};
+        canvas->drawMesh(mesh, model);
+    }
+    EXPECT_EQ(backend.meshes.size(), 1u);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_NE(draws[0].mesh, NoMesh);
+    EXPECT_NEAR(onScreen(draws[0], 0, 0, 0).x, 125, 0.001);
+    EXPECT_TRUE(backend.meshes.empty());
+}
+
+TEST_F(CanvasRenderer3dTest, MeshKeepsItsTexture)
+{
+    mat4x4 model;
+    mat4x4_identity(model);
+    CanvasImageLoader images{backend};
+    std::optional<Image> image{std::in_place, images, 2, 2, ORANGE};
+    auto texture = image->textureIndex();
+    StaticMesh mesh{loader, triangle(), *image};
+    image.reset();
+    EXPECT_EQ(backend.textures.count(texture), 1u);
+    EXPECT_EQ(mesh.internal->getMeshType(), MeshType::Textured);
+    canvas->drawMesh(mesh, model);
+    EXPECT_EQ(finish().at(0).texture, texture);
+}
+
+TEST_F(CanvasRenderer3dTest, SaysWhatIsWrongWithAMesh)
+{
+    auto mesh = triangle();
+    mesh.indices = {0, 1};
+    EXPECT_THROW(loader.createMesh(mesh), std::runtime_error);
+    mesh.indices = {0, 1, 3};
+    EXPECT_THROW(loader.createMesh(mesh), std::runtime_error);
+    EXPECT_THROW(loader.loadMesh("skull.obj"), std::runtime_error);
+    EXPECT_TRUE(backend.meshes.empty());
+}
