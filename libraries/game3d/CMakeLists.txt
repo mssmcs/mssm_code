@@ -1,0 +1,21 @@
+set(NAME "game3d")
+# DEPENDS_ON: canvas3d static_mesh linmath image vec window game2d
+# MSSM_LIB_DESC: Shapes, objects and cameras for 3D games. Needs a back end with 3D: Vulkan or WebGPU.
+
+add_library(${NAME} STATIC
+game3d.h
+rotation.h rotation.cpp
+model.h model.cpp
+modelshapes.h modelshapes.cpp
+object3d.h object3d.cpp
+orbitcamera.h orbitcamera.cpp
+)
+
+target_link_libraries(${NAME} PUBLIC canvas3d static_mesh mssm_linmath image_base mssm_vec mssm_window game2d)
+
+target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
+
+if(MSSM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

@@ -236,6 +236,32 @@ Vec2d aim = g.gamepad(1).rightStick(); // the second controller
 
 With no controller plugged in, the sticks are at 0 and no button is pressed, so there's nothing to check first. Controllers can be plugged in while the program runs.
 
+## 3D games
+
+Add `game3d` to `set(LIBRARIES ...)`, along with `mssm_graphics_webgpu` or `mssm_graphics_vulk`, because NanoVG can't draw in 3D. Then include `game3d.h` and `graphics3d.h`:
+
+```cpp
+Graphics3d g("My Game", 1024, 768);
+g.setLightParams({50, 100, 50}, WHITE);
+
+Object3d    earth(Model::sphere(g, 1, Image(g, "earth.png")), {0, 1, 0});
+Object3d    floor(Model::floor(g, 20, 20, GREEN));
+OrbitCamera camera({0, 1, 0}, 8); // drag to turn it, and use the wheel to zoom
+
+while (g.draw()) {
+    earth.turnLeft(0.5 * g.elapsedSeconds());
+
+    camera.update(g);
+    g.setCameraParams(camera); // before drawing
+    floor.draw(g);
+    earth.draw(g);
+}
+```
+
+A `Model` is a `box`, `sphere`, `cylinder`, `cone`, `torus` or `floor`, or `fromTriangles` for a shape of your own. Each takes a color or an `Image`. Many objects can share one model, and each has its own `pos`, `velocity`, `rotation`, `scale` and `tint`. Set `glows` for something that shines by itself.
+
+y points up, angles are in radians, and an object that hasn't been turned faces toward negative z. See `solar_system` in the examples repo.
+
 ## New App Scaffolding
 
 Use scaffold scripts to create a new app folder from a template without inheriting
