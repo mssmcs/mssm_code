@@ -82,6 +82,10 @@ public:
     {
         return meshLoader->createMesh(triMesh, texture);
     }
+    std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image& texture) override
+    {
+        return meshLoader->createMesh(triMesh, texture);
+    }
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override
     {
         return meshLoader->loadMesh(Paths::findAsset(filepath));

@@ -364,6 +364,41 @@ TEST_F(WebGpuCanvas3dTest, LookChangesAMeshButNotLaterShapes)
     EXPECT_GT(at(55, 45).g, 70);
 }
 
+TEST_F(WebGpuCanvas3dTest, MeshBendsWithItsBones)
+{
+    // The bottom of the square belongs to one bone, and the top half to that and half to another
+    TriangularMesh<SkinnedVertex> bent;
+    auto flat = square(0, 0, 10, 0, WHITE);
+    for (const auto& corner : flat.vertices) {
+        bool isTop = corner.pos.y > 5;
+        bent.vertices.push_back({corner, {0, 1, 0, 0}, {isTop ? 0.5f : 1.0f, isTop ? 0.5f : 0.0f, 0, 0}});
+    }
+    bent.indices = flat.indices;
+
+    CanvasMeshLoader loader{*backend};
+    CanvasImageLoader images{*backend};
+    StaticMesh mesh{loader, bent, Image{images, 1, 1, RED}};
+    StaticMesh plain{loader, flat};
+
+    const BoneMatrix still{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    BoneMatrix       up = still;
+    up[13] = 20;
+    BoneMatrix right = still;
+    right[12] = -40;
+
+    canvas->drawMesh(plain, model);
+    const BoneMatrix stretched[] = {still, up};
+    canvas->drawMesh(mesh, model, {.bones = stretched}); // 10 wide and 20 high, over the plain one
+    const BoneMatrix moved[] = {right, right};
+    canvas->drawMesh(mesh, model, {.bones = moved});
+    finish();
+    EXPECT_EQ(numDrawn(), 200 + 100);
+    EXPECT_GT(at(55, 11).r, 70);
+    EXPECT_GT(at(15, 25).r, 70);
+    EXPECT_EQ(at(15, 25).g, 0);
+    EXPECT_EQ(at(55, 9), BLACK);
+}
+
 TEST_F(WebGpuCanvas3dTest, LightFromBehindASurfaceDoesntShineOnIt)
 {
     // Both are almost level with the square. The camera is a bit in front of it on the right,

@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include "triangularmesh.h"
+#include "skinnedvertex.h"
 #include "vertex3duv.h"
 
 struct EdgeData {
@@ -38,7 +39,8 @@ struct FaceData {
 
 enum class MeshType {
     Standard,
-    Textured
+    Textured,
+    Skinned // bends with bones, and has a texture too
 };
 
 // Forward declarations
@@ -53,12 +55,14 @@ public:
     virtual uint32_t getIndexCount() const = 0;
     virtual MeshType getMeshType() const = 0;
     virtual const mssm::Image* getTexture() const { return nullptr; }
+    virtual uint32_t getBoneCount() const { return 0; } // how many bone matrices drawMesh needs
 };
 
 class MeshLoader {
 public:
     virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV> &triMesh) = 0;
     virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV> &triMesh, const mssm::Image& texture) = 0;
+    virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex> &triMesh, const mssm::Image& texture) = 0;
     virtual std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) = 0;
     virtual void queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh) = 0;
 };
@@ -71,6 +75,7 @@ public:
 public:
     StaticMesh(MeshLoader& meshLoader, const TriangularMesh<Vertex3dUV> &triMesh);
     StaticMesh(MeshLoader& meshLoader, const TriangularMesh<Vertex3dUV> &triMesh, const mssm::Image& texture);
+    StaticMesh(MeshLoader& meshLoader, const TriangularMesh<SkinnedVertex> &triMesh, const mssm::Image& texture);
     StaticMesh(MeshLoader& meshLoader, const std::string& filepath);
     ~StaticMesh();
 };

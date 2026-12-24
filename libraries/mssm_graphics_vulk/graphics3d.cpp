@@ -67,3 +67,8 @@ std::shared_ptr<StaticMeshInternal> mssm::Graphics3d::createMesh(const Triangula
 {
     return m_meshLoader->createMesh(triMesh, texture);
 }
+
+std::shared_ptr<StaticMeshInternal> mssm::Graphics3d::createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image &texture)
+{
+    return m_meshLoader->createMesh(triMesh, texture);
+}

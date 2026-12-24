@@ -14,10 +14,12 @@ private:
     CanvasBackend&       backend;
     MeshId               mesh;
     uint32_t             indexCount;
+    uint32_t             boneCount;
     std::optional<Image> texture;
 
 public:
-    CanvasMesh(CanvasBackend& backend, const TriangularMesh<Vertex3dUV>& triMesh, std::optional<Image> texture);
+    template <typename TVertex>
+    CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture);
     ~CanvasMesh() override;
 
     CanvasMesh(const CanvasMesh&) = delete;
@@ -25,7 +27,11 @@ public:
 
     MeshId       id() const { return mesh; }
     uint32_t     getIndexCount() const override { return indexCount; }
-    MeshType     getMeshType() const override { return texture ? MeshType::Textured : MeshType::Standard; }
+    uint32_t     getBoneCount() const override { return boneCount; }
+    MeshType     getMeshType() const override
+    {
+        return boneCount > 0 ? MeshType::Skinned : texture ? MeshType::Textured : MeshType::Standard;
+    }
     const Image* getTexture() const override { return texture ? &*texture : nullptr; }
 };
 
@@ -40,6 +46,7 @@ public:
 
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh) override;
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const Image& texture) override;
+    std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image& texture) override;
 
     // Not implemented for any back end yet. Use loadTriangularMesh() from triangularmesh.h.
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override;

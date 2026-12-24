@@ -12,6 +12,9 @@
 #include "textrenderer.h"
 
 #include <numbers>
+#include <optional>
+#include <span>
+#include <vector>
 
 class StaticMesh;
 
@@ -77,6 +80,7 @@ struct PushConstant {
     mat4x4 model;
     int    textureId{0};
     int    glows{0};
+    int    firstBone{0}; // of a mesh with bones, in the bone buffer
     alignas(16) float tint[4]{1, 1, 1, 1};
     PushConstant() { mat4x4_identity(model); }
 };
@@ -93,10 +97,12 @@ class VulkCanvas : public VulkCanvasBase, public mssm::Canvas3d
 
     VulkDescSetLayout* descSetLayout1;
     VulkDescSetLayout* descSetLayout2;
+    VulkDescSetLayout* descSetLayout3;
 
     VulkPipelineLayout pipelineLayout;
     VulkDescSet        descSet1;
     VulkDescSet        descSet2;
+    VulkDescSet        descSet3;
 
     VulkPipelineDescriptorSets pipelineDS;
 
@@ -112,8 +118,14 @@ class VulkCanvas : public VulkCanvasBase, public mssm::Canvas3d
     VulkBoundPipeline pl3dLine;
     VulkBoundPipeline pl3dTri;
     VulkBoundPipeline pl3dTriTextured;
+    std::optional<VulkBoundPipeline> pl3dTriSkinned; // made when it's first needed
 
     std::unique_ptr<VulkUniformBuffer<UniformBufferObject>> uniformBuffer;
+
+    // The bones of every mesh in the frame, one after the other
+    std::vector<VulkBuffer<BoneMatrix>> boneBuffers; // 1 per flight
+    size_t numBones{0};                              // in this frame, even if they don't all fit
+    size_t boneCapacity{1000};                       // for the next frames
 
     std::vector<VkRect2D> clipRects;
 
@@ -162,6 +174,8 @@ protected:
 
     void setModelMatrixRotate(Vec2d center, double angle);
     void updateUniforms(); // the camera and the light
+    void prepareBoneBuffer(int flight);
+    bool addBones(std::span<const BoneMatrix> bones, int& firstBone); // false if they don't fit in this frame
 
     template<typename T>
     void t_polygon(T points, mssm::Color border, mssm::Color fill);

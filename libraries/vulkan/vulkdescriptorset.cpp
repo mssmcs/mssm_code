@@ -74,6 +74,18 @@ VulkDescSetLayout& VulkDescSetLayout::addUniformBufferBinding()
     return *this;
 }
 
+VulkDescSetLayout& VulkDescSetLayout::addStorageBufferBinding()
+{
+    assertm(!isHandleValid(), "Descriptor set layout already built");
+    VkDescriptorSetLayoutBinding binding{};
+    binding.binding = bindings.size();
+    binding.descriptorCount = 1;
+    binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    bindings.push_back(binding);
+    return *this;
+}
+
 void VulkDescSetLayout::appendPoolSizes(std::vector<VkDescriptorPoolSize> &poolSizes,
                                         uint32_t maxFramesInFlight) const
 {
@@ -154,7 +166,12 @@ void VulkDescUpdateImage::populate(VkWriteDescriptorSet &ds)
 
 void VulkDescSetUpdates::addBufferUpdate(int binding, VkBuffer buffer, int descriptorCount)
 {
-    updates.push_back(std::make_unique<VulkDescUpdateBuffer>(descSet, binding, buffer, descriptorCount));
+    updates.push_back(std::make_unique<VulkDescUpdateBuffer>(descSet, binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, buffer, descriptorCount));
+}
+
+void VulkDescSetUpdates::addStorageBufferUpdate(int binding, VkBuffer buffer)
+{
+    updates.push_back(std::make_unique<VulkDescUpdateBuffer>(descSet, binding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, buffer, 1));
 }
 
 void VulkDescSetUpdates::addImageUpdate(int binding,

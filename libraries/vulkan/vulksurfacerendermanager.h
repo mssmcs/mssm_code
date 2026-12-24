@@ -17,7 +17,6 @@
 #include "vulkvertex.h"
 #include "vulkabstractwindow.h"
 #include "staticmesh.h"
-#include "vulkstaticmeshinternaluv.h"
 
 #include <chrono>
 
@@ -294,6 +293,7 @@ public:
 
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh) override;
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const mssm::Image& texture) override;
+    std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const mssm::Image& texture) override;
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override;
     void queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh) override;
 };

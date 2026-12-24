@@ -7,9 +7,11 @@
 #include "ITriWriter.h"
 #include "vec3d.h"
 #include "vertextypes3d.h"
+#include "skinnedvertex.h"
 #include "vertex3duv.h"
-#include <vector>
 #include <memory>
+#include <span>
+#include <vector>
 
 class StaticMesh;
 
@@ -52,7 +54,13 @@ public:
 struct MeshLook {
     Color tint{WHITE};  // the mesh's colors are multiplied by this
     bool  glows{false}; // true shows its full color without any light, for a lamp or the sun
+
+    // For a mesh of SkinnedVertex: where its bones are now. They're copied during drawMesh.
+    std::span<const BoneMatrix> bones{};
 };
+
+// For the back ends: throws an error if the look doesn't have all of the bones that a mesh needs
+void checkBones(const StaticMesh& mesh, const MeshLook& look);
 
 class Canvas3d : public Canvas2d {
 public:

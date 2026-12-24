@@ -29,6 +29,7 @@ public:
 
     std::map<mssm::TextureId, Texture> textures;
     std::map<mssm::MeshId, Mesh> meshes;
+    std::map<mssm::MeshId, std::vector<SkinnedVertex>> skinnedMeshes; // the vertices of those with bones
     mssm::CanvasFrame frame; // the last one drawn
     std::vector<mssm::Color> pixels;
 
@@ -64,7 +65,17 @@ public:
         return nextMeshId++;
     }
 
-    void destroyMesh(mssm::MeshId id) override { meshes.erase(id); }
+    mssm::MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>&) override
+    {
+        skinnedMeshes[nextMeshId] = vertices;
+        return nextMeshId++;
+    }
+
+    void destroyMesh(mssm::MeshId id) override
+    {
+        meshes.erase(id);
+        skinnedMeshes.erase(id);
+    }
 
     void draw(const mssm::CanvasFrame& newFrame) override
     {

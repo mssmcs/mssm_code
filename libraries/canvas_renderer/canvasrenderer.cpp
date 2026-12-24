@@ -75,6 +75,7 @@ void CanvasRenderer::beginFrame(int width, int height)
     frame.vertices.clear();
     frame.draws.clear();
     frame.vertices3d.clear();
+    frame.bones.clear();
     frame.draws3d.clear();
     imagesInUse.clear();
     meshesInUse.clear();

@@ -19,6 +19,12 @@ StaticMesh::StaticMesh(MeshLoader& meshLoader
     internal = meshLoader.createMesh(triMesh, texture);
 }
 
+StaticMesh::StaticMesh(MeshLoader& meshLoader, const TriangularMesh<SkinnedVertex>& triMesh, const mssm::Image& texture)
+    : meshLoader(meshLoader)
+{
+    internal = meshLoader.createMesh(triMesh, texture);
+}
+
 StaticMesh::StaticMesh(MeshLoader& meshLoader, const std::string& filepath)
     : meshLoader(meshLoader)
 {

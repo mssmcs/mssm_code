@@ -8,6 +8,7 @@
 
 #include "color.h"
 #include "linmath.h"
+#include "skinnedvertex.h"
 #include "vec3d.h"
 #include "vertex3duv.h"
 
@@ -87,6 +88,8 @@ struct CanvasDraw3d {
 
     Color      tint{WHITE};  // the color is multiplied by this
     bool       glows{false}; // light doesn't change the color
+
+    uint32_t   firstBone{0}; // of a mesh with bones: index into CanvasFrame::bones
 };
 
 // Everything there is to draw in one frame
@@ -97,6 +100,7 @@ struct CanvasFrame {
     std::vector<CanvasVertex> vertices;
     std::vector<CanvasDraw>   draws; // in order, from back to front
     std::vector<Vertex3dUV>   vertices3d;
+    std::vector<BoneMatrix>   bones;
     std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
 };
 
@@ -120,6 +124,11 @@ public:
     virtual MeshId createMesh(const std::vector<Vertex3dUV>& /*vertices*/, const std::vector<uint32_t>& /*indices*/)
     {
         throw std::logic_error("This graphics back end can't draw 3D meshes");
+    }
+    // Each vertex is first moved by its bones' matrices, added up by weight
+    virtual MeshId createMesh(const std::vector<SkinnedVertex>& /*vertices*/, const std::vector<uint32_t>& /*indices*/)
+    {
+        throw std::logic_error("This graphics back end can't draw meshes with bones");
     }
     virtual void destroyMesh(MeshId /*mesh*/) {}
 

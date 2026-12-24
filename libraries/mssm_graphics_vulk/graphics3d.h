@@ -40,6 +40,8 @@ public:
         const TriangularMesh<Vertex3dUV>& triMesh) override;
     std::shared_ptr<StaticMeshInternal> createMesh(
         const TriangularMesh<Vertex3dUV>& triMesh, const Image &texture) override;
+    std::shared_ptr<StaticMeshInternal> createMesh(
+        const TriangularMesh<SkinnedVertex>& triMesh, const Image &texture) override;
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string &filepath) override;
     void queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh) override;
 };

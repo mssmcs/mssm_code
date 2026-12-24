@@ -1,6 +1,5 @@
 #include "vulkcanvas.h"
-#include "vulkstaticmeshinternal.h"
-#include "vulkstaticmeshinternaluv.h" // Need this for VulkStaticMeshInternalUV
+#include "vulkmesh.h"
 //#include "geometry.h"
 #include "image.h"
 #include "paths.h"
@@ -112,14 +111,22 @@ void VulkCanvas::initializePipelines()
         .addTextureBinding(1)
         .build(device, descSetManager, bindingOffset, DescriptorBindingFrequency::PerFrame);
 
+    bindingOffset += descSetLayout2->numBindings();
+
+    descSetLayout3 = descSetManager.addLayout()
+        .addStorageBufferBinding()
+        .build(device, descSetManager, bindingOffset, DescriptorBindingFrequency::PerFrame);
+
     descSet1 = descSetLayout1->createDescSet();
     descSet2 = descSetLayout2->createDescSet();
+    descSet3 = descSetLayout3->createDescSet();
 
-    pipelineLayout.initialize<PushConstant>({descSetLayout1, descSetLayout2});
+    pipelineLayout.initialize<PushConstant>({descSetLayout1, descSetLayout2, descSetLayout3});
 
     pipelineDS = VulkPipelineDescriptorSets(pipelineLayout);
     pipelineDS.addDescSet(descSet1);
     pipelineDS.addDescSet(descSet2);
+    pipelineDS.addDescSet(descSet3);
 
     uniformBuffer = std::make_unique<VulkUniformBuffer<UniformBufferObject>>(device, renderManager.getNumFramesInFlight());
 
@@ -141,6 +148,8 @@ void VulkCanvas::initializePipelines()
 
 
     // BUFFERS
+
+    boneBuffers.resize(renderManager.getNumFramesInFlight());
 
     vRect = renderManager.createBuffer<RectVert>(100);
     vTexturedRect = renderManager.createBuffer<TexturedRectVert>(100);
@@ -396,12 +405,44 @@ void VulkCanvas::beginPaint()
     updates2.addImageUpdate(2, { fontAtlas->imageView() }, { textureSampler }, 1);
     updates2.apply();
 
+    prepareBoneBuffer(renderManager.flightNumber());
+
     resetModelMatrix();
     clipRects.clear();
     resetClip();
     resetViewport();
 
     dc->commandBuffer->bindIndexBuffer(iBuff->buffer(), 0);
+}
+
+void VulkCanvas::prepareBoneBuffer(int flight)
+{
+    // The GPU is done with this flight's last frame, so its buffer can be replaced here, but
+    // not later in the frame. That's why it only grows between frames.
+    if (numBones > boneCapacity) {
+        boneCapacity = numBones * 2;
+    }
+    numBones = 0;
+    auto& buffer = boneBuffers[flight];
+    if (buffer.count() < boneCapacity) {
+        buffer = VulkBuffer<BoneMatrix>(device, boneCapacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        VulkDescSetUpdates updates(*descSetLayout3, descSet3.handle(flight));
+        updates.addStorageBufferUpdate(3, buffer);
+        updates.apply();
+    }
+}
+
+bool VulkCanvas::addBones(std::span<const BoneMatrix> bones, int& firstBone)
+{
+    auto& buffer = boneBuffers[renderManager.flightNumber()];
+    size_t first = numBones;
+    numBones += bones.size();
+    if (numBones > buffer.count()) {
+        return false;
+    }
+    std::ranges::copy(bones, buffer.map() + first);
+    firstBone = static_cast<int>(first);
+    return true;
 }
 
 void VulkCanvas::updateUniforms()
@@ -562,30 +603,36 @@ void VulkCanvas::drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, con
     meshConstant.glows = look.glows;
     look.tint.setRealArrayRGBA(meshConstant.tint);
 
-    switch (mesh.internal->getMeshType()) {
-        case MeshType::Standard: {
-            const VulkStaticMeshInternal* vmesh = static_cast<const VulkStaticMeshInternal*>(mesh.internal.get());
-            dc->cmdBindPipeline(pl3dTri, pipelineDS);
-            dc->sendPushConstants(pipelineLayout, meshConstant);
-            dc->commandBuffer->bindVertexBuffer(const_cast<VulkBuffer<Vertex3dUV>&>(vmesh->getVertexBuffer()), 0, 0);
-            dc->commandBuffer->bindIndexBuffer(const_cast<VulkBuffer<uint32_t>&>(vmesh->getIndexBuffer()), 0);
-            dc->commandBuffer->drawIndexed(vmesh->getIndexCount(), 1, 0, 0, 0);
-            break;
-        }
-        case MeshType::Textured: {
-            const VulkStaticMeshInternalUV* vmesh = static_cast<const VulkStaticMeshInternalUV*>(mesh.internal.get());
-            dc->cmdBindPipeline(pl3dTriTextured, pipelineDS);
-            const mssm::Image* texture = vmesh->getTexture();
-            if (texture) {
-                meshConstant.textureId = texture->textureIndex();
-            }
-            dc->sendPushConstants(pipelineLayout, meshConstant);
+    if (const mssm::Image* texture = mesh.internal->getTexture()) {
+        meshConstant.textureId = texture->textureIndex();
+    }
 
-            dc->commandBuffer->bindVertexBuffer(const_cast<VulkBuffer<Vertex3dUV>&>(vmesh->getVertexBuffer()), 0, 0);
-            dc->commandBuffer->bindIndexBuffer(const_cast<VulkBuffer<uint32_t>&>(vmesh->getIndexBuffer()), 0);
-            dc->commandBuffer->drawIndexed(vmesh->getIndexCount(), 1, 0, 0, 0);
-            break;
+    auto draw = [&]<typename TVertex>(VulkMesh<TVertex>& vulkMesh, VulkBoundPipeline& pipeline) {
+        dc->cmdBindPipeline(pipeline, pipelineDS);
+        dc->sendPushConstants(pipelineLayout, meshConstant);
+        vulkMesh.draw(*dc->commandBuffer);
+    };
+
+    switch (mesh.internal->getMeshType()) {
+    case MeshType::Standard:
+        draw(static_cast<VulkMesh<Vertex3dUV>&>(*mesh.internal), pl3dTri);
+        break;
+    case MeshType::Textured:
+        draw(static_cast<VulkMesh<Vertex3dUV>&>(*mesh.internal), pl3dTriTextured);
+        break;
+    case MeshType::Skinned:
+        checkBones(mesh, look);
+        if (!addBones(look.bones, meshConstant.firstBone)) {
+            return; // the next frame has room for it
         }
+        if (!pl3dTriSkinned) {
+            // An app with its own copies of the shaders only needs this one if it has such a mesh
+            pl3dTriSkinned = createPipeline<SkinnedVertex>(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, "skinned3d.vert.glsl.spv",
+                                                           "textured3d.frag.glsl.spv", pipelineLayout, nullptr, true);
+            pl3dTriSkinned->buffers.clear(); // each mesh has its own
+        }
+        draw(static_cast<VulkMesh<SkinnedVertex>&>(*mesh.internal), *pl3dTriSkinned);
+        break;
     }
 
     // What comes next has its own matrix and buffers. Without a current pipeline, it binds

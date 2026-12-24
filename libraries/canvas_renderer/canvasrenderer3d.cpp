@@ -153,10 +153,13 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     if (!canvasMesh) {
         throw std::logic_error("This mesh was made for a different graphics back end");
     }
+    checkBones(mesh, look);
     if (auto* draw = startDraw3d(model)) {
         draw->mesh = canvasMesh->id();
         draw->tint = look.tint;
         draw->glows = look.glows;
+        draw->firstBone = static_cast<uint32_t>(frame.bones.size());
+        frame.bones.insert(frame.bones.end(), look.bones.begin(), look.bones.end());
         if (auto* texture = canvasMesh->getTexture()) {
             draw->texture = texture->textureIndex();
         }

@@ -227,6 +227,37 @@ TEST_F(CanvasRenderer3dTest, MeshKeepsItsTexture)
     EXPECT_EQ(finish().at(0).texture, texture);
 }
 
+TEST_F(CanvasRenderer3dTest, EachDrawHasItsOwnBones)
+{
+    TriangularMesh<SkinnedVertex> bent;
+    for (const auto& corner : triangle().vertices) {
+        bent.vertices.push_back({corner, {0, 1, 0, 0}, {0.5, 0.5, 0, 0}});
+    }
+    bent.indices = {0, 1, 2};
+    CanvasImageLoader images{backend};
+    StaticMesh mesh{loader, bent, Image{images, 1, 1, WHITE}};
+    EXPECT_EQ(mesh.internal->getMeshType(), MeshType::Skinned);
+    EXPECT_EQ(mesh.internal->getBoneCount(), 2u);
+
+    mat4x4 model;
+    mat4x4_identity(model);
+    std::vector<BoneMatrix> bones(2);
+    bones[1][12] = 7;
+    canvas->drawMesh(mesh, model, {.bones = bones});
+    bones[1][12] = 8; // the first draw has copies
+    canvas->drawMesh(mesh, model, {.bones = bones});
+    bones.pop_back();
+    EXPECT_THROW(canvas->drawMesh(mesh, model, {.bones = bones}), std::logic_error);
+
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(backend.frame.bones.at(draws[0].firstBone + 1)[12], 7);
+    EXPECT_EQ(backend.frame.bones.at(draws[1].firstBone + 1)[12], 8);
+    canvas->beginFrame(200, 100);
+    canvas->endFrame();
+    EXPECT_TRUE(backend.frame.bones.empty());
+}
+
 TEST_F(CanvasRenderer3dTest, SaysWhatIsWrongWithAMesh)
 {
     auto mesh = triangle();
