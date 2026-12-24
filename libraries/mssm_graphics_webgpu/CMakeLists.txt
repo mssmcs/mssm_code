@@ -1,7 +1,11 @@
 set(NAME "mssm_graphics_webgpu")
-# DEPENDS_ON: mssm_webgpu window color
+# DEPENDS_ON: mssm_webgpu mssm_graphics canvas_renderer window
 
 add_library(${NAME} STATIC
+    graphics.h
+    graphics.cpp
+    webgpugraphicsbackend.h
+    webgpugraphicsbackend.cpp
     webgpuwindow.h
     webgpuwindow.cpp
 )
@@ -11,6 +15,7 @@ set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
 
 target_link_libraries(${NAME} PUBLIC
     mssm_webgpu
+    mssm_graphics
+    canvas_renderer
     mssm_window
-    mssm_color
 )

@@ -25,49 +25,35 @@ void WebGpuWindow::configure()
     auto windowSurface = createWebGpuSurface(context.getInstance(), getWindow());
     context.connect(windowSurface.get());
     surface = std::make_unique<WebGpuSurface>(context, std::move(windowSurface));
+    canvasBackend = std::make_unique<WebGpuCanvasBackend>(context, surface->getFormat());
+    canvas = std::make_unique<CanvasRenderer>(*canvasBackend);
 
     std::cerr << "WebGPU is using " << context.description() << std::endl;
 }
 
 bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
 {
+    // Do this even if there is no frame to draw to, because the app draws either way
+    canvas->beginFrame(width(), height());
+
     // The size in pixels, which is larger than width() and height() on some high resolution screens
     int pixelWidth{};
     int pixelHeight{};
     glfwGetFramebufferSize(getWindow(), &pixelWidth, &pixelHeight);
 
-    frameView = surface->beginFrame(pixelWidth, pixelHeight);
+    WGPUTextureView frameView = surface->beginFrame(pixelWidth, pixelHeight);
     if (!frameView) {
         // Nothing waits for the monitor's refresh when there is no frame (such as when
         // minimized), so rest a little instead of using a whole CPU core
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return false;
     }
-    return frameView != nullptr;
+    canvasBackend->setTarget(frameView, pixelWidth, pixelHeight);
+    return true;
 }
 
 void WebGpuWindow::endDrawing(bool /*isClosing*/)
 {
-    WebGpuCommandEncoder encoder{wgpuDeviceCreateCommandEncoder(context.getDevice(), nullptr)};
-
-    WGPURenderPassColorAttachment color{};
-    color.view = frameView;
-    color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-    color.loadOp = WGPULoadOp_Clear;
-    color.storeOp = WGPUStoreOp_Store;
-    color.clearValue = {background.rD(), background.gD(), background.bD(), 1.0};
-
-    WGPURenderPassDescriptor descriptor{};
-    descriptor.colorAttachmentCount = 1;
-    descriptor.colorAttachments = &color;
-
-    WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder.get(), &descriptor)};
-    wgpuRenderPassEncoderEnd(pass.get());
-    pass.reset();
-
-    WebGpuCommandBuffer commands{wgpuCommandEncoderFinish(encoder.get(), nullptr)};
-    WGPUCommandBuffer commandList = commands.get();
-    wgpuQueueSubmit(context.getQueue(), 1, &commandList);
-
+    canvas->endFrame();
     surface->present();
-    frameView = nullptr;
 }

@@ -1,5 +1,5 @@
 set(NAME "mssm_webgpu")
-# DEPENDS_ON: wgpu_native window
+# DEPENDS_ON: wgpu_native window canvas_renderer
 
 add_library(${NAME} STATIC
     webgpu_handle.h
@@ -9,6 +9,8 @@ add_library(${NAME} STATIC
     webgpu_surface.cpp
     webgpu_glfw_surface.h
     webgpu_glfw_surface.cpp
+    webgpu_canvas_backend.h
+    webgpu_canvas_backend.cpp
 )
 
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -17,6 +19,7 @@ set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(${NAME} PUBLIC
     mssm_wgpu_native
     mssm_window
+    canvas_renderer
 )
 
 if(MSSM_BUILD_TESTS)

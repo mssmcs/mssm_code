@@ -6,6 +6,7 @@ set(NAME "mssm_graphics")
 add_library(${NAME} STATIC
     graphicsbase.h graphicsbase.cpp
 graphicsbackend.h
+graphics2d.h
 )
 
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} )
