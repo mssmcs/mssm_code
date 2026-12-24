@@ -164,6 +164,26 @@ while (g.draw()) {
 
 Each widget is tied to a variable, which has to exist for as long as `ui` does. Use `ui.usesMouse()` and `ui.usesKeyboard()` to tell whether a click or key is meant for a widget instead of the game. It works with every graphics back end. See `widgets_example` in the examples repo.
 
+## Sprites, animations and collisions
+
+Add `game2d` to your app's `set(LIBRARIES ...)`, and include `game2d.h`:
+
+```cpp
+SpriteSheet sheet(g, "hero.png", 16, 16, ImageStyle::pixelArt); // cut into 16 x 16 frames
+Animation walk{1, 4, 10};                                       // frames 1 to 4, 10 per second
+
+Sprite hero(sheet, {100, 200});
+hero.velocity = {50, 0};
+hero.play(walk);
+
+while (g.draw()) {
+    hero.update(g.elapsedSeconds()); // moves and animates
+    hero.draw(g);
+}
+```
+
+`hero.touches(other)` checks for a collision, and `pushOut(ball.circle(), wall)` says how far to move something so that it no longer overlaps. `ImageStyle::pixelArt` keeps enlarged pixels sharp, for an `Image` too. It works with every graphics back end. See `catch_the_fruit` in the examples repo.
+
 ## New App Scaffolding
 
 Use scaffold scripts to create a new app folder from a template without inheriting
