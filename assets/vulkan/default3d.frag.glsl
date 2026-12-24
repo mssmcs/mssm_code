@@ -22,13 +22,16 @@ void main() {
     // Normalize normal vector
     vec3 norm = fragNormal;
 
-    vec4 litColor = vec4(ubo.lightColor, 1.0) * fragColor;
+    vec4 baseColor = fragColor;
+    baseColor.rgb = pow(baseColor.rgb, vec3(2.2)); // light adds up only in linear color
+
+    vec4 litColor = vec4(ubo.lightColor, 1.0) * baseColor;
 
     // Ambient lighting
     vec4 ambient = 0.1 * litColor; // Flexible ambient color
 
     ambient = ambient * vec4(ambient.a, ambient.a, ambient.a, 0);
-    ambient.a = fragColor.a;
+    ambient.a = baseColor.a;
 
     // Diffuse lighting
     vec3 lightDir = normalize(ubo.lightPosition - fragPos);
@@ -36,7 +39,7 @@ void main() {
     vec4 diffuse = 0.7* diff * litColor;
 
     diffuse = diffuse * vec4(diffuse.a, diffuse.a, diffuse.a, 0);
-    diffuse.a = fragColor.a;
+    diffuse.a = baseColor.a;
 
     // Specular lighting
     vec3 viewDir = normalize(ubo.viewPos - fragPos);
@@ -48,7 +51,7 @@ void main() {
     // Combine results
     vec4 result = ambient + diffuse + specular;
 
-    result.a = fragColor.a; // hack
+    result.a = baseColor.a; // hack
 
-    outColor = result; // vec4(norm, 1); //vec4(fragPos.yyy, 1);// fragColor; // vec4(1,1,1, 1);
+    outColor = vec4(pow(result.rgb, vec3(1.0 / 2.2)), result.a); // back to the screen's color
 }

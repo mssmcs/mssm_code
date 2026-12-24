@@ -237,6 +237,9 @@ public:
     bool getImagesDirty() { return imagesDirty; }
     void clearImagesDirty() { imagesDirty = false; }
 
+    // Shows from the next frame on, because each frame starts by clearing the window
+    void setBackground(mssm::Color c) { drawContext->backgroundColor = c; }
+
     std::vector<VkImageView> imageViews();
     std::vector<mssm::ImageStyle> imageStyles() const; // in the same order as imageViews
 

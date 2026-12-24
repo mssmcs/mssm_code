@@ -135,10 +135,14 @@ VkSurfaceFormatKHR VulkSwapChain::SwapChainSupportDetails::chooseSurfaceFormat()
         throw std::runtime_error("no formats available in chooseSwapSurfaceFormat");
     }
 
-    for (const auto &availableFormat : formats) {
-        if (availableFormat.format == VK_FORMAT_B8G8R8A8_SRGB
-            && availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            return availableFormat;
+    // Not an _SRGB format, because the GPU would brighten every color that is drawn to it.
+    // mssm::Color already has the values that the screen expects.
+    for (VkFormat wanted : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
+        for (const auto &availableFormat : formats) {
+            if (availableFormat.format == wanted
+                && availableFormat.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                return availableFormat;
+            }
         }
     }
 

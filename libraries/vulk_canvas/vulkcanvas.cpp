@@ -440,7 +440,10 @@ int VulkCanvas::height()
     return extent.height;
 }
 
-void VulkCanvas::setBackground(mssm::Color c) {}
+void VulkCanvas::setBackground(mssm::Color c)
+{
+    renderManager.setBackground(c);
+}
 
 void VulkCanvas::line(Vec2d p1, Vec2d p2, mssm::Color c)
 {
