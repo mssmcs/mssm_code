@@ -7,6 +7,7 @@
 #include "color.h"
 #include "vulkimage.h"
 #include "textinfo.h"
+#include "fontset.h"
 #include <functional>
 
 typedef struct FONScontext FONScontext;
@@ -24,9 +25,7 @@ class VulkFontRenderer
 
     FONScontext *fs = NULL;
 
-    int fontNormal;
-    int fontItalic;
-    int fontBold;
+    FontSet fonts;
 
     uint32_t tex{0};
     int width, height;
@@ -43,17 +42,14 @@ public:
                      std::function<void(const float *verts,
                                         const float *tcoords,
                                         const unsigned int *colors,
-                                        int nverts)> drawCallback,
-                 std::string regularPath,
-                 std::string italicPath,
-                 std::string boldPath);
+                                        int nverts)> drawCallback);
     ~VulkFontRenderer();
 
     //  void display(int width, int height);
 
     void draw(double x,
               double y,
-              int size,
+              const FontInfo &sizeAndFace,
               const std::string &str,
               mssm::Color textColor = mssm::WHITE,
               HAlign hAlign = HAlign::left,
@@ -61,13 +57,13 @@ public:
 
     template<typename V2D>
     void draw(V2D pos,
-              int size,
+              const FontInfo &sizeAndFace,
               const std::string &str,
               mssm::Color textColor = mssm::WHITE,
               HAlign hAlign = HAlign::left,
               VAlign vAlign = VAlign::baseline)
     {
-        draw(pos.x, pos.y, size, str, textColor, hAlign, vAlign);
+        draw(pos.x, pos.y, sizeAndFace, str, textColor, hAlign, vAlign);
     }
 
     void   textExtents(const FontInfo &sizeAndFace, const std::string& str, TextExtents& extents);

@@ -317,18 +317,9 @@ void NanovgWindow::configure()
         return;
     }
 
-    fontRegular = nvgCreateFont(vg, "sans", Paths::findAsset("Roboto-Regular.ttf").c_str());
-    if (fontRegular == -1) {
-        printf("Could not add font italic.\n");
-    }
-    fontBold = nvgCreateFont(vg, "sans-bold", Paths::findAsset("Roboto-Bold.ttf").c_str());
-    if (fontBold == -1) {
-        printf("Could not add font bold.\n");
-    }
-    fontLight = nvgCreateFont(vg, "sans-light", Paths::findAsset("Roboto-Light.ttf").c_str());
-    if (fontLight == -1) {
-        printf("Could not add font light.\n");
-    }
+    fonts.load([this](const std::string& name, const std::string& path) {
+        return nvgCreateFont(vg, name.c_str(), path.c_str());
+    });
 }
 
 void NanovgWindow::setClip(int x, int y, int w, int h)
@@ -889,7 +880,7 @@ void NanovgWindow::text(Vec2d pos, const FontInfo& sizeAndFace, const std::strin
 {
     nvgFontSize(vg, sizeAndFace.getSize());
     //nvgFontFace(vg, "sans");
-    nvgFontFaceId(vg, sizeAndFace.getFaceIdx());
+    nvgFontFaceId(vg, fonts.id(sizeAndFace));
     nvgTextAlign(vg, static_cast<int>(hAlign) | static_cast<int>(vAlign));
     // nvgFontBlur(vg,2);
     nvgFillColor(vg, nvgRGBA(c.r, c.g, c.b, c.a));
@@ -899,11 +890,12 @@ void NanovgWindow::text(Vec2d pos, const FontInfo& sizeAndFace, const std::strin
 
 void NanovgWindow::textExtents(const FontInfo& sizeAndFace, const string &str, TextExtents &extents)
 {
-    float metrics[4];
+    extents = {}; // stays zero if no font loaded
+    float metrics[4]{};
 
     nvgFontSize(vg, sizeAndFace.getSize());
     //nvgFontFace(vg, "sans");
-    nvgFontFaceId(vg, sizeAndFace.getFaceIdx());
+    nvgFontFaceId(vg, fonts.id(sizeAndFace));
     auto s = str.c_str();
     float advance = nvgTextBounds(vg, 0, 0, s, s+str.length(), metrics);
 
@@ -916,11 +908,11 @@ void NanovgWindow::textExtents(const FontInfo& sizeAndFace, const string &str, T
 
 double NanovgWindow::textWidth(const FontInfo& sizeAndFace, const string &str)
 {
-    float metrics[4];
+    float metrics[4]{};
 
     nvgFontSize(vg, sizeAndFace.getSize());
     //nvgFontFace(vg, "sans");
-    nvgFontFaceId(vg, sizeAndFace.getFaceIdx());
+    nvgFontFaceId(vg, fonts.id(sizeAndFace));
     auto s = str.c_str();
     /*float advance =*/ nvgTextBounds(vg, 0, 0, s, s+str.length(), metrics);
 
@@ -930,7 +922,7 @@ double NanovgWindow::textWidth(const FontInfo& sizeAndFace, const string &str)
 // Function to compute x offsets for each character in a string.
 // Returns one x per character boundary (size = text.size() + 1 for cursor indexing).
 // NOTE: font, size, and text align must match the subsequent nvgText() call.
-std::vector<double> getCharacterXOffsets(NVGcontext* ctx, const FontInfo &sizeAndFace, double startX, const std::string& text)
+std::vector<double> getCharacterXOffsets(NVGcontext* ctx, const FontInfo &sizeAndFace, int fontId, double startX, const std::string& text)
 {
     std::vector<double> xOffsets;
     if (text.empty()) {
@@ -941,7 +933,7 @@ std::vector<double> getCharacterXOffsets(NVGcontext* ctx, const FontInfo &sizeAn
     std::vector<NVGglyphPosition> positions(text.size() + 1);
 
     nvgFontSize(ctx, sizeAndFace.getSize());
-    nvgFontFaceId(ctx, sizeAndFace.getFaceIdx());
+    nvgFontFaceId(ctx, fontId);
     // Match layout TextEditBox (LEFT | TOP) so glyph x positions align with drawn text.
     nvgTextAlign(ctx, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
 
@@ -967,7 +959,7 @@ std::vector<double> NanovgWindow::getCharacterXOffsets(const FontInfo &sizeAndFa
                                                        double startX,
                                                        const std::string &text)
 {
-    return ::getCharacterXOffsets(vg, sizeAndFace, startX, text);
+    return ::getCharacterXOffsets(vg, sizeAndFace, fonts.id(sizeAndFace), startX, text);
 }
 
 void NanovgWindow::point(Vec2d p, Color c)

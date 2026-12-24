@@ -3,6 +3,7 @@
 
 #include "canvas2d.h"
 #include "color.h"
+#include "fontset.h"
 #include "glfwindow.h"
 #include "image.h"
 
@@ -40,9 +41,7 @@ protected:
     };
 protected:
     NVGcontext* vg{nullptr};
-    int fontRegular;
-    int fontBold;
-    int fontLight;
+    FontSet fonts;
     std::vector<std::shared_ptr<mssm::ImageInternal>> keepImages;
     std::vector<Scissor> clipRects;
     mssm::Color backgroundColor{mssm::BLACK};

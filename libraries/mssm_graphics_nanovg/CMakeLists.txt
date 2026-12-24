@@ -1,5 +1,5 @@
 set(NAME "mssm_graphics_nanovg")
-# DEPENDS_ON: mssm_graphics canvas2d stbi
+# DEPENDS_ON: mssm_graphics canvas2d stbi fonts
 
 add_library(${NAME} STATIC
 
@@ -35,6 +35,7 @@ target_link_libraries(${NAME} PUBLIC
 mssm_graphics
 canvas2d
 stbi
+mssm_fonts
 )
 
 

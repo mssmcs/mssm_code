@@ -25,7 +25,7 @@ Default new work: **T1 and T2**. Keep teaching examples as demos, not the primar
 Defined in [`cmake/MssmAggregateRoot.cmake`](cmake/MssmAggregateRoot.cmake):
 
 - **`MSSM_BUILD_TESTS`** (default `OFF`) — enables `enable_testing()`, includes [`MssmTest.cmake`](cmake/MssmTest.cmake), appends `googletest` and **`MSSM_TEST_LIBRARIES`** to the library build list.
-- **`MSSM_TEST_LIBRARIES`** (default `layout;http`) — libraries that expose a `tests/` subdirectory.
+- **`MSSM_TEST_LIBRARIES`** (default `layout;http;paths;fonts`) — libraries that expose a `tests/` subdirectory.
 
 Each library enables its tests at the bottom of its `CMakeLists.txt`:
 
@@ -95,7 +95,7 @@ In Qt Creator: open the **`tests`** project → **Build** → **Build All** (sam
 & "C:/github/mssm_code/tests/build/Desktop_Qt_6_11_0_MinGW_64_bit-Debug/local_library/layout/tests/layout_sizebound_tests.exe"
 ```
 
-There are **two** gtest executables in the layout library (`layout_sizebound_tests`, `window_event_mask_tests`) and one in the http library (`http_tests`). Running one exe reports only its own tests; **`ctest` runs all** discovered cases.
+There are **two** gtest executables in the layout library (`layout_sizebound_tests`, `window_event_mask_tests`) and one each in the http, paths and fonts libraries (`http_tests`, `paths_tests`, `fonts_tests`). Running one exe reports only its own tests; **`ctest` runs all** discovered cases.
 
 ### Qt Creator: run all tests with `ctest`
 

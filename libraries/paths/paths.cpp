@@ -36,44 +36,32 @@ std::string Paths::documentsFolder()
 
 std::string Paths::findAsset(std::string filename)
 {
+    return findAssetFor(executablePath(), filename);
+}
+
+std::string Paths::findAssetFor(const std::string& executable, std::string filename)
+{
     std::replace( filename.begin(), filename.end(), '\\', '/' );
 
-    fs::path dir = executablePath();
+    const fs::path exeFolder = fs::path(executable).parent_path();
 
-    fs::path exeFolder = dir.remove_filename();
+    // Where assets can be, nearest first. An installed app has its program in bin,
+    // and most of its assets in a folder beside bin.
+    std::vector<fs::path> folders;
+    if (exeFolder.filename() == "MacOS") {
+        folders.push_back(exeFolder.parent_path() / "Resources");
+    }
+    folders.push_back(exeFolder / "Assets");
+    folders.push_back(exeFolder / "assets");
+    folders.push_back(exeFolder.parent_path() / "Assets");
+    folders.push_back(exeFolder.parent_path() / "assets");
+    folders.push_back(exeFolder);
 
-    std::string dirOnly = dir.parent_path().filename().string();
-
-    if (dirOnly == "MacOS") {
-        fs::path resource = fs::weakly_canonical(exeFolder / "../Resources");
-        if (fs::exists(resource)) {
-            dir = resource;
+    for (const auto& folder : folders) {
+        const fs::path path = folder / filename;
+        if (fs::exists(path)) {
+            return path.string();
         }
-    }
-    else if (fs::exists(exeFolder / "Assets")) {
-        dir = exeFolder / "Assets";
-    }
-    else if (fs::exists(exeFolder / "assets")) {
-        dir = exeFolder / "assets";
-    }
-    else if (exeFolder.has_parent_path()) {
-        fs::path parent = exeFolder.parent_path();
-        if (fs::exists(parent / "Assets")) {
-            dir = parent / "Assets";
-        }
-        else if (fs::exists(parent / "assets")) {
-            dir = parent / "assets";
-        }
-    }
-
-    dir /= filename;
-
-    if (fs::exists(dir)) {
-//#if defined(__cpp_lib_char8_t)
-        return dir.string();
-//#else
-//        return dir.u8string();
-//#endif
     }
 
     return filename;

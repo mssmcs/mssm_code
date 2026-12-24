@@ -21,7 +21,7 @@ void TextGeometry::update(double x,
     this->sizeAndFace = sizeAndFace;
     this->text = text;
     if (sizeChanged || textChanged) {
-        metrics.textExtents(sizeAndFace.getSize(), text, extents);
+        metrics.textExtents(sizeAndFace, text, extents);
     }
     if (sizeChanged || textChanged || posChanged || alignChanged) {
         characterXOffsets = metrics.getCharacterXOffsets(sizeAndFace, x, text);

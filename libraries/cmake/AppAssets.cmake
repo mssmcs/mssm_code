@@ -123,6 +123,21 @@ if(EXISTS "${ASSETS_SOURCE_FOLDER}")
         endif()
     endforeach()
 
+    # Every app that draws text also gets the shared fonts, even if it has its own assets
+    # folder. A file of the same name in the app's own assets/fonts folder is used instead.
+    set(SHARED_FONT_FILES "")
+    if("fonts" IN_LIST LIBRARIES AND NOT ASSETS_SOURCE_FOLDER STREQUAL "${MSSM_CODE_ROOT}/assets")
+        file(GLOB _mssm_font_files "${MSSM_CODE_ROOT}/assets/fonts/*.ttf" "${MSSM_CODE_ROOT}/assets/fonts/LICENSE.txt")
+        foreach(_mssm_font_file ${_mssm_font_files})
+            get_filename_component(_mssm_font_name "${_mssm_font_file}" NAME)
+            if(NOT EXISTS "${ASSETS_SOURCE_FOLDER}/fonts/${_mssm_font_name}")
+                list(APPEND SHARED_FONT_FILES "${_mssm_font_file}")
+            endif()
+        endforeach()
+        list(APPEND ASSETS ${SHARED_FONT_FILES})
+        install(FILES ${SHARED_FONT_FILES} DESTINATION "assets/fonts" COMPONENT ${PROJECT_NAME})
+    endif()
+
     # Add asset files to the project for visibility in the IDE
     foreach (FILE ${ASSETS})
         # make sure these files don't actually get compiled
@@ -138,7 +153,11 @@ if(EXISTS "${ASSETS_SOURCE_FOLDER}")
     # Loop over asset files and set up copy commands for local build
     foreach (FILE ${ASSETS})
         # Get the relative path from the data-folder to the particular file.
-        file(RELATIVE_PATH NEW_FILE "${ASSETS_SOURCE_FOLDER}" ${FILE})
+        if("${FILE}" IN_LIST SHARED_FONT_FILES)
+            file(RELATIVE_PATH NEW_FILE "${MSSM_CODE_ROOT}/assets" ${FILE})
+        else()
+            file(RELATIVE_PATH NEW_FILE "${ASSETS_SOURCE_FOLDER}" ${FILE})
+        endif()
 
         # Get the relative path to the file.
         get_filename_component(NEW_FILE_PATH ${NEW_FILE} DIRECTORY)

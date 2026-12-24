@@ -23,7 +23,7 @@
 
 // Function to compute x offsets for each character in a string
 // NOTE: font, size must be set appropriately before calling this function
-std::vector<double> getCharacterXOffsets(FONScontext* fs, const FontInfo &sizeAndFace, double startX, std::string text) {
+std::vector<double> getCharacterXOffsets(FONScontext* fs, const FontInfo &sizeAndFace, int fontId, double startX, std::string text) {
     std::vector<double> xOffsets;
     FONStextIter iter;
     FONSquad quad;
@@ -32,7 +32,7 @@ std::vector<double> getCharacterXOffsets(FONScontext* fs, const FontInfo &sizeAn
 
     fonsClearState(fs);
     fonsSetSize(fs, sizeAndFace.getSize());
-    fonsSetFont(fs, sizeAndFace.getFaceIdx());
+    fonsSetFont(fs, fontId);
 
     // Initialize the iterator
     fonsTextIterInit(fs, &iter, static_cast<float>(startX), 0.0f, text.c_str(), nullptr); // Cast startX to float
@@ -143,10 +143,7 @@ VulkFontRenderer::VulkFontRenderer(VulkCommandPool &commandPool,
                                    std::function<void(const float *verts,
                                                       const float *tcoords,
                                                       const unsigned int *colors,
-                                                      int nverts)> drawCallback,
-                                   string regularPath,
-                                   string italicPath,
-                                   string boldPath)
+                                                      int nverts)> drawCallback)
     : commandPool{commandPool}, fontAtlas{fontAtlas}, drawCallback{drawCallback}
 {
     fs = glfonsCreate(this, 512, 512, FONS_ZERO_TOPLEFT);
@@ -155,21 +152,9 @@ VulkFontRenderer::VulkFontRenderer(VulkCommandPool &commandPool,
     }
     fonsSetErrorCallback(fs, vstashError, fs);
 
-    fontNormal = fonsAddFont(fs, "sans", regularPath.c_str());
-    if (fontNormal == FONS_INVALID) {
-        printf("Could not add font normal.\n");
-        //return;
-    }
-    fontItalic = fonsAddFont(fs, "sans-italic", italicPath.c_str());
-    if (fontItalic == FONS_INVALID) {
-        printf("Could not add font italic.\n");
-        //return;
-    }
-    fontBold = fonsAddFont(fs, "sans-bold", boldPath.c_str());
-    if (fontBold == FONS_INVALID) {
-        printf("Could not add font bold.\n");
-       // return;
-    }
+    fonts.load([this](const std::string& name, const std::string& path) {
+        return fonsAddFont(fs, name.c_str(), path.c_str());
+    });
 }
 
 VulkFontRenderer::~VulkFontRenderer()
@@ -231,11 +216,11 @@ void VulkFontRenderer::fontRenderDelete()
 {
 }
 
-void VulkFontRenderer::draw(double x, double y, int size, const std::string &str, mssm::Color textColor, HAlign hAlign, VAlign vAlign)
+void VulkFontRenderer::draw(double x, double y, const FontInfo &sizeAndFace, const std::string &str, mssm::Color textColor, HAlign hAlign, VAlign vAlign)
 {
     fonsClearState(fs);
-    fonsSetSize(fs, size);
-    fonsSetFont(fs, fontNormal);
+    fonsSetSize(fs, sizeAndFace.getSize());
+    fonsSetFont(fs, fonts.id(sizeAndFace));
     fonsSetColor(fs, textColor.toUIntARGB());
     fonsSetAlign(fs, static_cast<int>(hAlign) | static_cast<int>(vAlign));
     fonsDrawText(fs, x, y, str.c_str(), NULL);
@@ -245,10 +230,11 @@ void VulkFontRenderer::draw(double x, double y, int size, const std::string &str
 
 void VulkFontRenderer::textExtents(const FontInfo &sizeAndFace, const std::string &str, TextExtents &extents)
 {
+    extents = {}; // stays zero if no font loaded
     float metrics[4]{};
 
     fonsSetSize(fs, sizeAndFace.getSize());
-    fonsSetFont(fs, sizeAndFace.getFaceIdx());
+    fonsSetFont(fs, fonts.id(sizeAndFace));
 
     double advance = fonsTextBounds(fs, 0, 0, str.c_str(), str.c_str() + str.length(), metrics);
 
@@ -271,7 +257,7 @@ double VulkFontRenderer::textWidth(const FontInfo &sizeAndFace, const std::strin
     float metrics[4]{};
 
     fonsSetSize(fs, sizeAndFace.getSize());
-    fonsSetFont(fs, sizeAndFace.getFaceIdx());
+    fonsSetFont(fs, fonts.id(sizeAndFace));
 
     fonsTextBounds(fs, 0, 0, str.c_str(), str.c_str() + str.length(), metrics);
 
@@ -282,5 +268,5 @@ std::vector<double> VulkFontRenderer::getCharacterXOffsets(const FontInfo &sizeA
                                                            double startX,
                                                            const std::string &text)
 {
-    return ::getCharacterXOffsets(fs, sizeAndFace, startX, text);
+    return ::getCharacterXOffsets(fs, sizeAndFace, fonts.id(sizeAndFace), startX, text);
 }

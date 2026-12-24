@@ -124,10 +124,6 @@ void VulkCanvas::initializePipelines()
 
     textureSampler = VulkSampler(device);
 
-    auto fontRegular = Paths::findAsset("DroidSerif-Regular.ttf");
-    auto fontItalic = Paths::findAsset("DroidSerif-Italic.ttf");
-    auto fontBold = Paths::findAsset("DroidSerif-Bold.ttf");
-
     fontAtlas = addTexture(512, 512, VK_FORMAT_R8_UNORM);
 
     fontRenderer = std::unique_ptr<VulkFontRenderer>(new VulkFontRenderer(renderManager.getGraphicsCommandPool(),
@@ -137,8 +133,7 @@ void VulkCanvas::initializePipelines()
                                                const unsigned int *colors,
                                                int nverts) {
                                             renderFont(verts, tcoords, colors, nverts);
-                                        },
-                                                                          fontRegular, fontItalic, fontBold));
+                                        }));
 
 
 
@@ -600,24 +595,24 @@ void VulkCanvas::text(Vec2d pos,
                       VAlign vAlign = VAlign::baseline)
 {
     //  throw std::runtime_error("VulkCanvas::text() not implemented");
-   fontRenderer->draw(pos, sizeAndFace.getSize(), str, textcolor, hAlign, vAlign);
+   fontRenderer->draw(pos, sizeAndFace, str, textcolor, hAlign, vAlign);
 }
 
 void VulkCanvas::textExtents(const FontInfo &sizeAndFace,
                              const std::string &str,
                              TextExtents &extents)
 {
-    fontRenderer->textExtents(sizeAndFace.getSize(), str, extents);
+    fontRenderer->textExtents(sizeAndFace, str, extents);
 }
 
 double VulkCanvas::textWidth(const FontInfo &sizeAndFace, const std::string &str)
 {
-    return fontRenderer->textWidth(sizeAndFace.getSize(), str);
+    return fontRenderer->textWidth(sizeAndFace, str);
 }
 
 std::vector<double> VulkCanvas::getCharacterXOffsets(const FontInfo& sizeAndFace, double startX, const std::string& text)
 {
-    return fontRenderer->getCharacterXOffsets(sizeAndFace.getSize(), startX, text);
+    return fontRenderer->getCharacterXOffsets(sizeAndFace, startX, text);
 }
 
 
