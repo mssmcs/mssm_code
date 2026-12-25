@@ -10,5 +10,5 @@ mssm_add_gtest(canvas_renderer_tests
 )
 
 target_compile_definitions(canvas_renderer_tests PRIVATE
-    SHARED_FONTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/fonts"
+    SHARED_FONTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../fonts/assets/fonts"
 )

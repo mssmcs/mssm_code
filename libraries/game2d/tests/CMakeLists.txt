@@ -18,5 +18,5 @@ target_include_directories(game2d_tests PRIVATE
 )
 
 target_compile_definitions(game2d_tests PRIVATE
-    SHARED_FONTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/fonts"
+    SHARED_FONTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../fonts/assets/fonts"
 )

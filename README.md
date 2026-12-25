@@ -128,6 +128,16 @@ On Windows, each package target can produce `ZIP` and `NSIS` outputs.
 - **`tests/`** is part of `mssm_code` — a thin CMake/`ctest` entry point; library test sources live under `libraries/<lib>/tests/`.
 - Shared packaging assets live under `shared/packaging/`.
 
+## Assets that come with a library
+
+An app gets the files in its own `assets` folder, and the files in the `assets` folder of every library it uses. That's where the fonts (`libraries/fonts/assets/fonts`) and the Vulkan shaders (`libraries/vulk_canvas/assets/vulkan`) come from.
+
+- **To use your own version of a file**, put it in the app's `assets` folder with the same path and name, such as `assets/vulkan/textured3d.frag.glsl`. The app still gets the other files from the library. CMake's output says which files are used instead of a library's.
+- **To give a library assets**, put them in `libraries/<lib>/assets`, and run CMake again if that folder is new. If two libraries have a file with the same path and name, an app gets the one from the library that comes first, so use a subfolder.
+- Files ending in `.glsl` in `assets/vulkan` are compiled for apps that use Vulkan.
+
+Copies of library files in an app don't get the library's later changes, so only keep the ones that you changed.
+
 ## Unit tests
 
 Library unit tests use **GoogleTest**, live under `libraries/<lib>/tests/`, and build when **`MSSM_BUILD_TESTS=ON`**.
@@ -350,8 +360,6 @@ if (g.onKeyPress(Key::H)) {
 The names come from the file, and `model.animations()` lists them. Set `player.animationSpeed` so that the feet match the ground. A negative one plays it backward.
 
 Many characters hold their arms straight out to the sides until something plays, which also makes `box()` too wide. `Model::load(g, "knight.glb", 2, "Idle")` uses the size and the pose at the start of an animation instead. See `gem_hunt` in the examples repo, and [KayKit](https://kaylousberg.itch.io) and [Quaternius](https://quaternius.com) for free characters.
-
-A Vulkan app that has its own `assets/vulkan` folder needs a copy of `skinned3d.vert.glsl` from this repo's `assets/vulkan` for this.
 
 ### First person, and pointing at things
 

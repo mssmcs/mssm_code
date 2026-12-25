@@ -26,5 +26,5 @@ target_include_directories(widgets_tests PRIVATE
 )
 
 target_compile_definitions(widgets_tests PRIVATE
-    SHARED_FONTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/fonts"
+    SHARED_FONTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../fonts/assets/fonts"
 )
