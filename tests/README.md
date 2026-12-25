@@ -1,6 +1,6 @@
 # tests bundle
 
-This folder is the **canonical** CMake project for **library unit tests**. It discovers **no apps** — only libraries listed in `MSSM_TEST_LIBRARIES` (plus `googletest`) when tests are enabled.
+This folder is the **canonical** CMake project for **library unit tests**. Apart from `library_assets`, a small app that checks which assets an app gets, it builds only libraries listed in `MSSM_TEST_LIBRARIES` (plus `googletest`) when tests are enabled.
 
 See [`docs/BUNDLES.md`](../docs/BUNDLES.md) and [`libraries/TESTING.md`](../libraries/TESTING.md).
 
@@ -31,6 +31,7 @@ Build **all** to compile every enabled test target.
 | `layout_sizebound_tests` | `layout` | `SizeBound` / `distributeSizes` (minimal link: `sizebound.cpp`) |
 | `window_event_mask_tests` | `window` (headers) | `Event` mouse-move button bitmask helpers |
 | `http_tests` | `http` | Requests to a local test server (Linux needs `libssl-dev`) |
+| `library_assets_*` | (app) | An app gets the assets of its libraries, and its own files win |
 
 When more libraries add `tests/` subdirectories, append their names to `MSSM_TEST_LIBRARIES` in [`libraries/cmake/MssmAggregateRoot.cmake`](../libraries/cmake/MssmAggregateRoot.cmake).
 

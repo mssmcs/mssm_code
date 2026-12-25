@@ -8,5 +8,5 @@ mssm_add_gtest(fonts_tests
 )
 
 target_compile_definitions(fonts_tests PRIVATE
-    SHARED_FONTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../../assets/fonts"
+    SHARED_FONTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../fonts/assets/fonts"
 )

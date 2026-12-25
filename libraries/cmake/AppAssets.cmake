@@ -1,12 +1,5 @@
 include(${CMAKE_SOURCE_DIR}/../libraries/cmake/util.cmake)
 
-function(escape_cmake_path path result)
-    # Escape parentheses with backslashes
-    string(REGEX REPLACE "\\(" "\\\\(" escaped_path "${path}")
-    string(REGEX REPLACE "\\)" "\\\\)" escaped_path "${escaped_path}")
-    set(${result} "${escaped_path}" PARENT_SCOPE)
-endfunction()
-
 # Assets for all platforms
 # set(STATIC_ASSETS ${PROJECT_SOURCE_DIR}/assets/fonts/Manrope.ttf)
 
@@ -15,24 +8,6 @@ message("CMAKE_SOURCE_DIR: ${CMAKE_SOURCE_DIR}")
 message("CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
 
 get_filename_component(MSSM_CODE_ROOT "${CMAKE_SOURCE_DIR}/.." ABSOLUTE)
-
-if(EXISTS "${PROJECT_SOURCE_DIR}/assets")
-    # look for project level assets
-    set(ASSETS_SOURCE_FOLDER "${PROJECT_SOURCE_DIR}/assets")
-else()
-    # revert to mssm_code assets
-    set(ASSETS_SOURCE_FOLDER "${MSSM_CODE_ROOT}/assets")
-endif()
-
-if(EXISTS "${PROJECT_SOURCE_DIR}/assets/vulkan")
-    # look for project level assets
-    set(ASSETS_VULKAN_SOURCE_FOLDER "${PROJECT_SOURCE_DIR}/assets/vulkan")
-    set(ASSETS_VULKAN_PARENT_FOLDER "${PROJECT_SOURCE_DIR}/assets")
-else()
-    # revert to mssm_code assets
-    set(ASSETS_VULKAN_SOURCE_FOLDER "${MSSM_CODE_ROOT}/assets/vulkan")
-    set(ASSETS_VULKAN_PARENT_FOLDER "${MSSM_CODE_ROOT}/assets")
-endif()
 
 if(EXISTS "${PROJECT_SOURCE_DIR}/assets/icons")
     # look for project level icons
@@ -90,184 +65,118 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   set(MACOSX_STATIC_ASSETS
     ${STATIC_ASSETS}
     ${ASSETS_ICONS_SOURCE_FOLDER}/icon.icns)
-  target_sources(${PROJECT_NAME} PUBLIC ${MACOSX_STATIC_ASSETS} ${ASSETS})
+  target_sources(${PROJECT_NAME} PUBLIC ${MACOSX_STATIC_ASSETS})
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_sources(${PROJECT_NAME} PRIVATE ${STATIC_ASSETS})
 endif ()
 
-if(EXISTS "${ASSETS_SOURCE_FOLDER}")
+# A project gets the files in its own assets folder, and the files in the assets folder of every
+# library it uses (libraries/<library>/assets). If two of them have the same path and name, the
+# project's own file is used. Between libraries, the one that comes first in LIBRARIES is used.
+#
+# Shaders in assets/vulkan are compiled in the build folder. Only the compiled ones go to the app.
 
-    # --- Packaging Step ---
-    # Install the entire assets directory for the package/installer.
-    # This is the robust way to handle directory copying for CPack.
-    # The trailing slash on the source folder is important - it copies contents.
-    install(
-        DIRECTORY ${ASSETS_SOURCE_FOLDER}/
-        DESTINATION "assets"
-        COMPONENT ${PROJECT_NAME}
-    )
+set(_mssm_asset_names "") # path inside the assets folder, such as vulkan/font.frag.glsl
+set(_mssm_asset_keys "")  # the same, but in lowercase where file names ignore case
+set(_mssm_asset_files "") # where each one comes from
 
-    # --- Local Build / IDE Step ---
-    # The following logic ensures assets are copied to the build directory
-    # so the application can be run directly from the IDE.
+function(mssm_add_asset_folder folder)
+    # CONFIGURE_DEPENDS notices added and removed files without running CMake again by hand
+    file(GLOB_RECURSE names LIST_DIRECTORIES false RELATIVE "${folder}" CONFIGURE_DEPENDS "${folder}/*")
+    foreach(name IN LISTS names)
+        if(name MATCHES "(^|/)(\\.DS_Store|\\.gitignore)$")
+            continue()
+        endif()
+        # Shaders used to be compiled next to their source, so old results can still be there
+        if("vulkan" IN_LIST LIBRARIES AND name MATCHES "^vulkan/.*\\.glsl\\.spv$")
+            continue()
+        endif()
 
-    # Build a list of all individual asset files
-    file(GLOB_RECURSE ALL_ASSET_PATHS "${ASSETS_SOURCE_FOLDER}/*")
-    filter_regex(EXCLUDE "\\.DS_Store" ALL_ASSET_PATHS ${ALL_ASSET_PATHS})
-
-    # Filter out directories from the list, keeping only files
-    set(ASSETS "")
-    foreach(path ${ALL_ASSET_PATHS})
-        if(NOT IS_DIRECTORY "${path}")
-            list(APPEND ASSETS "${path}")
+        set(key "${name}")
+        if(WIN32 OR APPLE)
+            string(TOLOWER "${key}" key)
+        endif()
+        list(FIND _mssm_asset_keys "${key}" index)
+        if(index EQUAL -1)
+            list(APPEND _mssm_asset_names "${name}")
+            list(APPEND _mssm_asset_keys "${key}")
+            list(APPEND _mssm_asset_files "${folder}/${name}")
+        else()
+            list(GET _mssm_asset_files ${index} used)
+            message(STATUS "${PROJECT_NAME} uses ${used} instead of ${folder}/${name}")
         endif()
     endforeach()
+    set(_mssm_asset_names "${_mssm_asset_names}" PARENT_SCOPE)
+    set(_mssm_asset_keys "${_mssm_asset_keys}" PARENT_SCOPE)
+    set(_mssm_asset_files "${_mssm_asset_files}" PARENT_SCOPE)
+endfunction()
 
-    # Every app that draws text also gets the shared fonts, even if it has its own assets
-    # folder. A file of the same name in the app's own assets/fonts folder is used instead.
-    set(SHARED_FONT_FILES "")
-    if("fonts" IN_LIST LIBRARIES AND NOT ASSETS_SOURCE_FOLDER STREQUAL "${MSSM_CODE_ROOT}/assets")
-        file(GLOB _mssm_font_files "${MSSM_CODE_ROOT}/assets/fonts/*.ttf" "${MSSM_CODE_ROOT}/assets/fonts/LICENSE.txt")
-        foreach(_mssm_font_file ${_mssm_font_files})
-            get_filename_component(_mssm_font_name "${_mssm_font_file}" NAME)
-            if(NOT EXISTS "${ASSETS_SOURCE_FOLDER}/fonts/${_mssm_font_name}")
-                list(APPEND SHARED_FONT_FILES "${_mssm_font_file}")
-            endif()
-        endforeach()
-        list(APPEND ASSETS ${SHARED_FONT_FILES})
-        install(FILES ${SHARED_FONT_FILES} DESTINATION "assets/fonts" COMPONENT ${PROJECT_NAME})
+mssm_add_asset_folder("${PROJECT_SOURCE_DIR}/assets")
+foreach(_mssm_library IN LISTS LIBRARIES)
+    if(IS_DIRECTORY "${LIBRARY_ABSOLUTE_PATH}/${_mssm_library}/assets")
+        mssm_add_asset_folder("${LIBRARY_ABSOLUTE_PATH}/${_mssm_library}/assets")
+    endif()
+endforeach()
+
+# Lists where each asset comes from. Everything is copied again when this changes, because a file
+# that replaces another one can be older than the copy in the build folder.
+set(_mssm_asset_list "${CMAKE_CURRENT_BINARY_DIR}/assets.txt")
+string(REPLACE ";" "\n" _mssm_asset_list_content "${_mssm_asset_files}")
+file(GENERATE OUTPUT "${_mssm_asset_list}" CONTENT "${_mssm_asset_list_content}\n")
+
+set(_mssm_asset_outputs "")
+
+foreach(_mssm_name _mssm_file IN ZIP_LISTS _mssm_asset_names _mssm_asset_files)
+    get_filename_component(_mssm_folder "${_mssm_name}" DIRECTORY)
+
+    # Show the file in the IDE, but don't compile it
+    # (wavefront obj mesh files were being treated as compiled files to be linked)
+    set_source_files_properties("${_mssm_file}" PROPERTIES HEADER_FILE_ONLY TRUE)
+    target_sources(${PROJECT_NAME} PRIVATE "${_mssm_file}")
+    source_group("Assets/${_mssm_folder}" FILES "${_mssm_file}")
+
+    if("vulkan" IN_LIST LIBRARIES AND _mssm_name MATCHES "^vulkan/.*\\.glsl$")
+        find_program(GLSLANGVALIDATOR_EXE "glslangValidator")
+        if(NOT GLSLANGVALIDATOR_EXE)
+            message(FATAL_ERROR "Can't compile the Vulkan shaders, because glslangValidator was not found. It comes with the Vulkan SDK.")
+        endif()
+
+        set(_mssm_spv "${CMAKE_CURRENT_BINARY_DIR}/shaders/${_mssm_name}.spv")
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shaders/${_mssm_folder}")
+        add_custom_command(
+            OUTPUT "${_mssm_spv}"
+            DEPENDS "${_mssm_file}" "${_mssm_asset_list}"
+            COMMAND "${GLSLANGVALIDATOR_EXE}" --target-env vulkan1.1 -V -g "${_mssm_file}" -o "${_mssm_spv}"
+            COMMENT "Compile shader ${_mssm_name}"
+            VERBATIM
+        )
+        set(_mssm_file "${_mssm_spv}")
+        set(_mssm_name "${_mssm_name}.spv")
     endif()
 
-    # Add asset files to the project for visibility in the IDE
-    foreach (FILE ${ASSETS})
-        # make sure these files don't actually get compiled
-        # (wavefront obj mesh files were being treated as compiled files to be linked)
-        set_source_files_properties(${FILE} PROPERTIES HEADER_FILE_ONLY TRUE)
-    endforeach ()
-    target_sources(${PROJECT_NAME} PUBLIC ${ASSETS})
+    # For the package/installer
+    install(FILES "${_mssm_file}" DESTINATION "assets/${_mssm_folder}" COMPONENT ${PROJECT_NAME})
 
-    # Copy rules with OUTPUT+DEPENDS so edits to assets trigger re-copy (TARGET POST_BUILD
-    # only runs when the executable is relinked; HEADER_FILE_ONLY sources do not do that).
-    set(_mssm_asset_copy_outputs "")
-
-    # Loop over asset files and set up copy commands for local build
-    foreach (FILE ${ASSETS})
-        # Get the relative path from the data-folder to the particular file.
-        if("${FILE}" IN_LIST SHARED_FONT_FILES)
-            file(RELATIVE_PATH NEW_FILE "${MSSM_CODE_ROOT}/assets" ${FILE})
-        else()
-            file(RELATIVE_PATH NEW_FILE "${ASSETS_SOURCE_FOLDER}" ${FILE})
-        endif()
-
-        # Get the relative path to the file.
-        get_filename_component(NEW_FILE_PATH ${NEW_FILE} DIRECTORY)
-
-        # MAC:  Set its location inside the app package (under Resources).
-        set_property(SOURCE ${FILE} PROPERTY MACOSX_PACKAGE_LOCATION "Resources/${NEW_FILE_PATH}")
-
-        # This custom command copies files for local runs (non-Apple)
-        if(NOT APPLE)
-            set(_mssm_asset_out "${TARGET_ASSET_DIR}/${NEW_FILE}")
-            if(WIN32)
-                add_custom_command(
-                    OUTPUT "${_mssm_asset_out}"
-                    DEPENDS "${FILE}"
-                    COMMAND ${CMAKE_COMMAND} -E make_directory "${TARGET_ASSET_DIR}/${NEW_FILE_PATH}"
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FILE}" "${_mssm_asset_out}"
-                    COMMENT "Copy asset ${NEW_FILE}"
-                    VERBATIM
-                )
-            else()
-                # For Linux and other non-Windows/non-Apple platforms
-                escape_cmake_path("${FILE}" ESCAPED_FILE)
-                escape_cmake_path("${TARGET_ASSET_DIR}/${NEW_FILE}" ESCAPED_DEST_FILE)
-
-                add_custom_command(
-                    OUTPUT "${_mssm_asset_out}"
-                    DEPENDS "${FILE}"
-                    COMMAND ${CMAKE_COMMAND} -E make_directory "${TARGET_ASSET_DIR}/${NEW_FILE_PATH}"
-                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ESCAPED_FILE}" "${ESCAPED_DEST_FILE}"
-                    COMMENT "Copy asset ${NEW_FILE}"
-                    VERBATIM
-                )
-            endif()
-            list(APPEND _mssm_asset_copy_outputs "${_mssm_asset_out}")
-        endif()
-
-        # Make sure it shows up in the IDE Assets folder
-        source_group("Assets/${NEW_FILE_PATH}" FILES "${FILE}")
-
-    endforeach ()
-
-    if(NOT APPLE AND _mssm_asset_copy_outputs)
-        add_custom_target(${PROJECT_NAME}_mssm_assets DEPENDS ${_mssm_asset_copy_outputs})
-        add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}_mssm_assets)
+    if(APPLE)
+        # Goes inside the app package (under Resources)
+        target_sources(${PROJECT_NAME} PRIVATE "${_mssm_file}")
+        set_property(SOURCE "${_mssm_file}" PROPERTY MACOSX_PACKAGE_LOCATION "Resources/${_mssm_folder}")
+    else()
+        # Goes next to the program, so that it can run from the IDE
+        set(_mssm_output "${TARGET_ASSET_DIR}/${_mssm_name}")
+        add_custom_command(
+            OUTPUT "${_mssm_output}"
+            DEPENDS "${_mssm_file}" "${_mssm_asset_list}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${TARGET_ASSET_DIR}/${_mssm_folder}"
+            COMMAND "${CMAKE_COMMAND}" -E copy "${_mssm_file}" "${_mssm_output}"
+            COMMENT "Copy asset ${_mssm_name}"
+            VERBATIM
+        )
+        list(APPEND _mssm_asset_outputs "${_mssm_output}")
     endif()
+endforeach()
 
-endif()
-
-if ("vulkan" IN_LIST LIBRARIES)
-    message("Vulkan library being used: setting up shader compilation...")
-
-    file(GLOB_RECURSE GLSL_SOURCE_FILES "${ASSETS_VULKAN_SOURCE_FOLDER}/*.glsl")
-
-    include(${CMAKE_SOURCE_DIR}/../libraries/cmake/glsl-shaders.cmake)
-
-    target_glsl_shaders(${PROJECT_NAME} PRIVATE "${GLSL_SOURCE_FILES}" COMPILE_OPTIONS --target-env vulkan1.1)
-
-    foreach (FILE ${GLSL_SOURCE_FILES})
-
-        set(ORIG_FILE ${FILE})
-        set(FILE "${FILE}.spv")
-
-        message("Processing GLSL file: ${FILE}")
-
-        # Get the relative path from the data-folder to the particular file.
-        file(RELATIVE_PATH NEW_FILE "${ASSETS_VULKAN_PARENT_FOLDER}" ${FILE})
-
-        # Get the relative path to the file.
-        get_filename_component(NEW_FILE_PATH ${NEW_FILE} DIRECTORY)
-
-        # MAC:  Set it's location inside the app package (under Resources).
-        set_property(SOURCE ${FILE} PROPERTY MACOSX_PACKAGE_LOCATION "Resources/${NEW_FILE_PATH}")
-
-        install(FILES ${FILE} DESTINATION ${CMAKE_INSTALL_BINDIR}/assets/${NEW_FILE_PATH} COMPONENT ${PROJECT_NAME})
-
-    #    message("Setting property")
-
-        if(NOT APPLE)
-            if(WIN32)
-                # Create a unique and valid identifier for each file (no special chars)
-                string(MAKE_C_IDENTIFIER "${NEW_FILE}" SAFE_FILE_ID)
-
-                # Create the directory for the file
-                add_custom_command(
-                    TARGET ${PROJECT_NAME} PRE_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E make_directory "${TARGET_ASSET_DIR}/${NEW_FILE_PATH}"
-                )
-
-                # Copy the file - use direct file path to avoid batch script escaping issues
-                add_custom_command(
-                    TARGET ${PROJECT_NAME} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FILE}" "${TARGET_ASSET_DIR}/${NEW_FILE}"
-                )
-            else()
-                # For Linux and other non-Windows/non-Apple platforms
-                escape_cmake_path("${FILE}" ESCAPED_FILE)
-                escape_cmake_path("${TARGET_ASSET_DIR}/${NEW_FILE_PATH}" ESCAPED_DEST_PATH)
-                escape_cmake_path("${TARGET_ASSET_DIR}/${NEW_FILE}" ESCAPED_DEST_FILE)
-
-                add_custom_command(
-                    TARGET ${PROJECT_NAME} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E make_directory "${TARGET_ASSET_DIR}/${NEW_FILE_PATH}"
-                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ESCAPED_FILE}" "${ESCAPED_DEST_FILE}"
-                )
-            endif()
-        endif()
-
-        # message("Assets/${NEW_FILE} FILE ${FILE}")
-        # Make sure it shows up in the IDE Assets folder
-        source_group("Assets/${NEW_FILE_PATH}" FILES "${FILE}")
-
-    endforeach ()
+if(_mssm_asset_outputs)
+    add_custom_target(${PROJECT_NAME}_mssm_assets DEPENDS ${_mssm_asset_outputs})
+    add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}_mssm_assets)
 endif()
