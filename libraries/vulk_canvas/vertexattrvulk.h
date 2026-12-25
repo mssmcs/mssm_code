@@ -1,8 +1,11 @@
 #ifndef VERTEXATTRVULK_H
 #define VERTEXATTRVULK_H
 
+#include "skinnedvertex.h"
 #include "vertextypes3d.h"
 #include "vulkvertex.h"
+
+#include <cstddef>
 
 template<>
 VkVertexInputRate vulkVertexRate<Vertex2d>()
@@ -51,6 +54,16 @@ void vulkVertexAttributes<Vertex3dUV>(
     addAttribute(attributeDescriptions,
                  VK_FORMAT_R32G32B32A32_SFLOAT,
                  offset_of(&Vertex3dUV::color));
+}
+
+template<>
+void vulkVertexAttributes<SkinnedVertex>(
+    std::vector<VkVertexInputAttributeDescription> &attributeDescriptions)
+{
+    static_assert(offsetof(SkinnedVertex, corner) == 0);
+    vulkVertexAttributes<Vertex3dUV>(attributeDescriptions);
+    addAttribute(attributeDescriptions, VK_FORMAT_R16G16B16A16_UINT, offset_of(&SkinnedVertex::bones));
+    addAttribute(attributeDescriptions, VK_FORMAT_R32G32B32A32_SFLOAT, offset_of(&SkinnedVertex::weights));
 }
 
 template<>

@@ -137,6 +137,11 @@ public:
 
     Vec2d mousePos() const { return eventSource->mousePos<Vec2d>(); }
 
+    // captureMouse(true) hides the pointer and keeps it in the window. Then mouseMovement tells
+    // how the mouse moves, without stopping at an edge. Starts or ends at the next draw. Give
+    // the player a key that ends it, such as Esc.
+    void captureMouse(bool capture) { window->captureMouse(capture); }
+
     bool draw();
     void drawFromStream(std::stringstream &ss, std::deque<std::string> &lines, Vec2d start, Color c);
 

@@ -1,0 +1,124 @@
+#ifndef MODEL_H
+#define MODEL_H
+
+#include "canvas3d.h"
+#include "color.h"
+#include "image.h"
+#include "skeleton.h"
+#include "staticmesh.h"
+#include "vec3d.h"
+
+#include <concepts>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace mssm {
+
+// What a shape is covered with. You never have to type this: pass a color or an Image.
+class Paint
+{
+    Color                color{WHITE};
+    std::optional<Image> picture;
+    friend class Model;
+public:
+    Paint(Color color) : color{color} {}
+    Paint(const Image& picture) : picture{picture} {}
+};
+
+// What makes meshes and images. You never have to type this either: pass g.
+class Loader3d
+{
+    MeshLoader&  meshes;
+    ImageLoader& images;
+    friend class Model;
+public:
+    template <typename G>
+        requires std::derived_from<G, MeshLoader> && std::derived_from<G, ImageLoader>
+    Loader3d(G& g) : meshes{g}, images{g} {}
+};
+
+// What something looks like. Many objects can share one, and copies are cheap:
+//
+//     Model tree = Model::cone(g, 1, 3, GREEN);
+//     vector<Object3d> forest;
+//     for (int i = 0; i < 100; i++) {
+//         forest.emplace_back(tree, Vec3d{g.randomDouble(-50, 50), 1.5, g.randomDouble(-50, 50)});
+//     }
+//
+// Make models before the loop, not in it, because making one is slow.
+//
+// Every shape is centered on its object's position, and has to be larger than 0. Pass a color
+// or an Image as its paint.
+class Model
+{
+    // Copies share this
+    struct Parts {
+        std::vector<std::unique_ptr<const StaticMesh>> meshes; // one for each picture
+        std::vector<Vec3f>                             corners;
+        std::shared_ptr<const Skeleton>                skeleton; // empty if the model has no animations
+        std::vector<BoneMatrix>                        bones;    // for when nothing is playing
+    };
+
+    std::shared_ptr<const Parts> parts;
+    double                       yaw{0};
+    Vec3d                        sizeOfBox;
+
+    Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint);
+    explicit Model(std::shared_ptr<const Parts> parts, double yaw = 0);
+    static std::shared_ptr<const Parts> loadParts(Loader3d g, const std::string& file, std::optional<double> longestSide,
+                                                  const std::string& startOf = "");
+    friend class Object3d; // plays the animations
+public:
+    static Model box(Loader3d g, Vec3d size, const Paint& paint = WHITE); // a picture is on all six sides
+    static Model sphere(Loader3d g, double radius, const Paint& paint = WHITE); // a map of the world fits around it
+    static Model cylinder(Loader3d g, double radius, double height, const Paint& paint = WHITE);
+    static Model cone(Loader3d g, double radius, double height, const Paint& paint = WHITE); // the tip is on top
+
+    // A ring that lies flat. The radius goes to the middle of the tube, and the thickness is
+    // the distance across the tube.
+    static Model torus(Loader3d g, double radius, double thickness, const Paint& paint = WHITE);
+
+    // It can only be seen from above. A picture repeats, and each copy is pictureSize wide and deep.
+    static Model floor(Loader3d g, double width, double depth, const Paint& paint = WHITE, double pictureSize = 1);
+
+    // For a shape that you work out yourself. The corners of each triangle have to be
+    // counterclockwise when you look at its front, because the back is invisible. The paint is
+    // multiplied by the colors of the corners.
+    static Model fromTriangles(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint = WHITE);
+
+    // Reads a glTF (.glb or .gltf) or OBJ file, with its colors and pictures:
+    //
+    //     Model knight = Model::load(g, "knight.glb", 1.8);
+    //
+    // The file goes in the assets folder, together with any .mtl, .bin and picture files that
+    // came with it. longestSide resizes the model. If the file has animations,
+    // an Object3d can play them.
+    static Model load(Loader3d g, const std::string& file);
+    static Model load(Loader3d g, const std::string& file, double longestSide);
+
+    // Characters often have their arms straight out to the sides until an animation plays, and
+    // that makes their size too wide for collisions. With the name of an animation, the model
+    // looks like the start of that one instead, and has its size:
+    //
+    //     Model knight = Model::load(g, "knight.glb", 1.8, "Idle");
+    static Model load(Loader3d g, const std::string& file, double longestSide, const std::string& animation);
+
+    // The same model, but it faces another way when its object isn't turned. A positive yaw
+    // turns it left. Files usually have a model's front toward positive z, and load turns it
+    // to negative z. If yours still faces the wrong way, use Model::load(...).turned(pi).
+    // Use this for walls that go another way too, because it also turns the size.
+    Model turned(double yaw) const;
+
+    Vec3d size() const { return sizeOfBox; } // of the box that it fits in
+
+    std::vector<std::string> animations() const; // the names of the ones that came with the file
+
+    // An Object3d is easier to draw
+    void draw(Canvas3d& g, const mat4x4& modelMatrix, const MeshLook& look = {}) const;
+};
+
+} // namespace mssm
+
+#endif // MODEL_H

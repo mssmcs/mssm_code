@@ -99,6 +99,27 @@ void EventManager::postEvent(int x, int y, EvtType evtType, ModKey mods, int arg
     _events.emplace_back(std::move(evt));
 }
 
+void EventManager::setMousePos(double x, double y)
+{
+    Vec2d newPos{x, y};
+    if (knowsSystemMouse) {
+        movement += newPos - systemMouse;
+    }
+    systemMouse = newPos;
+    knowsSystemMouse = true;
+
+    if (!isCaptured) {
+        currMouseX = static_cast<int>(x);
+        currMouseY = static_cast<int>(y);
+    }
+}
+
+void EventManager::setMouseCaptured(bool captured)
+{
+    isCaptured = captured;
+    knowsSystemMouse = false; // the system may move the mouse now, which isn't the player's doing
+}
+
 void EventManager::updateInputs()
 {
     for (int idx = minKeyStateIdx; idx <= maxKeyStateIdx; idx++) {
@@ -107,6 +128,7 @@ void EventManager::updateInputs()
             keyState[idx].setDown();
             break;
         case KeyState::justReleased:
+        case KeyState::tapped:
             keyState[idx].setUp();
             break;
         case KeyState::down:
@@ -122,6 +144,7 @@ void EventManager::updateInputs()
             mouseTracker.setDown();
             break;
         case KeyState::justReleased:
+        case KeyState::tapped:
             mouseTracker.setUp();
             break;
         case KeyState::down:
@@ -135,6 +158,7 @@ void EventManager::updateInputs()
     pressedKey = Key::None;
     pressedButton = MouseButton::None;
     wheelDelta = 0;
+    movement = {0, 0};
 
     _events.clear();
 }

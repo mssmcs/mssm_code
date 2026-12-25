@@ -228,7 +228,7 @@ void mousePosCallback(GLFWwindow* window, double x, double y)
 {
     WindowEventSink* g = reinterpret_cast<WindowEventSink*>(glfwGetWindowUserPointer(window));
 
-    g->setMousePos(x,y);
+    g->setMousePos(x, y);
 
     int buttons =
         (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) ? 1 : 0) +
@@ -237,7 +237,7 @@ void mousePosCallback(GLFWwindow* window, double x, double y)
 
     if (buttons > 0)
     {
-        g->postEvent(x, y, EvtType::MouseMove, cvtMods(g_CurrentMods), buttons);
+        g->postEvent(g->currMousePosX(), g->currMousePosY(), EvtType::MouseMove, cvtMods(g_CurrentMods), buttons);
     }
 }
 
@@ -468,6 +468,11 @@ void CoreWindowGLFW::handleToggleFullScreen()
         //::cout << "FullScreen Mode: " << mode->width << " " << mode->height << endl;
         //::cout << "Refresh: " << mode->refreshRate << endl;
     }
+}
+
+void CoreWindowGLFW::handleCaptureMouse(bool capture)
+{
+    glfwSetInputMode(window, GLFW_CURSOR, capture ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
 }
 
 static std::vector<GamepadState> readGamepads(GLFWwindow* window)

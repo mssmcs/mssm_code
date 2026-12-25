@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
+#include <span>
 #include <stdexcept>
 #include <string>
 
@@ -50,9 +52,13 @@ struct Settings {
     cameraPosition: vec3f,
     lightPosition: vec3f,
     lightColor: vec3f,
+    glows: f32, // 1 if light doesn't change the color
+    tint: vec4f,
+    firstBone: u32, // of a mesh with bones
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
+@group(0) @binding(1) var<storage, read> bones: array<mat4x4f>; // of every mesh in the frame
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var textureSampler: sampler;
 
@@ -76,8 +82,7 @@ struct VertexInput {
     @location(3) color: vec4f,
 }
 
-fn transform(input: VertexInput) -> Vertex {
-    let model = settings.model;
+fn transform(input: VertexInput, model: mat4x4f) -> Vertex {
     let worldPosition = model * vec4f(input.position, 1.0);
 
     // This keeps normals at a right angle to the surface when the model is stretched. It is
@@ -89,12 +94,21 @@ fn transform(input: VertexInput) -> Vertex {
     let mirrored = dot(x, cross(y, z)) < 0.0;
     let worldNormal = direction(normalMatrix * input.normal) * select(1.0, -1.0, mirrored);
 
-    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, input.color);
+    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, input.color * settings.tint);
 }
 
 @vertex
 fn vertexMain(input: VertexInput) -> Vertex {
-    return transform(input);
+    return transform(input, settings.model);
+}
+
+// For a mesh that bends. Each vertex has a matrix made from the bones that it belongs to.
+@vertex
+fn skinnedVertexMain(input: VertexInput, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> Vertex {
+    let first = settings.firstBone;
+    let bent = weights.x * bones[first + boneNumbers.x] + weights.y * bones[first + boneNumbers.y]
+             + weights.z * bones[first + boneNumbers.z] + weights.w * bones[first + boneNumbers.w];
+    return transform(input, settings.model * bent);
 }
 
 @fragment
@@ -104,16 +118,19 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let toLight = direction(settings.lightPosition - vertex.worldPosition);
     let toCamera = direction(settings.cameraPosition - vertex.worldPosition);
 
+    // The Vulkan shaders do the same, so a program looks the same with both
     let ambient = 0.1;
-    let diffuse = 0.7 * max(dot(normal, toLight), 0.0);
-    let shine = pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0);
-    return vec4f(color.rgb * settings.lightColor * (ambient + diffuse + shine), color.a);
+    let facing = max(dot(normal, toLight), 0.0);
+    let diffuse = 0.7 * facing;
+    let shine = select(0.0, pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0), facing > 0.0);
+    let light = mix(settings.lightColor * (ambient + diffuse + shine), vec3f(1.0), settings.glows);
+    return vec4f(color.rgb * light, color.a);
 }
 
 // Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on
 @vertex
 fn lineVertexMain(input: VertexInput) -> Vertex {
-    var vertex = transform(input);
+    var vertex = transform(input, settings.model);
     vertex.position.z -= 1e-6 * vertex.position.w;
     return vertex;
 }
@@ -132,8 +149,11 @@ struct alignas(256) Settings3d {
     alignas(16) float cameraPosition[3];
     alignas(16) float lightPosition[3];
     alignas(16) float lightColor[3];
+    float glows;
+    alignas(16) float tint[4];
+    alignas(16) uint32_t firstBone;
 };
-constexpr uint64_t SettingsSize = offsetof(Settings3d, lightColor) + 16;
+constexpr uint64_t SettingsSize = offsetof(Settings3d, firstBone) + 16;
 
 WGPUStringView view(const char* text)
 {
@@ -226,7 +246,7 @@ WebGpuShader WebGpuCanvasBackend::createShader(const char* code)
 }
 
 WebGpuPipeline WebGpuCanvasBackend::createPipeline(const WGPUVertexBufferLayout& vertices, WGPUShaderModule shader,
-                                                   WGPUPipelineLayout layout, const char* fragmentFunction,
+                                                   WGPUPipelineLayout layout, const char* vertexFunction, const char* fragmentFunction,
                                                    WGPUPrimitiveTopology topology, bool hasDepth, bool is3d)
 {
     WGPUBlendState blend{};
@@ -252,12 +272,12 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(const WGPUVertexBufferLayout&
     depthState.stencilFront = {WGPUCompareFunction_Always, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep};
     depthState.stencilBack = depthState.stencilFront;
 
-    bool isLines = topology == WGPUPrimitiveTopology_LineList;
+    bool isLines = topology == WGPUPrimitiveTopology_LineList; // these have no front
 
     WGPURenderPipelineDescriptor descriptor{};
     descriptor.layout = layout;
     descriptor.vertex.module = shader;
-    descriptor.vertex.entryPoint = view(isLines ? "lineVertexMain" : "vertexMain");
+    descriptor.vertex.entryPoint = view(vertexFunction);
     descriptor.vertex.bufferCount = 1;
     descriptor.vertex.buffers = &vertices;
     descriptor.primitive.topology = topology;
@@ -297,7 +317,7 @@ WebGpuCanvasBackend::Pipelines2d WebGpuCanvasBackend::createPipelines2d(bool has
     vertices.attributes = attributes;
 
     auto create = [&](const char* fragmentFunction) {
-        return createPipeline(vertices, shader2d.get(), layout2d.get(), fragmentFunction,
+        return createPipeline(vertices, shader2d.get(), layout2d.get(), "vertexMain", fragmentFunction,
                               WGPUPrimitiveTopology_TriangleList, hasDepth, false);
     };
     return {create("colorMain"), create("alphaMain")};
@@ -312,15 +332,19 @@ void WebGpuCanvasBackend::prepare3d()
 
     pipelines2dWithDepth = createPipelines2d(true);
 
-    WGPUBindGroupLayoutEntry settingsEntry{};
-    settingsEntry.binding = 0;
-    settingsEntry.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-    settingsEntry.buffer.type = WGPUBufferBindingType_Uniform;
-    settingsEntry.buffer.hasDynamicOffset = true;
-    settingsEntry.buffer.minBindingSize = SettingsSize;
+    WGPUBindGroupLayoutEntry entries[2]{};
+    entries[0].binding = 0;
+    entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    entries[0].buffer.type = WGPUBufferBindingType_Uniform;
+    entries[0].buffer.hasDynamicOffset = true;
+    entries[0].buffer.minBindingSize = SettingsSize;
+    entries[1].binding = 1;
+    entries[1].visibility = WGPUShaderStage_Vertex;
+    entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+    entries[1].buffer.minBindingSize = sizeof(BoneMatrix);
     WGPUBindGroupLayoutDescriptor layoutDesc{};
-    layoutDesc.entryCount = 1;
-    layoutDesc.entries = &settingsEntry;
+    layoutDesc.entryCount = 2;
+    layoutDesc.entries = entries;
     settingsLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
     const WGPUBindGroupLayout layouts[] = {settingsLayout.get(), textureLayout.get()};
@@ -329,7 +353,7 @@ void WebGpuCanvasBackend::prepare3d()
     pipelineLayoutDesc.bindGroupLayouts = layouts;
     WebGpuPipelineLayout layout{wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc)};
 
-    WGPUVertexAttribute attributes[4]{};
+    WGPUVertexAttribute attributes[6]{};
     attributes[0].format = WGPUVertexFormat_Float32x3;
     attributes[0].offset = offsetof(Vertex3dUV, pos);
     attributes[0].shaderLocation = 0;
@@ -349,9 +373,23 @@ void WebGpuCanvasBackend::prepare3d()
     vertices.attributeCount = 4;
     vertices.attributes = attributes;
 
+    // A vertex with bones starts with an ordinary one
+    static_assert(offsetof(SkinnedVertex, corner) == 0);
+    attributes[4].format = WGPUVertexFormat_Uint16x4;
+    attributes[4].offset = offsetof(SkinnedVertex, bones);
+    attributes[4].shaderLocation = 4;
+    attributes[5].format = WGPUVertexFormat_Float32x4;
+    attributes[5].offset = offsetof(SkinnedVertex, weights);
+    attributes[5].shaderLocation = 5;
+
+    WGPUVertexBufferLayout skinnedVertices = vertices;
+    skinnedVertices.arrayStride = sizeof(SkinnedVertex);
+    skinnedVertices.attributeCount = 6;
+
     WebGpuShader shader = createShader(ShaderCode3d);
-    linePipeline = createPipeline(vertices, shader.get(), layout.get(), "lineMain", WGPUPrimitiveTopology_LineList, true, true);
-    trianglePipeline = createPipeline(vertices, shader.get(), layout.get(), "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
+    linePipeline = createPipeline(vertices, shader.get(), layout.get(), "lineVertexMain", "lineMain", WGPUPrimitiveTopology_LineList, true, true);
+    trianglePipeline = createPipeline(vertices, shader.get(), layout.get(), "vertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
+    skinnedPipeline = createPipeline(skinnedVertices, shader.get(), layout.get(), "skinnedVertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
 }
 
 void WebGpuCanvasBackend::setTarget(WGPUTextureView view, uint32_t width, uint32_t height)
@@ -446,14 +484,26 @@ WebGpuBuffer WebGpuCanvasBackend::createBuffer(WGPUBufferUsage usage, const void
     return buffer;
 }
 
-MeshId WebGpuCanvasBackend::createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
+template <typename TVertex>
+MeshId WebGpuCanvasBackend::addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices)
 {
     Mesh mesh;
-    mesh.vertices = createBuffer(WGPUBufferUsage_Vertex, vertices.data(), vertices.size() * sizeof(Vertex3dUV));
+    mesh.vertices = createBuffer(WGPUBufferUsage_Vertex, vertices.data(), vertices.size() * sizeof(TVertex));
     mesh.indices = createBuffer(WGPUBufferUsage_Index, indices.data(), indices.size() * sizeof(uint32_t));
     mesh.indexCount = static_cast<uint32_t>(indices.size());
+    mesh.hasBones = std::same_as<TVertex, SkinnedVertex>;
     meshes.emplace(nextMeshId, std::move(mesh));
     return nextMeshId++;
+}
+
+MeshId WebGpuCanvasBackend::createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
+{
+    return addMesh(vertices, indices);
+}
+
+MeshId WebGpuCanvasBackend::createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices)
+{
+    return addMesh(vertices, indices);
 }
 
 void WebGpuCanvasBackend::destroyMesh(MeshId mesh)
@@ -533,18 +583,28 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         copy(s.cameraPosition, draw.cameraPosition);
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
+        s.glows = draw.glows ? 1.0f : 0.0f;
+        draw.tint.setRealArrayRGBA(s.tint);
+        s.firstBone = draw.firstBone;
     }
 
-    bool isNew = upload(settingsBuffer, WGPUBufferUsage_Uniform, settings.data(), settings.size() * sizeof(Settings3d));
-    if (isNew) {
-        WGPUBindGroupEntry entry{};
-        entry.binding = 0;
-        entry.buffer = settingsBuffer.buffer.get();
-        entry.size = SettingsSize;
+    // The shader always has a bone buffer, so without bones it needs one that isn't used
+    const BoneMatrix unused{};
+    auto bones = frame.bones.empty() ? std::span{&unused, 1} : std::span{frame.bones};
+    bool hasNewBones = upload(boneBuffer, WGPUBufferUsage_Storage, bones.data(), bones.size_bytes());
+    bool hasNewSettings = upload(settingsBuffer, WGPUBufferUsage_Uniform, settings.data(), settings.size() * sizeof(Settings3d));
+    if (hasNewBones || hasNewSettings) {
+        WGPUBindGroupEntry entries[2]{};
+        entries[0].binding = 0;
+        entries[0].buffer = settingsBuffer.buffer.get();
+        entries[0].size = SettingsSize;
+        entries[1].binding = 1;
+        entries[1].buffer = boneBuffer.buffer.get();
+        entries[1].size = WGPU_WHOLE_SIZE;
         WGPUBindGroupDescriptor descriptor{};
         descriptor.layout = settingsLayout.get();
-        descriptor.entryCount = 1;
-        descriptor.entries = &entry;
+        descriptor.entryCount = 2;
+        descriptor.entries = entries;
         settingsBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
     }
 }
@@ -583,20 +643,22 @@ void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& 
     auto clip = toPixels(draw.clip, frame);
     auto settingsOffset = static_cast<uint32_t>(index * sizeof(Settings3d));
 
-    wgpuRenderPassEncoderSetPipeline(pass, draw.isLines ? linePipeline.get() : trianglePipeline.get());
+    const Mesh* mesh = draw.mesh == NoMesh ? nullptr : &meshes.at(draw.mesh);
+    auto& pipeline = draw.isLines ? linePipeline : mesh && mesh->hasBones ? skinnedPipeline : trianglePipeline;
+
+    wgpuRenderPassEncoderSetPipeline(pass, pipeline.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, settingsBindGroup.get(), 1, &settingsOffset);
     wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.repeatingBindGroup.get(), 0, nullptr);
     wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
 
-    if (draw.mesh == NoMesh) {
+    if (!mesh) {
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer3d.buffer.get(), 0, frame.vertices3d.size() * sizeof(Vertex3dUV));
         wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
     }
     else {
-        auto& mesh = meshes.at(draw.mesh);
-        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, mesh.vertices.get(), 0, WGPU_WHOLE_SIZE);
-        wgpuRenderPassEncoderSetIndexBuffer(pass, mesh.indices.get(), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
-        wgpuRenderPassEncoderDrawIndexed(pass, mesh.indexCount, 1, 0, 0, 0);
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, mesh->vertices.get(), 0, WGPU_WHOLE_SIZE);
+        wgpuRenderPassEncoderSetIndexBuffer(pass, mesh->indices.get(), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+        wgpuRenderPassEncoderDrawIndexed(pass, mesh->indexCount, 1, 0, 0, 0);
     }
 }
 

@@ -236,6 +236,152 @@ Vec2d aim = g.gamepad(1).rightStick(); // the second controller
 
 With no controller plugged in, the sticks are at 0 and no button is pressed, so there's nothing to check first. Controllers can be plugged in while the program runs.
 
+### Physics
+
+For things that fall, bounce, stack and tip over, add `physics2d` to `set(LIBRARIES ...)` and include `physics2d.h`. It brings `game2d` along, and works with every back end. The [Box2D](https://box2d.org) library does the work inside.
+
+```cpp
+struct Crate {
+    Sprite sprite;
+    Body2d body;
+};
+
+World2d world;                      // gravity pulls everything in it down
+world.addWall({{0, 500}, 800, 50}); // the ground
+vector<Crate> crates;
+for (int i = 0; i < 10; i++) {
+    Sprite sprite(crateSheet, {400, 450 - 60 * i});
+    crates.push_back({sprite, world.addBox(sprite, 20)}); // 20 kg
+}
+
+while (g.draw()) {
+    world.update(g.elapsedSeconds());
+
+    erase_if(crates, [](const Crate& crate) { return crate.body.hitSpeed() > 500; }); // hit too hard
+    for (Crate& crate : crates) {
+        crate.body.place(crate.sprite); // the sprite goes where the physics put it
+        crate.sprite.draw(g);
+    }
+}
+```
+
+There's also `addCircle`, `addPolygon`, `addPlatform` for a lift, and `addWalls(level)` for the solid tiles of a `TileMap`. A body can be pushed with `applyForce` and `applyImpulse`, and `body.draw(g)` draws its shape without a picture. Copies of a `Body2d` are the same body, and it leaves the world when the last copy is gone.
+
+For a player, use a body that can't turn, and set its velocity:
+
+```cpp
+Body2d player = world.addBox(sprite);
+player.setCanTurn(false);
+player.setFriction(0); // doesn't stick to walls
+
+// in the loop
+player.setVelocity({250 * moveDirection(g).x, player.velocity().y});
+if (player.blocked().bottom && g.onKeyPress(Key::Space)) {
+    player.setVelocity({player.velocity().x, -600});
+}
+```
+
+Box2D's own functions work too, for hinges, springs, motors and much more: `world.id()` and `body.id()` are what they need. They use meters, and `World2d::PixelsPerMeter` is 50. See `slingshot` in the examples repo.
+
+## 3D games
+
+Add `game3d` to `set(LIBRARIES ...)`, along with `mssm_graphics_webgpu` or `mssm_graphics_vulk`, because NanoVG can't draw in 3D. Then include `game3d.h` and `graphics3d.h`:
+
+```cpp
+Graphics3d g("My Game", 1024, 768);
+g.setLightParams({50, 100, 50}, WHITE);
+
+Object3d    earth(Model::sphere(g, 1, Image(g, "earth.png")), {0, 1, 0});
+Object3d    floor(Model::floor(g, 20, 20, GREEN));
+OrbitCamera camera({0, 1, 0}, 8); // drag to turn it, and use the wheel to zoom
+
+while (g.draw()) {
+    earth.turnLeft(0.5 * g.elapsedSeconds());
+
+    camera.update(g);
+    g.setCameraParams(camera); // before drawing
+    floor.draw(g);
+    earth.draw(g);
+}
+```
+
+A `Model` is a `box`, `sphere`, `cylinder`, `cone`, `torus` or `floor`, or `fromTriangles` for a shape of your own. Each takes a color or an `Image`. Many objects can share one model, and each has its own `pos`, `velocity`, `rotation`, `scale` and `tint`. Set `glows` for something that shines by itself.
+
+y points up, angles are in radians, and an object that hasn't been turned faces toward negative z. See `solar_system` in the examples repo.
+
+### Model files, walls and a camera that follows
+
+`Model::load` reads glTF (`.glb` or `.gltf`) and OBJ files. Put them in the app's `assets` folder, together with any `.mtl`, `.bin` and picture files that came with them. Characters can move with the animations that came in a glTF file.
+
+```cpp
+Object3d player(Model::load(g, "knight.glb", 2), {0, 1, 0}); // 2 units along its longest side
+Object3d crate(Model::load(g, "crate.obj"), {3, 0.5, 0});
+
+vector<Cuboid> walls{{{0, -1, 0}, {40, 2, 40}}, crate.box()}; // the first is the ground, 2 units thick
+FollowCamera   camera;
+
+while (g.draw()) {
+    double seconds = min(g.elapsedSeconds(), 0.1);
+
+    player.velocity.y -= 25 * seconds;                    // gravity
+    bool standing = player.update(seconds, walls).bottom; // moves, but not into walls
+
+    camera.follow(player, seconds);
+    g.setCameraParams(camera);
+    crate.draw(g);
+    player.draw(g);
+}
+```
+
+`player.touches(crate)` checks for a collision, and `pushOut(ball.sphere(), wall)` says how far to move something so that it no longer overlaps. Boxes don't turn with their objects. For a wall that goes the other way, use `wallModel.turned(numbers::pi / 2)`, which turns its size too. See `gem_hunt` in the examples repo.
+
+### Animated characters
+
+A glTF file can have animations. `play` repeats one, and changes to it smoothly from what came before. Call it in every frame, because it goes on if it's already playing. `playOnce` is for something that happens once, such as a hit, and then the one from `play` goes on:
+
+```cpp
+player.update(seconds, walls); // moves the animation too
+player.play(isWalking ? "Walking_A" : "Idle");
+if (g.onKeyPress(Key::H)) {
+    player.playOnce("Hit_A");
+}
+```
+
+The names come from the file, and `model.animations()` lists them. Set `player.animationSpeed` so that the feet match the ground. A negative one plays it backward.
+
+Many characters hold their arms straight out to the sides until something plays, which also makes `box()` too wide. `Model::load(g, "knight.glb", 2, "Idle")` uses the size and the pose at the start of an animation instead. See `gem_hunt` in the examples repo, and [KayKit](https://kaylousberg.itch.io) and [Quaternius](https://quaternius.com) for free characters.
+
+A Vulkan app that has its own `assets/vulkan` folder needs a copy of `skinned3d.vert.glsl` from this repo's `assets/vulkan` for this.
+
+### First person, and pointing at things
+
+`FirstPersonCamera` looks through the player's eyes. `g.captureMouse(true)` hides the pointer, so that the mouse can turn the camera without stopping at the edge of the window. Give the player a key that ends this:
+
+```cpp
+FirstPersonCamera camera;
+g.captureMouse(true);
+
+while (g.draw()) {
+    if (g.onKeyPress(Key::ESC)) {
+        g.captureMouse(false);
+    }
+
+    camera.update(g); // the mouse or the right stick turns it
+    player.velocity = 5 * walkDirection(g, camera);
+    player.update(min(g.elapsedSeconds(), 0.1), walls);
+    camera.lookFrom(player.pos + Vec3d{0, 0.7, 0});
+    g.setCameraParams(camera);
+
+    Ray ray = rayThrough(g, camera, {g.width() / 2.0, g.height() / 2.0}); // the middle of the window
+    crate.tint = hitDistance(ray, crate.box()) ? YELLOW : WHITE;
+    crate.draw(g);
+}
+```
+
+`rayThrough` and `hitDistance` work with every camera, so `rayThrough(g, camera, g.mousePos())` tells what the mouse points at. `hitDistance(ray, walls)` is the distance to the nearest wall, which shows whether one is in the way. `toScreen` goes in the other direction, to put a name above a player. See `maze` in the examples repo.
+
+`g.mouseMovement()` tells how far the mouse moved in this frame, in 2D games too.
+
 ## New App Scaffolding
 
 Use scaffold scripts to create a new app folder from a template without inheriting

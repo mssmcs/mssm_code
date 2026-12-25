@@ -32,6 +32,7 @@ protected:
 private:
    virtual bool shouldClose() const override;
    virtual void handleToggleFullScreen() override;
+   virtual void handleCaptureMouse(bool capture) override;
    virtual void pollEvents() override;
 
 protected:

@@ -83,8 +83,7 @@ vulkbufferpool.h vulkbufferpool.cpp
 
 vulkcanvasbase.h vulkcanvasbase.cpp
 vulkwindow.h vulkwindow.cpp
-vulkstaticmeshinternal.h vulkstaticmeshinternal.cpp
-vulkstaticmeshinternaluv.h vulkstaticmeshinternaluv.cpp
+vulkmesh.h
 # meshloader.cpp
 # meshloader.h
 # tiny_obj_loader.h

@@ -1,5 +1,17 @@
 #include "canvas3d.h"
 
+#include "staticmesh.h"
+
+#include <stdexcept>
+#include <string>
+
+void mssm::checkBones(const StaticMesh& mesh, const MeshLook& look)
+{
+    if (look.bones.size() < mesh.internal->getBoneCount()) {
+        throw std::logic_error("drawMesh needs a matrix for each of the mesh's " + std::to_string(mesh.internal->getBoneCount()) + " bones");
+    }
+}
+
 
 void mssm::CameraParams::Frame(Vec3d position, double radius)
 {

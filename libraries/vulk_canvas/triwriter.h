@@ -18,8 +18,8 @@ public:
         vBuff { vBuff },
         triCount{ triCount }
     {
+        vBuff.ensureSpace(triCount * 3); // can start a new buffer, so it comes first
         startIdx = vBuff.nextVertIdx();
-        vBuff.ensureSpace(triCount * 3);
     }
 
     virtual ~TriWriter() {}

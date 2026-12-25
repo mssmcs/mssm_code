@@ -253,7 +253,7 @@ class WindowEventSink {
 public:
     virtual void  postEvent(int x, int y, EvtType evtType, ModKey mods, int arg) = 0;
     virtual void  toggleFullScreen() = 0;
-    virtual void  setMousePos(int x, int y) = 0;
+    virtual void  setMousePos(double x, double y) = 0;
     virtual void  setGotResize(int width, int height) = 0;
     virtual int   currMousePosX() const = 0;
     virtual int   currMousePosY() const = 0;
@@ -295,6 +295,12 @@ public:
 
     template <typename V>
     constexpr V mousePos() const { return V{mousePosX(), mousePosY()}; }
+
+    // How far the mouse moved since the last frame, in pixels. As on the screen, positive y is
+    // down. This keeps working while the window has captured the mouse, when mousePos stays
+    // the same.
+    virtual Vec2d mouseMovement() const = 0;
+    virtual bool  isMouseCaptured() const = 0;
 
     virtual const std::vector<Event>& events() const = 0;
 
@@ -341,6 +347,8 @@ public:
     inline int mouseDragStartY(mssm::MouseButton button) const override { return eventSource->mouseDragStartY(button); }
     inline int mousePosX() const override { return eventSource->mousePosX(); }
     inline int mousePosY() const override { return eventSource->mousePosY(); }
+    inline Vec2d mouseMovement() const override { return eventSource->mouseMovement(); }
+    inline bool isMouseCaptured() const override { return eventSource->isMouseCaptured(); }
     inline const std::vector<mssm::Event> &events() const override { return eventSource->events(); }
     inline const mssm::Gamepad& gamepad(int number = 0) const override { return eventSource->gamepad(number); }
     inline double timeMicros() const override { return eventSource->timeMicros(); }

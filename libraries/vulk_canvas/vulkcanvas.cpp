@@ -1,6 +1,5 @@
 #include "vulkcanvas.h"
-#include "vulkstaticmeshinternal.h"
-#include "vulkstaticmeshinternaluv.h" // Need this for VulkStaticMeshInternalUV
+#include "vulkmesh.h"
 //#include "geometry.h"
 #include "image.h"
 #include "paths.h"
@@ -112,14 +111,22 @@ void VulkCanvas::initializePipelines()
         .addTextureBinding(1)
         .build(device, descSetManager, bindingOffset, DescriptorBindingFrequency::PerFrame);
 
+    bindingOffset += descSetLayout2->numBindings();
+
+    descSetLayout3 = descSetManager.addLayout()
+        .addStorageBufferBinding()
+        .build(device, descSetManager, bindingOffset, DescriptorBindingFrequency::PerFrame);
+
     descSet1 = descSetLayout1->createDescSet();
     descSet2 = descSetLayout2->createDescSet();
+    descSet3 = descSetLayout3->createDescSet();
 
-    pipelineLayout.initialize<PushConstant>({descSetLayout1, descSetLayout2});
+    pipelineLayout.initialize<PushConstant>({descSetLayout1, descSetLayout2, descSetLayout3});
 
     pipelineDS = VulkPipelineDescriptorSets(pipelineLayout);
     pipelineDS.addDescSet(descSet1);
     pipelineDS.addDescSet(descSet2);
+    pipelineDS.addDescSet(descSet3);
 
     uniformBuffer = std::make_unique<VulkUniformBuffer<UniformBufferObject>>(device, renderManager.getNumFramesInFlight());
 
@@ -141,6 +148,8 @@ void VulkCanvas::initializePipelines()
 
 
     // BUFFERS
+
+    boneBuffers.resize(renderManager.getNumFramesInFlight());
 
     vRect = renderManager.createBuffer<RectVert>(100);
     vTexturedRect = renderManager.createBuffer<TexturedRectVert>(100);
@@ -251,14 +260,14 @@ std::vector<VkSampler> VulkCanvas::imageSamplers()
 
 void VulkCanvas::setModelMatrix(mat4x4& model)
 {
-    dc->sendPushConstants(pipelineLayout, model);
+    mat4x4_dup(pushConstant.model, model);
+    dc->sendPushConstants(pipelineLayout, pushConstant);
 }
 
 void VulkCanvas::resetModelMatrix()
 {
-    mat4x4 model;
-    mat4x4_identity(model);
-    dc->sendPushConstants(pipelineLayout, model);
+    mat4x4_identity(pushConstant.model);
+    dc->sendPushConstants(pipelineLayout, pushConstant);
 }
 
 void VulkCanvas::setCameraParams(const CameraParams &params)
@@ -278,8 +287,7 @@ void VulkCanvas::setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near,
 void VulkCanvas::setLightParams(Vec3d pos, mssm::Color color)
 {
     this->lightPosition = cast<Vec3f>(pos);
-    //this->lightColor = cast<Vec3f>(color);
-
+    this->lightColor = color.toRealVec3<Vec3f>();
 }
 
 void VulkCanvas::setModelMatrixRotate(Vec2d center, double angle)
@@ -381,24 +389,9 @@ void VulkCanvas::beginPaint()
 {
     VulkCanvasBase::beginPaint();  // must be first thing
 
-    ViewProj vp2d;
-    ViewProj vp3d;
-
-    vp3d.setupPerspective(cameraParams, extent.width, extent.height);
-
-    vp2d.setupOrtho(ViewProj::OrthoLayout::originLowerLeft, extent.width, extent.height, 100, -100);
-
-    vp2d.assignTo(ubo.view, ubo.proj);
-    vp3d.assignTo(ubo.view3d, ubo.proj3d);
-
-    ubo.lightColor = Vec3f{1,1,1};
-    ubo.viewPos = cast<Vec3f>(cameraParams.camera);
-    ubo.lightPosition = lightPosition;
-
-    uniformBuffer->update(renderManager.flightNumber(), ubo);
-
     if (renderManager.getImagesDirty()) {
         auto views = renderManager.imageViews();
+        renderManager.waitForIdle(); // the frame before this one could still be using them
         for (int i = 0; i < renderManager.getNumFramesInFlight(); i++) {
             VulkDescSetUpdates updates(*descSetLayout1, descSet1.handle(i));
             updates.addBufferUpdate(0, uniformBuffer->buffer(i));
@@ -412,6 +405,8 @@ void VulkCanvas::beginPaint()
     updates2.addImageUpdate(2, { fontAtlas->imageView() }, { textureSampler }, 1);
     updates2.apply();
 
+    prepareBoneBuffer(renderManager.flightNumber());
+
     resetModelMatrix();
     clipRects.clear();
     resetClip();
@@ -420,11 +415,63 @@ void VulkCanvas::beginPaint()
     dc->commandBuffer->bindIndexBuffer(iBuff->buffer(), 0);
 }
 
+void VulkCanvas::prepareBoneBuffer(int flight)
+{
+    // The GPU is done with this flight's last frame, so its buffer can be replaced here, but
+    // not later in the frame. That's why it only grows between frames.
+    if (numBones > boneCapacity) {
+        boneCapacity = numBones * 2;
+    }
+    numBones = 0;
+    auto& buffer = boneBuffers[flight];
+    if (buffer.count() < boneCapacity) {
+        buffer = VulkBuffer<BoneMatrix>(device, boneCapacity, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        VulkDescSetUpdates updates(*descSetLayout3, descSet3.handle(flight));
+        updates.addStorageBufferUpdate(3, buffer);
+        updates.apply();
+    }
+}
+
+bool VulkCanvas::addBones(std::span<const BoneMatrix> bones, int& firstBone)
+{
+    auto& buffer = boneBuffers[renderManager.flightNumber()];
+    size_t first = numBones;
+    numBones += bones.size();
+    if (numBones > buffer.count()) {
+        return false;
+    }
+    std::ranges::copy(bones, buffer.map() + first);
+    firstBone = static_cast<int>(first);
+    return true;
+}
+
+void VulkCanvas::updateUniforms()
+{
+    ViewProj vp2d;
+    ViewProj vp3d;
+
+    vp3d.setupPerspective(cameraParams, extent.width, extent.height);
+
+    vp2d.setupOrtho(ViewProj::OrthoLayout::originLowerLeft, extent.width, extent.height, 100, -100);
+
+    vp2d.assignTo(ubo.view, ubo.proj);
+    vp3d.assignTo(ubo.view3d, ubo.proj3d);
+
+    ubo.lightColor = lightColor;
+    ubo.viewPos = cast<Vec3f>(cameraParams.camera);
+    ubo.lightPosition = lightPosition;
+
+    uniformBuffer->update(renderManager.flightNumber(), ubo);
+}
+
 void VulkCanvas::endPaint(bool isClosing)
 {
     if (!isClosing) {
         this->resetModelMatrix();
     }
+    // The GPU reads this after the whole frame is recorded, so the program can set the camera
+    // and the light anywhere in the frame. The last ones count for all of it.
+    updateUniforms();
     //drawTimeStats();
 
     VulkCanvasBase::endPaint(isClosing);  // must be last thing
@@ -549,37 +596,50 @@ void VulkCanvas::line3d(Vec3d p1, Vec3d p2, mssm::Color c)
     dc->commandBuffer->draw(2, 1, idx, 0);
 }
 
-void VulkCanvas::drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix)
+void VulkCanvas::drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look)
 {
-    PushConstant pushConstant;
-    mat4x4_dup(pushConstant.model, modelMatrix);
+    PushConstant meshConstant;
+    mat4x4_dup(meshConstant.model, modelMatrix);
+    meshConstant.glows = look.glows;
+    look.tint.setRealArrayRGBA(meshConstant.tint);
+
+    if (const mssm::Image* texture = mesh.internal->getTexture()) {
+        meshConstant.textureId = texture->textureIndex();
+    }
+
+    auto draw = [&]<typename TVertex>(VulkMesh<TVertex>& vulkMesh, VulkBoundPipeline& pipeline) {
+        dc->cmdBindPipeline(pipeline, pipelineDS);
+        dc->sendPushConstants(pipelineLayout, meshConstant);
+        vulkMesh.draw(*dc->commandBuffer);
+    };
 
     switch (mesh.internal->getMeshType()) {
-        case MeshType::Standard: {
-            const VulkStaticMeshInternal* vmesh = static_cast<const VulkStaticMeshInternal*>(mesh.internal.get());
-            dc->cmdBindPipeline(pl3dTri, pipelineDS);
-            dc->sendPushConstants(pipelineLayout, pushConstant);
-            dc->commandBuffer->bindVertexBuffer(const_cast<VulkBuffer<Vertex3dUV>&>(vmesh->getVertexBuffer()), 0, 0);
-            dc->commandBuffer->bindIndexBuffer(const_cast<VulkBuffer<uint32_t>&>(vmesh->getIndexBuffer()), 0);
-            dc->commandBuffer->drawIndexed(vmesh->getIndexCount(), 1, 0, 0, 0);
-            break;
+    case MeshType::Standard:
+        draw(static_cast<VulkMesh<Vertex3dUV>&>(*mesh.internal), pl3dTri);
+        break;
+    case MeshType::Textured:
+        draw(static_cast<VulkMesh<Vertex3dUV>&>(*mesh.internal), pl3dTriTextured);
+        break;
+    case MeshType::Skinned:
+        checkBones(mesh, look);
+        if (!addBones(look.bones, meshConstant.firstBone)) {
+            return; // the next frame has room for it
         }
-        case MeshType::Textured: {
-            const VulkStaticMeshInternalUV* vmesh = static_cast<const VulkStaticMeshInternalUV*>(mesh.internal.get());
-            dc->cmdBindPipeline(pl3dTriTextured, pipelineDS);
-            pushConstant.textureId = 0; // Default to texture 0 if no texture provided
-            const mssm::Image* texture = vmesh->getTexture();
-            if (texture) {
-                pushConstant.textureId = texture->textureIndex();
-            }
-            dc->sendPushConstants(pipelineLayout, pushConstant);
-
-            dc->commandBuffer->bindVertexBuffer(const_cast<VulkBuffer<Vertex3dUV>&>(vmesh->getVertexBuffer()), 0, 0);
-            dc->commandBuffer->bindIndexBuffer(const_cast<VulkBuffer<uint32_t>&>(vmesh->getIndexBuffer()), 0);
-            dc->commandBuffer->drawIndexed(vmesh->getIndexCount(), 1, 0, 0, 0);
-            break;
+        if (!pl3dTriSkinned) {
+            // An app with its own copies of the shaders only needs this one if it has such a mesh
+            pl3dTriSkinned = createPipeline<SkinnedVertex>(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, "skinned3d.vert.glsl.spv",
+                                                           "textured3d.frag.glsl.spv", pipelineLayout, nullptr, true);
+            pl3dTriSkinned->buffers.clear(); // each mesh has its own
         }
+        draw(static_cast<VulkMesh<SkinnedVertex>&>(*mesh.internal), *pl3dTriSkinned);
+        break;
     }
+
+    // What comes next has its own matrix and buffers. Without a current pipeline, it binds
+    // its vertex buffer even if it uses the same pipeline.
+    dc->sendPushConstants(pipelineLayout, pushConstant);
+    dc->commandBuffer->bindIndexBuffer(iBuff->buffer(), 0);
+    dc->currPipeline = nullptr;
 }
 
 void VulkCanvas::polygon3d(const std::vector<Vec3d> &points, mssm::Color border, mssm::Color fill)
@@ -633,8 +693,8 @@ std::vector<double> VulkCanvas::getCharacterXOffsets(const FontInfo& sizeAndFace
 
 void VulkCanvas::point(Vec2d pos, mssm::Color color)
 {
-    auto startIdx = vBuff2d->nextVertIdx();
     vBuff2d->ensureSpace(1);
+    auto startIdx = vBuff2d->nextVertIdx();
     vBuff2d->push(pos, color);
     dc->cmdBindPipeline(plPoints, pipelineDS);
     dc->commandBuffer->draw(1, 1, startIdx, 0);

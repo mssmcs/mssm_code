@@ -73,6 +73,7 @@ public:
 private:
     VulkDescSetLayout& addTextureBinding(uint32_t arraySize);
     VulkDescSetLayout& addUniformBufferBinding();
+    VulkDescSetLayout& addStorageBufferBinding(); // for vertex shaders to read
     VulkDescSetLayout& build(VulkDevice& device, uint32_t firstBindingNumber, DescriptorBindingFrequency frequency);
 
     friend class VulkDescSetLayoutBuilder;
@@ -85,6 +86,7 @@ public:
     VulkDescSetLayoutBuilder(VulkDescSetLayout& layout) : layout{layout} {}
     VulkDescSetLayoutBuilder& addTextureBinding(uint32_t arraySize) { layout.addTextureBinding(arraySize); return *this; }
     VulkDescSetLayoutBuilder& addUniformBufferBinding() { layout.addUniformBufferBinding(); return *this; }
+    VulkDescSetLayoutBuilder& addStorageBufferBinding() { layout.addStorageBufferBinding(); return *this; }
     VulkDescSetLayout* build(VulkDevice& device, VulkDescriptorSetManager& manager, uint32_t firstBindingNumber, DescriptorBindingFrequency frequency)
     {
         return &layout.build(device, firstBindingNumber, frequency);
@@ -123,8 +125,8 @@ class VulkDescUpdateBuffer : public VulkDescUpdate
 {
     VkDescriptorBufferInfo bufferInfo{};
 public:
-    VulkDescUpdateBuffer(VkDescriptorSet descriptorSet, uint32_t binding, VkBuffer buffer, uint32_t descriptorCount)
-        : VulkDescUpdate(descriptorSet, binding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, descriptorCount)
+    VulkDescUpdateBuffer(VkDescriptorSet descriptorSet, uint32_t binding, VkDescriptorType type, VkBuffer buffer, uint32_t descriptorCount)
+        : VulkDescUpdate(descriptorSet, binding, type, descriptorCount)
     {
         bufferInfo.buffer = buffer;
         bufferInfo.offset = 0;
@@ -161,6 +163,7 @@ public:
     VulkDescSetUpdates(VulkDescSetLayout& layout, VkDescriptorSet descSet)
         : VulkHasDev{layout.device()}, layout{layout}, descSet{descSet} {}
     void addBufferUpdate(int binding, VkBuffer buffer, int descriptorCount = 1);
+    void addStorageBufferUpdate(int binding, VkBuffer buffer);
     // One sampler for each image view
     void addImageUpdate(int binding, std::vector<VkImageView> imageViews, std::vector<VkSampler> samplers, int descriptorCount);
     void apply();

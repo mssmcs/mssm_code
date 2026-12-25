@@ -100,14 +100,16 @@ TriangularMesh<TDestVertex> loadTriangularMesh(const std::string& filename, TVer
         throw std::runtime_error(warn + err);
     }
 
-    std::unordered_map<tinyobj::index_t, uint32_t> unique_vertices;
+    // One map for each material, because corners with the same numbers can have different colors
+    std::unordered_map<int, std::unordered_map<tinyobj::index_t, uint32_t>> unique_vertices_by_material;
 
     for (const auto& shape : shapes) {
         size_t index_offset = 0;
         for (size_t face_num = 0; face_num < shape.mesh.num_face_vertices.size(); ++face_num) {
             // Since we triangulated, we know fv is 3
             size_t fv = 3;
-            
+            auto& unique_vertices = unique_vertices_by_material[shape.mesh.material_ids[face_num]];
+
             for (size_t v_num = 0; v_num < fv; ++v_num) {
                 tinyobj::index_t idx = shape.mesh.indices[index_offset + v_num];
 

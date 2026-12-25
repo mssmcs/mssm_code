@@ -1,4 +1,4 @@
-#include "windowbase.h"
+#include "testwindow.h"
 
 #include <gtest/gtest.h>
 #include <numbers>
@@ -6,25 +6,6 @@
 using namespace mssm;
 
 namespace {
-
-// A window that isn't on the screen. It gets its keys and controllers from the test.
-class TestWindow : public CoreWindow
-{
-public:
-    std::vector<GamepadState> devices = std::vector<GamepadState>(16);
-
-    TestWindow() : CoreWindow{"Test", 100, 100} {}
-    void nextFrame() { update(true); }
-    void press(Key key) { postEvent(0, 0, EvtType::KeyPress, ModKey::None, key); }
-    void setCursor(CoreWindowCursor) override {}
-protected:
-    void configure() override { CoreWindow::configure(); }
-    bool shouldClose() const override { return false; }
-    void handleToggleFullScreen() override {}
-    void pollEvents() override { updateGamepads(devices); }
-    bool beginDrawing(bool) override { return true; }
-    void endDrawing(bool) override {}
-};
 
 GamepadState connected()
 {

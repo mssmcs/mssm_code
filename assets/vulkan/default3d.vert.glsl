@@ -17,6 +17,9 @@ layout(binding = 0) uniform UniformBufferObject {
 layout( push_constant ) uniform constants
 {
     mat4 model;
+    int textureId;
+    int glows; // not 0 if light doesn't change the color
+    vec4 tint;
 } PushConstants;
 
 layout(location = 0) in vec3 inPosition;
@@ -29,12 +32,18 @@ layout(location = 1) out vec3 fragPos;
 layout(location = 2) out vec3 fragNormal;
 layout(location = 3) out vec3 gp;
 
+// Returns zero for a vector with no direction, instead of dividing by zero
+vec3 direction(vec3 v)
+{
+    return v / max(length(v), 1e-15);
+}
+
 void main() {
     gl_Position = ubo.proj3d * ubo.view3d * PushConstants.model * vec4(inPosition, 1.0);
     gp = gl_Position.xyz;
     fragPos = vec3(PushConstants.model * vec4(inPosition, 1.0));
-    fragColor = inColor;
+    fragColor = inColor * PushConstants.tint;
     gl_PointSize = 2.0f;
 
-    fragNormal = normalize(mat3(transpose(inverse(PushConstants.model))) * inNormal);
+    fragNormal = direction(mat3(transpose(inverse(PushConstants.model))) * inNormal);
 }

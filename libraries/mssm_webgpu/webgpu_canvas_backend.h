@@ -23,6 +23,7 @@ private:
         WebGpuBuffer vertices;
         WebGpuBuffer indices;
         uint32_t     indexCount;
+        bool         hasBones;
     };
 
     // A buffer that gets new contents every frame, and grows when they don't fit
@@ -59,8 +60,10 @@ private:
     WebGpuBindLayout settingsLayout; // 3D group 0: Settings3d, different for each draw
     WebGpuPipeline   trianglePipeline;
     WebGpuPipeline   linePipeline;
+    WebGpuPipeline   skinnedPipeline; // for meshes with bones
     WebGpuBindGroup  settingsBindGroup;
     FrameBuffer      settingsBuffer;
+    FrameBuffer      boneBuffer;
     FrameBuffer      vertexBuffer3d;
 
     std::map<TextureId, Texture> textures;
@@ -84,9 +87,11 @@ private:
     WebGpuShader createShader(const char* code);
     WebGpuBindGroup createTextureBindGroup(WGPUTextureView view, WGPUSampler sampler);
     WebGpuBuffer createBuffer(WGPUBufferUsage usage, const void* data, uint64_t numBytes);
+    template <typename TVertex>
+    MeshId addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices);
     WebGpuTexture createTarget(WGPUTextureFormat format);
     WebGpuPipeline createPipeline(const WGPUVertexBufferLayout& vertices, WGPUShaderModule shader, WGPUPipelineLayout layout,
-                                  const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d);
+                                  const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d);
     Pipelines2d createPipelines2d(bool hasDepth);
     void prepare3d();
 
@@ -113,6 +118,7 @@ public:
     void updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow) override;
     void destroyTexture(TextureId texture) override;
     MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
+    MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) override;
     void destroyMesh(MeshId mesh) override;
     void draw(const CanvasFrame& frame) override;
 };

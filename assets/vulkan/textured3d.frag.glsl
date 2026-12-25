@@ -20,47 +20,38 @@ layout( push_constant ) uniform constants
 {
     mat4 model;
     int textureId;
+    int glows; // not 0 if light doesn't change the color
+    vec4 tint;
 } PushConstants;
 
-// size must match VulkCanvas::maxNumTextures
-layout(set = 0, binding = 1) uniform sampler2D texSampler[20];
+// size must match VulkSurfaceRenderManager::MaxImages
+layout(set = 0, binding = 1) uniform sampler2D texSampler[60];
 
 layout(location = 0) out vec4 outColor;
 
+// Returns zero for a vector with no direction, instead of dividing by zero
+vec3 direction(vec3 v)
+{
+    return v / max(length(v), 1e-15);
+}
+
+vec4 light(vec4 color)
+{
+    vec3 norm = direction(fragNormal);
+    if (PushConstants.glows != 0 || norm == vec3(0)) { // lines have no normal
+        return color;
+    }
+    vec3 toLight = direction(ubo.lightPosition - fragPos);
+    vec3 toCamera = direction(ubo.viewPos - fragPos);
+
+    // The WebGPU shader does the same, so a program looks the same with both
+    float ambient = 0.1;
+    float facing = max(dot(norm, toLight), 0.0);
+    float diffuse = 0.7 * facing;
+    float shine = facing > 0.0 ? pow(max(dot(toCamera, reflect(-toLight, norm)), 0.0), 32.0) : 0.0;
+    return vec4(color.rgb * ubo.lightColor * (ambient + diffuse + shine), color.a);
+}
+
 void main() {
-    // Normalize normal vector
-    vec3 norm = fragNormal;
-
-    vec4 baseColor = fragColor * texture(texSampler[PushConstants.textureId], fragTexCoord);
-    baseColor.rgb = pow(baseColor.rgb, vec3(2.2)); // light adds up only in linear color
-
-    vec4 litColor = vec4(ubo.lightColor, 1.0) * baseColor;
-
-    // Ambient lighting
-    vec4 ambient = 0.1 * litColor; // Flexible ambient color
-
-    ambient = ambient * vec4(ambient.a, ambient.a, ambient.a, 0);
-    ambient.a = baseColor.a;
-
-    // Diffuse lighting
-    vec3 lightDir = normalize(ubo.lightPosition - fragPos);
-    float diff = max(dot(norm, lightDir), 0.0);
-    vec4 diffuse = 0.7* diff * litColor;
-
-    diffuse = diffuse * vec4(diffuse.a, diffuse.a, diffuse.a, 0);
-    diffuse.a = baseColor.a;
-
-    // Specular lighting
-    vec3 viewDir = normalize(ubo.viewPos - fragPos);
-    vec3 reflectDir = reflect(-lightDir, norm);
-    float shininess = 32.0; // Adjust shininess or pass it as a uniform
-    float spec = pow(max(dot(viewDir, reflectDir), 0.0), shininess);
-    vec4 specular = spec * litColor;
-
-    // Combine results
-    vec4 result = ambient + diffuse + specular;
-
-    result.a = baseColor.a; // hack
-
-    outColor = vec4(pow(result.rgb, vec3(1.0 / 2.2)), result.a); // back to the screen's color
+    outColor = light(fragColor * texture(texSampler[PushConstants.textureId], fragTexCoord));
 }

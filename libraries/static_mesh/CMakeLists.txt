@@ -5,6 +5,8 @@ add_library(${NAME} STATIC
     staticmesh.h
     staticmesh.cpp
     vertex3duv.h
+    skinnedvertex.h
+    skinnedvertex.cpp
 )
 
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
