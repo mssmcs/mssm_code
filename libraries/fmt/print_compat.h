@@ -4,11 +4,15 @@
 // This header provides compatibility for C++23's print/println functions
 // It will use the native implementation when available, and fallback to
 // the fmt library when needed
+//
+// Formatting always uses std::format, so a std::formatter for your own type works
+// with std::format, print and println on every compiler.
 
-// First check if the CMake-defined variable exists
-#if defined(HAS_CPP23_PRINT) && HAS_CPP23_PRINT
-// Use the value from CMake
-#define MSSM_HAS_CPP23_PRINT 1
+#include <format>
+
+// CMake checks if print works, because some compilers have the header but can't link it
+#if defined(HAS_CPP23_PRINT)
+#define MSSM_HAS_CPP23_PRINT HAS_CPP23_PRINT
 #elif __cpp_lib_print >= 202207L
 // Fallback to checking the feature test macro
 #define MSSM_HAS_CPP23_PRINT 1
@@ -21,46 +25,44 @@
 #if MSSM_HAS_CPP23_PRINT
 #include <print>
 #else
-#include <fmt/core.h>
+#include <cstdio>
 #include <fmt/format.h>
 
-// Create std::print and std::println fallbacks using fmt
+// Create std::print and std::println fallbacks. fmt only writes the text, because it
+// shows Unicode correctly in the Windows console.
 namespace std {
-// Format string with variadic arguments - using fmt::format_string instead of std::string_view
 template<typename... Args>
-void print(fmt::format_string<Args...> fmt_str, Args&&... args) {
-    fmt::print(fmt_str, std::forward<Args>(args)...);
+void print(FILE* file, format_string<Args...> fmt_str, Args&&... args) {
+    fmt::print(file, "{}", std::format(fmt_str, std::forward<Args>(args)...));
 }
 
 template<typename... Args>
-void println(fmt::format_string<Args...> fmt_str, Args&&... args) {
-    fmt::print(fmt_str, std::forward<Args>(args)...);
-    fmt::print("\n");
+void print(format_string<Args...> fmt_str, Args&&... args) {
+    std::print(stdout, fmt_str, std::forward<Args>(args)...);
+}
+
+template<typename... Args>
+void println(FILE* file, format_string<Args...> fmt_str, Args&&... args) {
+    fmt::print(file, "{}\n", std::format(fmt_str, std::forward<Args>(args)...));
+}
+
+template<typename... Args>
+void println(format_string<Args...> fmt_str, Args&&... args) {
+    std::println(stdout, fmt_str, std::forward<Args>(args)...);
 }
 
 // Special case for no arguments
+inline void println(FILE* file) {
+    fmt::print(file, "\n");
+}
+
 inline void println() {
-    fmt::print("\n");
+    std::println(stdout);
 }
 }
 #endif
 
-// Define formatter macros for use in implementing custom types
-#if !MSSM_HAS_CPP23_PRINT
-// Helper macro to define formatters for custom types in fmt
-#define MSSM_DEFINE_FORMATTER(Type, FormatFunc) \
-template <> \
-    struct fmt::formatter<Type> { \
-        constexpr auto parse(fmt::format_parse_context& ctx) -> decltype(ctx.begin()) { \
-            return ctx.begin(); \
-    } \
-        template <typename FormatContext> \
-        auto format(const Type& value, FormatContext& ctx) const -> decltype(ctx.out()) { \
-            return FormatFunc(value, ctx); \
-    } \
-}
-#else
-// Helper macro to define formatters for custom types in std
+// Helper macro to define formatters for custom types
 #define MSSM_DEFINE_FORMATTER(Type, FormatFunc) \
 template <> \
     struct std::formatter<Type> : std::formatter<std::string> { \
@@ -69,6 +71,5 @@ template <> \
             return FormatFunc(value, ctx); \
     } \
 }
-#endif
 
 #endif // MSSM_PRINT_COMPAT_H

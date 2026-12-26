@@ -186,9 +186,7 @@ std::string vec2_to_string(const Vec2base<T>& v) {
     return "{" + std::to_string(v.x) + ", " + std::to_string(v.y) + "}";
 }
 
-// Use the appropriate formatter based on whether C++23 print is available
-#if MSSM_HAS_CPP23_PRINT
-// C++23 formatter
+// For std::format, print and println
 template <typename T>
 struct std::formatter<Vec2base<T>> : std::formatter<std::string> {
     template <typename FormatContext>
@@ -196,19 +194,5 @@ struct std::formatter<Vec2base<T>> : std::formatter<std::string> {
         return std::formatter<std::string>::format(vec2_to_string(v), ctx);
     }
 };
-#else
-// fmt formatter
-template <typename T>
-struct fmt::formatter<Vec2base<T>> {
-    constexpr auto parse(fmt::format_parse_context& ctx) -> decltype(ctx.begin()) {
-        return ctx.begin();
-    }
-
-    template <typename FormatContext>
-    auto format(const Vec2base<T>& v, FormatContext& ctx) const {
-        return fmt::format_to(ctx.out(), "{}", vec2_to_string(v));
-    }
-};
-#endif
 
 #endif // VEC2D_H

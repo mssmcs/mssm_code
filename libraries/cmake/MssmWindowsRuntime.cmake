@@ -1,11 +1,33 @@
 # MinGW runtime DLLs required to run executables outside Qt Creator / without
 # the compiler bin directory on PATH. No-op on Linux, macOS, and non-MinGW Windows.
 
-set(MSSM_MINGW_RUNTIME_DLL_NAMES
-    libgcc_s_seh-1.dll
-    libstdc++-6.dll
-    libwinpthread-1.dll
-)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    # llvm-mingw, such as Qt's "llvm-mingw 64-bit" kit
+    set(MSSM_MINGW_RUNTIME_DLL_NAMES
+        libc++.dll
+        libunwind.dll
+        libwinpthread-1.dll
+    )
+else()
+    set(MSSM_MINGW_RUNTIME_DLL_NAMES
+        libgcc_s_seh-1.dll
+        libstdc++-6.dll
+        libwinpthread-1.dll
+    )
+endif()
+
+# Sets out_var to the path of a MinGW runtime DLL, or to "" if this compiler doesn't have it.
+function(mssm_find_mingw_runtime_dll out_var name)
+    get_filename_component(_mssm_mingw_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    set(${out_var} "" PARENT_SCOPE)
+    # llvm-mingw also has them in the folder of the processor it builds for
+    foreach(_mssm_dir "${_mssm_mingw_bin_dir}" "${_mssm_mingw_bin_dir}/../x86_64-w64-mingw32/bin")
+        if(EXISTS "${_mssm_dir}/${name}")
+            set(${out_var} "${_mssm_dir}/${name}" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+endfunction()
 
 function(mssm_copy_mingw_runtime_dlls target)
     if(NOT WIN32 OR NOT MINGW)
@@ -15,12 +37,10 @@ function(mssm_copy_mingw_runtime_dlls target)
         message(FATAL_ERROR "mssm_copy_mingw_runtime_dlls: unknown target '${target}'")
     endif()
 
-    get_filename_component(_mssm_mingw_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
-
     foreach(_mssm_runtime_dll IN LISTS MSSM_MINGW_RUNTIME_DLL_NAMES)
-        set(_mssm_runtime_dll_path "${_mssm_mingw_bin_dir}/${_mssm_runtime_dll}")
-        if(NOT EXISTS "${_mssm_runtime_dll_path}")
-            message(WARNING "MinGW runtime DLL not found, skipping POST_BUILD copy: ${_mssm_runtime_dll_path}")
+        mssm_find_mingw_runtime_dll(_mssm_runtime_dll_path "${_mssm_runtime_dll}")
+        if(NOT _mssm_runtime_dll_path)
+            message(WARNING "MinGW runtime DLL not found, skipping POST_BUILD copy: ${_mssm_runtime_dll}")
             continue()
         endif()
         add_custom_command(

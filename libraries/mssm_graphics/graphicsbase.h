@@ -77,27 +77,16 @@ public:
     std::stringstream cerr;
     std::deque<std::string> cerrLines;
 
-// Helper function to format a string with either std or fmt
-#if MSSM_HAS_CPP23_PRINT
+    // Helper function to format a string
     template<typename... Args>
     inline std::string format_helper(std::format_string<Args...> fmt_str, Args&&... args) {
         return std::vformat(fmt_str.get(), std::make_format_args(args...));
     }
-#else
-    template<typename... Args>
-    inline std::string format_helper(fmt::format_string<Args...> fmt_str, Args&&... args) {
-        return fmt::vformat(fmt_str.get(), fmt::make_format_args(args...));
-    }
-#endif
 
     // Common print methods using the helper
     template<typename... Args>
     inline void print(
-#if MSSM_HAS_CPP23_PRINT
         std::format_string<Args...> fmt,
-#else
-        fmt::format_string<Args...> fmt,
-#endif
         Args&&... args)
     {
         this->cout << format_helper(fmt, std::forward<Args>(args)...);
@@ -105,11 +94,7 @@ public:
 
     template<typename... Args>
     inline void println(
-#if MSSM_HAS_CPP23_PRINT
         std::format_string<Args...> fmt,
-#else
-        fmt::format_string<Args...> fmt,
-#endif
         Args&&... args)
     {
         this->cout << format_helper(fmt, std::forward<Args>(args)...) << std::endl;
@@ -117,11 +102,7 @@ public:
 
     template<typename... Args>
     inline void printError(
-#if MSSM_HAS_CPP23_PRINT
         std::format_string<Args...> fmt,
-#else
-        fmt::format_string<Args...> fmt,
-#endif
         Args&&... args)
     {
         std::string formatted = format_helper(fmt, std::forward<Args>(args)...);
