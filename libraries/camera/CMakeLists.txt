@@ -23,6 +23,9 @@ add_library(camera STATIC
     ${camera_SOURCE_DIR}/common/stream.cpp
 )
 
+# Without this, MSVC expects the functions to come from a DLL
+target_compile_definitions(${NAME} PUBLIC OPENPNPCAPTURE_STATIC)
+
 target_include_directories(
     ${NAME}
     PUBLIC
