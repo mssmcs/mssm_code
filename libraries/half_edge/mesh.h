@@ -3,6 +3,7 @@
 
 #include <list>
 #include <functional>
+#include <stdexcept>
 
 #include "loopiterable.h"
 #include "geometry.h"

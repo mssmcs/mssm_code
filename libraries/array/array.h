@@ -10,6 +10,7 @@
 #include <vector>
 #include <iterator>
 #include <sstream>
+#include <stdexcept>
 
 namespace mssm {
 

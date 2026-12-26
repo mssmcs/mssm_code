@@ -576,7 +576,7 @@ void DXFCanvas::point(Vec2d pos, mssm::Color c) {
     addEntity(point);
 }
 
-void DXFCanvas::image(Vec2d pos, const mssm::Image& img) {
+void DXFCanvas::image(Vec2d pos, const mssm::Image& img, double alpha) {
     // DXF can support images but it's complex
     // For simplicity, we'll just create a rectangle with text as a placeholder
     rect(pos, img.width(), img.height(), mssm::WHITE, mssm::TRANSPARENT);
@@ -586,11 +586,11 @@ void DXFCanvas::image(Vec2d pos, const mssm::Image& img) {
     text(textPos, font, "Image", mssm::WHITE, HAlign::center, VAlign::center);
 }
 
-void DXFCanvas::image(Vec2d pos, const mssm::Image& img, Vec2d src, int srcw, int srch) {
+void DXFCanvas::image(Vec2d pos, const mssm::Image& img, Vec2d src, int srcw, int srch, double alpha) {
     image(pos, img);  // Simplified implementation
 }
 
-void DXFCanvas::image(Vec2d pos, double w, double h, const mssm::Image& img) {
+void DXFCanvas::image(Vec2d pos, double w, double h, const mssm::Image& img, double alpha) {
     rect(pos, w, h, mssm::WHITE, mssm::TRANSPARENT);
     
     FontInfo font(10);
@@ -598,11 +598,11 @@ void DXFCanvas::image(Vec2d pos, double w, double h, const mssm::Image& img) {
     text(textPos, font, "Image", mssm::WHITE, HAlign::center, VAlign::center);
 }
 
-void DXFCanvas::image(Vec2d pos, double w, double h, const mssm::Image& img, Vec2d src, int srcw, int srch) {
+void DXFCanvas::image(Vec2d pos, double w, double h, const mssm::Image& img, Vec2d src, int srcw, int srch, double alpha) {
     image(pos, w, h, img);  // Simplified implementation
 }
 
-void DXFCanvas::imageC(Vec2d center, double angle, const mssm::Image& img) {
+void DXFCanvas::imageC(Vec2d center, double angle, const mssm::Image& img, double alpha) {
     // DXF supports rotated elements, but for simplicity we'll create a placeholder
     double w = img.width();
     double h = img.height();
@@ -633,11 +633,11 @@ void DXFCanvas::imageC(Vec2d center, double angle, const mssm::Image& img) {
     text(center, font, "Image", mssm::WHITE, HAlign::center, VAlign::center);
 }
 
-void DXFCanvas::imageC(Vec2d center, double angle, const mssm::Image& img, Vec2d src, int srcw, int srch) {
+void DXFCanvas::imageC(Vec2d center, double angle, const mssm::Image& img, Vec2d src, int srcw, int srch, double alpha) {
     imageC(center, angle, img);  // Simplified implementation
 }
 
-void DXFCanvas::imageC(Vec2d center, double angle, double w, double h, const mssm::Image& img) {
+void DXFCanvas::imageC(Vec2d center, double angle, double w, double h, const mssm::Image& img, double alpha) {
     // Similar to the above, but with custom dimensions
     std::vector<Vec2d> points = {
         Vec2d(-w/2, -h/2),
@@ -663,7 +663,7 @@ void DXFCanvas::imageC(Vec2d center, double angle, double w, double h, const mss
     text(center, font, "Image", mssm::WHITE, HAlign::center, VAlign::center);
 }
 
-void DXFCanvas::imageC(Vec2d center, double angle, double w, double h, const mssm::Image& img, Vec2d src, int srcw, int srch) {
+void DXFCanvas::imageC(Vec2d center, double angle, double w, double h, const mssm::Image& img, Vec2d src, int srcw, int srch, double alpha) {
     imageC(center, angle, w, h, img);  // Simplified implementation
 }
 

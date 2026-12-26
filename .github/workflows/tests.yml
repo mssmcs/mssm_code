@@ -19,8 +19,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      WINDOWS_LIBRARIES: ";mssm;mssm_graphics_vulk;mssm_graphics_webgpu;boost;camera;cgltf;cli11;csv;csv_reader;\
-        dime;dxf_canvas;earcut;eigen;ffmpeg;geometry;half_edge;inja;json;matrix_market;pugixml;sdl;serial;svg2;\
+      WINDOWS_LIBRARIES: ";mssm;mssm_graphics_vulk;mssm_graphics_webgpu;camera;cgltf;cli11;csv;csv_reader;\
+        dime;dxf_canvas;earcut;eigen;ffmpeg;geometry;half_edge;inja;json;matrix_market;pugixml;serial;svg2;\
         svg_canvas;tracked"
     strategy:
       fail-fast: false

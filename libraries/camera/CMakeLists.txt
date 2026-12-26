@@ -12,6 +12,8 @@ CPMAddPackage(
     URL  https://github.com/openpnp/openpnp-capture/archive/${COMMIT_HASH}.zip
     # GIT_SHALLOW     TRUE
     EXCLUDE_FROM_ALL TRUE
+    # Its own CMake files turn on BUILD_SHARED_LIBS for every library in the build
+    DOWNLOAD_ONLY   TRUE
 )
 
 add_library(camera STATIC

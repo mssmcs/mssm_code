@@ -331,7 +331,7 @@ Menu::ItemWrapper::ItemWrapper(std::string label, std::function<void (std::strin
 {
 }
 
-Menu::ItemWrapper::operator Item() const
+Menu::ItemWrapper::operator Menu::Item() const
 {
     if (content) {
         return Item{label, content};
