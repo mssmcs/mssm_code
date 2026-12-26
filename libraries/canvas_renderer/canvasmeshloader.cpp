@@ -7,7 +7,7 @@ namespace mssm {
 
 template <typename TVertex>
 CanvasMesh::CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture)
-    : backend{backend}, indexCount{static_cast<uint32_t>(triMesh.indices.size())}, boneCount{countBones(triMesh.vertices)}, texture{std::move(texture)}
+    : weakBackend{backend.weak()}, indexCount{static_cast<uint32_t>(triMesh.indices.size())}, boneCount{countBones(triMesh.vertices)}, texture{std::move(texture)}
 {
     if (triMesh.indices.empty() || triMesh.indices.size() % 3 != 0) {
         throw std::runtime_error("A mesh needs 3 indices for each triangle, and at least one triangle");
@@ -22,7 +22,9 @@ CanvasMesh::CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& tr
 
 CanvasMesh::~CanvasMesh()
 {
-    backend.destroyMesh(mesh);
+    if (auto backend = weakBackend.lock()) {
+        backend->destroyMesh(mesh);
+    }
 }
 
 std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<Vertex3dUV>& triMesh)

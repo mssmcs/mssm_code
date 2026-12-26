@@ -10,9 +10,16 @@
 #include <optional>
 #include <utility>
 
+class VulkMeshBase : public StaticMeshInternal
+{
+public:
+    // Frees the GPU's memory early, for a mesh that the program keeps longer than the window
+    virtual void release() = 0;
+};
+
 // A mesh in the GPU's own memory
 template <typename TVertex>
-class VulkMesh : public StaticMeshInternal
+class VulkMesh : public VulkMeshBase
 {
     VulkBuffer<TVertex>  vertexBuffer;
     VulkBuffer<uint32_t> indexBuffer;
@@ -35,6 +42,12 @@ public:
     }
 
     void draw(VulkCommandBuffer& commands);
+
+    void release() override
+    {
+        vertexBuffer = VulkBuffer<TVertex>{};
+        indexBuffer = VulkBuffer<uint32_t>{};
+    }
 
 private:
     // Copying through a buffer that the program can write to is the only way in

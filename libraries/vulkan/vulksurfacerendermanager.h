@@ -19,6 +19,7 @@
 #include "staticmesh.h"
 
 #include <chrono>
+#include <optional>
 
 
 class VulkSurfaceRenderManager;
@@ -98,26 +99,30 @@ private:
     friend class VulkSurfaceRenderManager;
 };
 
+class VulkMeshBase;
+
 class VulkImageInternal : public mssm::ImageInternal
 {
-    std::string filename;
-    VulkImage image;
+    VulkCommandPool& commandPool;
+    std::string filename; // empty if it isn't from a file
+    std::optional<VulkImage> image; // empty once the window is gone
     uint32_t texIndex{0};
-    bool isLoaded{false};
-    bool pixelsDirty{false};
-    bool cachePixels{false};
     mssm::ImageStyle style{mssm::ImageStyle::smooth};
 public:
-    VulkImageInternal(std::string filename, uint32_t texIndex, bool cachePixels, mssm::ImageStyle style);
-    VulkImageInternal(int width, int height, uint32_t texIndex, bool cachePixels);
-    void load(VulkCommandPool& commandPool);
-    virtual uint32_t textureIndex() const override;
-    VkImageView imageView() const { return image.imageView(); }
+    VulkImageInternal(VulkCommandPool& commandPool, std::string filename, uint32_t texIndex, bool cachePixels, mssm::ImageStyle style);
+
+    // Its pixels are always cached. Set them, and then call updatePixels.
+    VulkImageInternal(VulkCommandPool& commandPool, int width, int height, uint32_t texIndex);
+
+    uint32_t textureIndex() const override { return texIndex; }
+    VkImageView imageView() const { return image->imageView(); }
     std::string getFilename() const { return filename; }
     mssm::ImageStyle getStyle() const { return style; }
 
+    // Frees the GPU's memory early, for an image that the program keeps longer than the window
+    void release();
+
     // ImageInternal interface
-protected:
     void updatePixels() override;
 };
 
@@ -153,13 +158,16 @@ private:
     std::vector<std::unique_ptr<VulkFrameBuffer>> framebuffers;
     //std::vector<std::unique_ptr<VulkFrameBuffer>> framebuffersWithDepth;
 
-    bool imagesDirty{true};
+    uint64_t imagesVersion{0}; // changes whenever images does
     std::vector<std::shared_ptr<VulkImageInternal>> images; // the index is the image's textureIndex
+
+    // Every mesh that the program has
+    std::vector<std::shared_ptr<VulkMeshBase>> meshes;
 
     // What the program deleted has to stay until the GPU is done with the frame that used it
     uint64_t numFramesStarted{0};
-    std::vector<std::pair<uint64_t, std::shared_ptr<StaticMeshInternal>>> meshDestructionQueue;
-    std::vector<std::pair<uint64_t, std::shared_ptr<mssm::ImageInternal>>> imageDestructionQueue;
+    std::vector<std::pair<uint64_t, std::shared_ptr<VulkMeshBase>>> meshDestructionQueue;
+    std::vector<std::pair<uint64_t, std::shared_ptr<VulkImageInternal>>> imageDestructionQueue;
 
     VulkFramebufferSynchronization framebufferSync;
 
@@ -239,13 +247,12 @@ public:
 
 
 
-    bool getImagesDirty() { return imagesDirty; }
-    void clearImagesDirty() { imagesDirty = false; }
+    uint64_t getImagesVersion() const { return imagesVersion; }
 
     // Shows from the next frame on, because each frame starts by clearing the window
     void setBackground(mssm::Color c) { drawContext->backgroundColor = c; }
 
-    std::vector<VkImageView> imageViews();
+    std::vector<VkImageView> imageViews() const;
     std::vector<mssm::ImageStyle> imageStyles() const; // in the same order as imageViews
 
 protected:
@@ -254,6 +261,10 @@ protected:
     void recreateSwapChain();
     uint32_t freeImageIndex();
     void addImage(std::shared_ptr<VulkImageInternal> img);
+    void removeUnused();
+
+    template <typename TVertex>
+    std::shared_ptr<StaticMeshInternal> addMesh(const TriangularMesh<TVertex>& triMesh, std::optional<mssm::Image> texture);
 
     VkFramebuffer activeFramebuffer() const {
         if (framebuffers.empty()) {
@@ -289,13 +300,11 @@ public:
                                                  mssm::Color *pixels,
                                                  bool cachePixels) override;
     void saveImg(std::shared_ptr<mssm::ImageInternal> img, std::string filename) override;
-    void queueForDestruction(std::shared_ptr<mssm::ImageInternal> img) override;
 
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh) override;
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const mssm::Image& texture) override;
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const mssm::Image& texture) override;
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override;
-    void queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh) override;
 };
 
 template<typename T>

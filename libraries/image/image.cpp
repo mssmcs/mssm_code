@@ -31,13 +31,6 @@ Image::Image(ImageLoader& imageLoader, int width, int height, mssm::Color c, boo
     set(width, height, c, cachePixels);
 }
 
-Image::~Image()
-{
-    if (img && img.use_count() == 1) {
-        imageLoader.queueForDestruction(img);
-    }
-}
-
 void Image::set(int width, int height, mssm::Color c, bool cachePixels)
 {
     img = imageLoader.createImg(width, height, c, cachePixels);

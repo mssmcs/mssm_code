@@ -1,6 +1,8 @@
 #include "vulksurfacerendermanager.h"
 #include "vulkmesh.h"
+#include <algorithm>
 #include <array>
+#include <memory>
 #include <stdexcept>
 #include "stb_image.h"
 #include "stb_image_write.h"
@@ -11,6 +13,13 @@ VulkSurfaceRenderManager::~VulkSurfaceRenderManager()
 {
     if (device) {
         device->waitForIdle();
+    }
+    // The program can still have some of these, but they can't be freed without the device
+    for (auto& img : images) {
+        img->release();
+    }
+    for (auto& mesh : meshes) {
+        mesh->release();
     }
 }
 
@@ -30,11 +39,6 @@ void VulkSurfaceRenderManager::beginInitialization(VkInstance instance, VulkAbst
     swapChain = std::make_unique<VulkSwapChain>(*device, *surface, actualWindowExtent, includeDepthBuffer);
     graphicsCommandPool = std::make_unique<VulkCommandPool>(*device);
     bufferPool.initialize(*device);
-
-    int texIndex = 0;
-    for (auto& img : images) {
-        img->load(*graphicsCommandPool);
-    }
 
     // RENDER PASS
     VulkRenderPass::configureBasicRenderPass(renderPass, swapChain->getImageFormat(), swapChain->getDepthBufferFormat());
@@ -65,18 +69,25 @@ VulkPipeline& VulkSurfaceRenderManager::addPipeline(VulkShaders &shaders,
     return *pipelines.back();
 }
 
+// Frees what the program is done with, once the GPU is done with it too
+void VulkSurfaceRenderManager::removeUnused()
+{
+    std::erase_if(meshes, [this](auto& mesh) {
+        if (mesh.use_count() > 1) {
+            return false;
+        }
+        meshDestructionQueue.emplace_back(numFramesStarted, std::move(mesh));
+        return true;
+    });
+
+    auto isDone = [this](const auto& item) { return numFramesStarted >= item.first + maxFramesInFlight; };
+    std::erase_if(meshDestructionQueue, isDone);
+    std::erase_if(imageDestructionQueue, isDone);
+}
+
 bool VulkSurfaceRenderManager::beginDrawing(bool wasResized)
 {
-    // Process destruction queues
-    auto processQueue = [&](auto& queue) {
-        queue.erase(std::remove_if(queue.begin(), queue.end(),
-            [this](const auto& item) {
-                return numFramesStarted >= item.first + maxFramesInFlight;
-            }), queue.end());
-    };
-
-    processQueue(meshDestructionQueue);
-    processQueue(imageDestructionQueue);
+    removeUnused();
 
     if (!swapChain) {
         throw std::runtime_error("beginDrawing() called before initialization");
@@ -117,13 +128,10 @@ void VulkSurfaceRenderManager::endDrawing(bool isClosing)
 }
 
 
-std::vector<VkImageView> VulkSurfaceRenderManager::imageViews()
+std::vector<VkImageView> VulkSurfaceRenderManager::imageViews() const
 {
     std::vector<VkImageView> views;
     for (auto& img : images) {
-        if (imagesDirty) {
-            img->load(*graphicsCommandPool); // lazy load (if this image not already loaded)
-        }
         views.push_back(img->imageView());
     }
     return views;
@@ -138,72 +146,44 @@ std::vector<mssm::ImageStyle> VulkSurfaceRenderManager::imageStyles() const
     return styles;
 }
 
-VulkImageInternal::VulkImageInternal(std::string filename, uint32_t texIndex, bool cachePixels, mssm::ImageStyle style)
-    : filename{filename}, texIndex{texIndex}, cachePixels{cachePixels}, style{style}
+VulkImageInternal::VulkImageInternal(VulkCommandPool& commandPool, std::string filename, uint32_t texIndex, bool cachePixels, mssm::ImageStyle style)
+    : commandPool{commandPool}, filename{filename}, texIndex{texIndex}, style{style}
 {
-    // The pixels are loaded later, but the program can ask for the size right away
-    int channels{};
-    if (!stbi_info(filename.c_str(), &w, &h, &channels)) {
-        throw std::runtime_error("Could not load the image " + filename + ": " + stbi_failure_reason());
+    image.emplace(commandPool, filename, cachePixels);
+    w = image->width();
+    h = image->height();
+    if (cachePixels) {
+        pixels = image->data<mssm::Color>();
     }
 }
 
-VulkImageInternal::VulkImageInternal(int width, int height, uint32_t texIndex, bool cachePixels)
-: filename{}, texIndex{texIndex}, cachePixels{cachePixels}
+VulkImageInternal::VulkImageInternal(VulkCommandPool& commandPool, int width, int height, uint32_t texIndex)
+    : commandPool{commandPool}, texIndex{texIndex}
 {
+    if (width <= 0 || height <= 0) {
+        throw std::runtime_error("An image's width and height must be more than 0");
+    }
     w = width;
     h = height;
-    if (cachePixels) {
-        pixels = new mssm::Color[w*h];
-    }
-}
-
-void VulkImageInternal::load(VulkCommandPool &commandPool)
-{
-    if (isLoaded && !pixelsDirty) {
-        return;
-    }
-    if (!isLoaded) {
-        if (filename.empty()) {
-            // TODO: do this in one step
-            image.create(commandPool, w, h, VK_FORMAT_R8G8B8A8_UNORM, cachePixels);
-            image.setPixels(commandPool, std::span<const mssm::Color>(pixels, w*h));
-            delete [] pixels;  // why delete then recreate?  I think because the new set of pixels have been memory mapped
-            if (cachePixels) {
-                pixels = image.data<mssm::Color>();
-            }
-            else {
-                pixels = nullptr;
-            }
-            isLoaded = true;
-        }
-        else {
-            image.load(commandPool, filename, cachePixels);
-            if (cachePixels) {
-                pixels = image.data<mssm::Color>();
-            }
-            w = image.width();
-            h = image.height();
-            isLoaded = true;
-        }
-    }
-    else {
-        image.setPixels(commandPool, std::span<const mssm::Color>(pixels, w*h));
-        pixelsDirty = false;
-    }
+    image.emplace(commandPool, w, h, VK_FORMAT_R8G8B8A8_UNORM, true);
+    pixels = image->data<mssm::Color>();
 }
 
 void VulkImageInternal::updatePixels()
 {
-    pixelsDirty = true;
-    // VulkCommandPool& commandPool;
-    // image.setPixels(commandPool, std::span<const mssm::Color>(pixels, w*h));
-    //throw std::runtime_error("VulkImageInternal::updatePixels() not implemented");
+    if (!image) {
+        return; // the window is gone
+    }
+    if (!pixels) {
+        throw std::runtime_error("To change an image's pixels, create it with cachePixels set to true");
+    }
+    image->uploadBuffer(commandPool);
 }
 
-uint32_t VulkImageInternal::textureIndex() const
+void VulkImageInternal::release()
 {
-    return texIndex;
+    image.reset();
+    pixels = nullptr;
 }
 
 void VulkSurfaceRenderManager::recreateSwapChain()
@@ -459,20 +439,23 @@ void VulkSurfaceRenderManager::addImage(std::shared_ptr<VulkImageInternal> img)
         images.push_back(img);
     }
     else {
-        queueForDestruction(images[index]);
+        imageDestructionQueue.emplace_back(numFramesStarted, images[index]);
         images[index] = img;
     }
-    imagesDirty = true;
+    imagesVersion++;
 }
 
 std::shared_ptr<mssm::ImageInternal> VulkSurfaceRenderManager::loadImg(std::string filename, bool cachePixels, mssm::ImageStyle style)
 {
-    for (auto& img : images) {
-        if (img->getFilename() == filename && img->getStyle() == style) {
-            return img;
+    // Images with cached pixels aren't shared, because the program can change them
+    if (!cachePixels) {
+        for (auto& img : images) {
+            if (img->getFilename() == filename && img->getStyle() == style && !img->getPixels()) {
+                return img;
+            }
         }
     }
-    auto img = std::make_shared<VulkImageInternal>(filename, freeImageIndex(), cachePixels, style);
+    auto img = std::make_shared<VulkImageInternal>(*graphicsCommandPool, filename, freeImageIndex(), cachePixels, style);
     addImage(img);
     return img;
 }
@@ -483,11 +466,12 @@ std::shared_ptr<mssm::ImageInternal> VulkSurfaceRenderManager::createImg(int wid
                                                                          mssm::Color c,
                                                                          bool cachePixels)
 {
-    auto img = std::make_shared<VulkImageInternal>(width, height, freeImageIndex(), true);
+    auto img = std::make_shared<VulkImageInternal>(*graphicsCommandPool, width, height, freeImageIndex());
     auto p = img->getPixels();
     for (int i = 0; i < width*height; i++) {
         p[i] = c;
     }
+    img->updatePixels();
     addImage(img);
     return img;
 }
@@ -497,12 +481,11 @@ std::shared_ptr<mssm::ImageInternal> VulkSurfaceRenderManager::initImg(int width
                                                                        mssm::Color *pixels,
                                                                        bool cachePixels)
 {
-    auto img = std::make_shared<VulkImageInternal>(width, height, freeImageIndex(), true);
+    std::unique_ptr<mssm::Color[]> owned{pixels};
+    auto img = std::make_shared<VulkImageInternal>(*graphicsCommandPool, width, height, freeImageIndex());
     auto p = img->getPixels();
-    for (int i = 0; i < width*height; i++) {
-        p[i] = pixels[i];
-    }
-    delete [] pixels;
+    std::copy_n(pixels, static_cast<size_t>(width) * height, p);
+    img->updatePixels();
     addImage(img);
     return img;
 }
@@ -510,32 +493,33 @@ std::shared_ptr<mssm::ImageInternal> VulkSurfaceRenderManager::initImg(int width
 void VulkSurfaceRenderManager::saveImg(std::shared_ptr<mssm::ImageInternal> img,
                                        std::string filename)
 {
+    if (!img || !img->getPixels()) {
+        throw std::runtime_error("To save an image, create it with cachePixels set to true");
+    }
     stbi_write_png(filename.c_str(), img->width(), img->height(), 4, img->getPixels(), 4*img->width());
 }
 
-void VulkSurfaceRenderManager::queueForDestruction(std::shared_ptr<mssm::ImageInternal> img)
+template <typename TVertex>
+std::shared_ptr<StaticMeshInternal> VulkSurfaceRenderManager::addMesh(const TriangularMesh<TVertex>& triMesh, std::optional<mssm::Image> texture)
 {
-    imageDestructionQueue.emplace_back(numFramesStarted, img);
+    auto mesh = std::make_shared<VulkMesh<TVertex>>(*device, *graphicsCommandPool, triMesh, std::move(texture));
+    meshes.push_back(mesh);
+    return mesh;
 }
 
 std::shared_ptr<StaticMeshInternal> VulkSurfaceRenderManager::createMesh(const TriangularMesh<Vertex3dUV>& triMesh)
 {
-    return std::make_shared<VulkMesh<Vertex3dUV>>(*device, *graphicsCommandPool, triMesh, std::nullopt);
+    return addMesh(triMesh, std::nullopt);
 }
 
 std::shared_ptr<StaticMeshInternal> VulkSurfaceRenderManager::createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const mssm::Image& texture)
 {
-    return std::make_shared<VulkMesh<Vertex3dUV>>(*device, *graphicsCommandPool, triMesh, texture);
+    return addMesh(triMesh, texture);
 }
 
 std::shared_ptr<StaticMeshInternal> VulkSurfaceRenderManager::createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const mssm::Image& texture)
 {
-    return std::make_shared<VulkMesh<SkinnedVertex>>(*device, *graphicsCommandPool, triMesh, texture);
-}
-
-void VulkSurfaceRenderManager::queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh)
-{
-    meshDestructionQueue.emplace_back(numFramesStarted, mesh);
+    return addMesh(triMesh, texture);
 }
 
 std::shared_ptr<StaticMeshInternal> VulkSurfaceRenderManager::loadMesh(const std::string& filepath)

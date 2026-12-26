@@ -35,7 +35,7 @@ if(MSSM_BUILD_TESTS)
 endif()
 ```
 
-To compile a library that has no tests, add it to **`MSSM_EXTRA_LIBRARIES`** (default empty). The GitHub checks do this for `mssm_graphics_nanovg`.
+To compile a library that has no tests, add it to **`MSSM_EXTRA_LIBRARIES`** (default empty). The GitHub checks do this for several libraries.
 
 **`MSSM_TEST_RUN_APPS`** (default `OFF`) adds a test named `run_<app>` for each app or example with a window. It runs the program for 30 frames, and fails if the program crashes, stops with an error or takes longer than 2 minutes. The GitHub checks in `mssm_examples` use it on Windows, Linux and Mac. The program closes by itself because of the environment variable `MSSM_CLOSE_AFTER_FRAMES`, which works for every app that uses `libraries/window`. Each test has its graphics back end as a label, so `ctest -LE nanovg` leaves out the apps that use NanoVG.
 
@@ -148,6 +148,13 @@ Exact exe paths depend on kit; use the link line from the build log if the kit f
 - Sources: [`http/tests/`](http/tests/)
 - Target: `http_tests` (links the `http` library, which builds libcurl; Linux needs `libssl-dev`)
 - `testserver.h` is a small HTTP server on `127.0.0.1` with a free port. Tests never use the public internet, and can hold back a response or drop a connection on purpose.
+
+## Reference: graphics window tests
+
+- Source: [`mssm_graphics/tests/graphics_window_test.cpp`](mssm_graphics/tests/graphics_window_test.cpp), which each graphics back end builds with its own `graphics.h`
+- Targets: `nanovg_window_tests`, `vulkan_window_tests`, `webgpu_window_tests`. Add `mssm_graphics_nanovg`, `mssm_graphics_vulk` or `mssm_graphics_webgpu` to `MSSM_EXTRA_LIBRARIES` to build them.
+- They open real windows and look at the pixels on the screen, so that they notice images that don't show up. They only work on Linux with X11. The GitHub checks run them on an invisible screen (`xvfb-run -a ctest`), and without a screen they are skipped.
+- The Vulkan tests need `glslangValidator` to compile the shaders.
 
 ## Automatic checks
 

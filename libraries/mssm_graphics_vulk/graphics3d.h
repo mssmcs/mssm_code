@@ -32,7 +32,6 @@ public:
                                            Color *pixels,
                                            bool cachePixels) override;
     void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) override;
-    void queueForDestruction(std::shared_ptr<ImageInternal> img) override;
 
     // MeshLoader interface
 public:
@@ -43,7 +42,6 @@ public:
     std::shared_ptr<StaticMeshInternal> createMesh(
         const TriangularMesh<SkinnedVertex>& triMesh, const Image &texture) override;
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string &filepath) override;
-    void queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh) override;
 };
 }
 

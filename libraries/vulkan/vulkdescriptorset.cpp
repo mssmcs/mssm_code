@@ -33,19 +33,19 @@ VulkDescSet VulkDescriptorPool::createDescripterSet(VulkDescSetLayout& layout, u
     return descSet;
 }
 
-void VulkDescriptorPool::initialize(std::list<VulkDescSetLayout> &layouts,
+void VulkDescriptorPool::initialize(const std::vector<VulkDescSetLayout*>& layouts,
                                     uint32_t maxFramesInFlight)
 {
     if (isHandleValid()) {
         throw std::runtime_error("Descriptor pool already initialized");
     }
 
-    initDeviceHandle(layouts.front().device());
+    initDeviceHandle(layouts.front()->device());
 
     std::vector<VkDescriptorPoolSize> poolSizes;
 
     for (const auto& layout : layouts) {
-        layout.appendPoolSizes(poolSizes, maxFramesInFlight);
+        layout->appendPoolSizes(poolSizes, maxFramesInFlight);
     }
 
     VkDescriptorPoolCreateInfo poolInfo{};
@@ -198,9 +198,20 @@ void VulkDescSetUpdates::apply()
 VulkDescSet VulkDescriptorSetManager::createDescSet(VulkDescSetLayout& layout)
 {
     if (!descPool.isHandleValid()) {
-        descPool.initialize(descSetLayouts, maxFramesInFlight);
+        std::vector<VulkDescSetLayout*> layouts;
+        for (auto& each : descSetLayouts) {
+            layouts.push_back(&each);
+        }
+        descPool.initialize(layouts, maxFramesInFlight);
     }
     return descPool.createDescripterSet(layout, maxFramesInFlight);
+}
+
+VulkDescSet VulkDescriptorSetManager::createExtraDescSet(VulkDescSetLayout& layout)
+{
+    auto& pool = extraPools.emplace_back();
+    pool.initialize({&layout}, maxFramesInFlight);
+    return pool.createDescripterSet(layout, maxFramesInFlight);
 }
 
 VulkDescSetLayoutBuilder VulkDescriptorSetManager::addLayout()

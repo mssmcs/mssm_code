@@ -1,9 +1,12 @@
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <utility>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 
 #include "canvasimageloader.h"
+#include "canvasmeshloader.h"
 #include "softwarebackend.h"
 
 using namespace mssm;
@@ -103,4 +106,23 @@ TEST_F(CanvasImageLoaderTest, SaysWhatWentWrong)
     Image image(loader, 2, 2, RED);
     EXPECT_THROW(image.updatePixels(), std::runtime_error);
     EXPECT_THROW(image.save(file.string()), std::runtime_error);
+}
+
+TEST(CanvasLoaderTest, ImagesAndMeshesCanOutliveTheBackEnd)
+{
+    auto              backend = std::make_unique<SoftwareBackend>();
+    CanvasImageLoader images(*backend);
+    CanvasMeshLoader  meshes(*backend);
+
+    TriangularMesh<Vertex3dUV> triangle;
+    triangle.vertices.resize(3);
+    triangle.indices = {0, 1, 2};
+    std::optional<Image>      image{std::in_place, images, 2, 2, RED, true};
+    std::optional<StaticMesh> mesh{std::in_place, meshes, triangle, *image};
+
+    backend.reset();
+    image->updatePixels(); // does nothing
+    EXPECT_EQ(image->getPixel(1, 1), RED);
+    mesh.reset();
+    image.reset();
 }

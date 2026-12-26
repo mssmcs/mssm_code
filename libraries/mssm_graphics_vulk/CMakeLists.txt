@@ -22,3 +22,7 @@ mssm_graphics
 canvas3d
 )
 
+
+if(MSSM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

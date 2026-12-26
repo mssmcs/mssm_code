@@ -64,7 +64,6 @@ public:
     virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV> &triMesh, const mssm::Image& texture) = 0;
     virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex> &triMesh, const mssm::Image& texture) = 0;
     virtual std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) = 0;
-    virtual void queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh) = 0;
 };
 
 class StaticMesh {
@@ -77,7 +76,6 @@ public:
     StaticMesh(MeshLoader& meshLoader, const TriangularMesh<Vertex3dUV> &triMesh, const mssm::Image& texture);
     StaticMesh(MeshLoader& meshLoader, const TriangularMesh<SkinnedVertex> &triMesh, const mssm::Image& texture);
     StaticMesh(MeshLoader& meshLoader, const std::string& filepath);
-    ~StaticMesh();
 };
 
 #endif // STATICMESH_H

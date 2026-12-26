@@ -19,7 +19,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
-      WINDOWS_LIBRARIES: ";mssm;mssm_graphics_vulk;mssm_graphics_webgpu;camera;cgltf;cli11;csv;csv_reader;\
+      WINDOWS_LIBRARIES: ";mssm;camera;cgltf;cli11;csv;csv_reader;\
         dime;dxf_canvas;earcut;eigen;ffmpeg;geometry;half_edge;inja;json;matrix_market;pugixml;serial;svg2;\
         svg_canvas;tracked"
     strategy:
@@ -60,14 +60,15 @@ jobs:
       - uses: actions/checkout@v7
 
       # The layout library builds GLFW and GLEW; the http library needs OpenSSL;
-      # the WebGPU test needs Mesa's software Vulkan driver.
+      # the tests that open windows need Xvfb, Mesa's software drivers, the Vulkan
+      # validation layers and glslangValidator.
       - name: Install Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libssl-dev libwayland-dev libwayland-bin \
             wayland-protocols libxkbcommon-dev xorg-dev extra-cmake-modules libglu1-mesa-dev \
-            mesa-vulkan-drivers
+            mesa-vulkan-drivers libgl1-mesa-dri vulkan-validationlayers glslang-tools xvfb
 
       - name: Install the compiler
         if: matrix.toolchain
@@ -91,15 +92,16 @@ jobs:
       # CMake 4 rejects PlatformFolders 4.2.0 (libraries/paths) without the policy
       # setting. PlatformFolders 4.3.0 no longer needs it. The quotes stop PowerShell
       # from splitting the argument at the dot.
-      # The extra libraries have no tests, but this checks that they compile. Some of them
-      # are only for Windows, so only the Windows jobs build the whole list. The C flag gives
+      # The graphics libraries only have tests on Linux, and the other extra libraries have none,
+      # but this checks that they compile. Vulkan isn't built on the Mac. Some of the others are
+      # only for Windows, so only the Windows jobs build the whole list. The C flag gives
       # every compiler an error that GCC 14 and later have by default.
       - name: Configure
         run: >
           cmake -S tests -B tests/build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-          "-DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg${{ runner.os == 'Windows' && env.WINDOWS_LIBRARIES || '' }}"
+          "-DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg${{ runner.os != 'macOS' && ';mssm_graphics_vulk;mssm_graphics_webgpu' || '' }}${{ runner.os == 'Windows' && env.WINDOWS_LIBRARIES || '' }}"
           -DCMAKE_C_FLAGS=${{ matrix.cflags || '-Werror=implicit-function-declaration' }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
@@ -108,4 +110,4 @@ jobs:
         run: cmake --build tests/build/ci --target all -- -k 0 # report every error, not just the first
 
       - name: Test
-        run: ctest --test-dir tests/build/ci --output-on-failure --no-tests=error
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ctest --test-dir tests/build/ci --output-on-failure --no-tests=error

@@ -13,13 +13,15 @@ namespace {
 
 class CanvasImage : public ImageInternal {
 private:
-    CanvasBackend&     backend;
-    TextureId          texture;
-    std::vector<Color> cached;
+    std::weak_ptr<CanvasBackend> weakBackend;
+    TextureId                    texture;
+    std::vector<Color>           cached;
 
     void upload(const Color* newPixels)
     {
-        backend.updateTexture(texture, {0, 0, w, h}, newPixels, w * static_cast<int>(sizeof(Color)));
+        if (auto backend = weakBackend.lock()) {
+            backend->updateTexture(texture, {0, 0, w, h}, newPixels, w * static_cast<int>(sizeof(Color)));
+        }
     }
 
     void updatePixels() override
@@ -32,7 +34,7 @@ private:
 
 public:
     CanvasImage(CanvasBackend& backend, int width, int height, const Color* newPixels, bool cachePixels, TextureFilter filter)
-        : backend{backend}
+        : weakBackend{backend.weak()}
     {
         if (width <= 0 || height <= 0) {
             throw std::runtime_error("An image's width and height must be more than 0");
@@ -46,7 +48,12 @@ public:
             pixels = cached.data();
         }
     }
-    ~CanvasImage() override { backend.destroyTexture(texture); }
+    ~CanvasImage() override
+    {
+        if (auto backend = weakBackend.lock()) {
+            backend->destroyTexture(texture);
+        }
+    }
 
     CanvasImage(const CanvasImage&) = delete;
     CanvasImage& operator=(const CanvasImage&) = delete;

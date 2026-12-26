@@ -11,6 +11,7 @@
 #include "linmath.h"
 #include "textrenderer.h"
 
+#include <list>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -100,7 +101,16 @@ class VulkCanvas : public VulkCanvasBase, public mssm::Canvas3d
     VulkDescSetLayout* descSetLayout3;
 
     VulkPipelineLayout pipelineLayout;
-    VulkDescSet        descSet1;
+
+    // The camera, the light and every image. A set can't change after it's used in a frame, so
+    // when the program makes an image during a frame, the rest of the frame uses the next set.
+    struct ImageSet {
+        VulkDescSet descSet;
+        std::vector<std::optional<uint64_t>> versions; // the images that are in it. 1 per flight
+    };
+    std::list<ImageSet>           imageSets;
+    std::list<ImageSet>::iterator imageSet; // the one in use now
+
     VulkDescSet        descSet2;
     VulkDescSet        descSet3;
 
@@ -174,6 +184,9 @@ protected:
 
     void setModelMatrixRotate(Vec2d center, double angle);
     void updateUniforms(); // the camera and the light
+    void addImageSet();
+    void fillImageSet();    // with the newest images
+    void useNewestImages(); // before drawing with one
     void prepareBoneBuffer(int flight);
     bool addBones(std::span<const BoneMatrix> bones, int& firstBone); // false if they don't fit in this frame
 

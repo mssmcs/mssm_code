@@ -21,3 +21,7 @@ target_link_libraries(${NAME} PUBLIC
     canvas_renderer
     mssm_window
 )
+
+if(MSSM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

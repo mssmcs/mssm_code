@@ -41,11 +41,6 @@ void mssm::Graphics3d::saveImg(std::shared_ptr<mssm::ImageInternal> img, std::st
     return m_imageLoader->saveImg(img, filename);
 }
 
-void mssm::Graphics3d::queueForDestruction(std::shared_ptr<mssm::ImageInternal> img)
-{
-    return m_imageLoader->queueForDestruction(img);
-}
-
 std::shared_ptr<StaticMeshInternal> mssm::Graphics3d::createMesh(
     const TriangularMesh<Vertex3dUV>& triMesh)
 {
@@ -55,11 +50,6 @@ std::shared_ptr<StaticMeshInternal> mssm::Graphics3d::createMesh(
 std::shared_ptr<StaticMeshInternal> mssm::Graphics3d::loadMesh(const std::string &filepath)
 {
     return m_meshLoader->loadMesh(filepath);
-}
-
-void mssm::Graphics3d::queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh)
-{
-    return m_meshLoader->queueForDestruction(mesh);
 }
 
 

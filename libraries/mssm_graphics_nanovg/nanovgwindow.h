@@ -9,11 +9,15 @@
 
 #include "nanovg.h"
 
+#include <memory>
+#include <vector>
+
 class ImageInternalVG : public mssm::ImageInternal {
-    NVGcontext* vg;
+    std::weak_ptr<NVGcontext> weakContext; // empty once the window is gone
     int vgImageIdx;
 public:
-    ImageInternalVG(NVGcontext* vg, int idx, int width, int height, mssm::Color* cached);
+    // The cached pixels have to come from malloc
+    ImageInternalVG(const std::shared_ptr<NVGcontext>& context, int idx, int width, int height, mssm::Color* cached);
     ~ImageInternalVG();
     uint32_t textureIndex() const override { return vgImageIdx; };
 private:
@@ -39,7 +43,8 @@ protected:
         int h;
     };
 protected:
-    NVGcontext* vg{nullptr};
+    std::shared_ptr<NVGcontext> context;
+    NVGcontext* vg{nullptr}; // the same one
     FontSet fonts;
     std::vector<std::shared_ptr<mssm::ImageInternal>> keepImages;
     std::vector<Scissor> clipRects;
@@ -132,7 +137,6 @@ public:
                                                  mssm::Color *pixels,
                                                  bool cachePixels) override;
     void saveImg(std::shared_ptr<mssm::ImageInternal> img, std::string filename) override;
-    void queueForDestruction(std::shared_ptr<mssm::ImageInternal> img) override;
 
     void pushGroup(std::string layerName) override {}
     void popGroup() override {}

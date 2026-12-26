@@ -27,7 +27,7 @@ VulkImageBuffer loadImageIntoBuffer(VulkDevice& device, std::string filename)
     VkDeviceSize imageSizePixels = width * height;
 
     if (!pixels) {
-        throw std::runtime_error("failed to load texture image!");
+        throw std::runtime_error("Could not load the image " + filename + ": " + stbi_failure_reason());
     }
 
     VulkImageBuffer imageBuffer;

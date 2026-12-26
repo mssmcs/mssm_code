@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -107,8 +108,18 @@ struct CanvasFrame {
 // What a graphics back end (WebGPU, Metal, ...) implements to get a full Canvas2d and Canvas3d.
 // CanvasRenderer does the rest.
 class CanvasBackend {
+private:
+    std::shared_ptr<CanvasBackend> self{this, [](CanvasBackend*) {}}; // doesn't own anything
+
 public:
+    CanvasBackend() = default;
     virtual ~CanvasBackend() = default;
+
+    CanvasBackend(const CanvasBackend&) = delete;
+    CanvasBackend& operator=(const CanvasBackend&) = delete;
+
+    // Empty once the back end is gone, for images and meshes that the program keeps longer
+    std::weak_ptr<CanvasBackend> weak() const { return self; }
 
     // Returns a new texture's id, which must not be NoTexture. Its contents don't matter yet.
     virtual TextureId createTexture(int width, int height, TextureFormat format, TextureFilter filter) = 0;

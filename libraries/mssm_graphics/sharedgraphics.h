@@ -50,10 +50,6 @@ public:
     {
         imageLoader->saveImg(img, filename);
     }
-    void queueForDestruction(std::shared_ptr<ImageInternal> img) override
-    {
-        imageLoader->queueForDestruction(img);
-    }
 };
 
 // The same for a back end's Graphics3d, which also loads meshes
@@ -71,8 +67,6 @@ protected:
     }
 
 public:
-    using Shared::queueForDestruction;
-
     // MeshLoader interface
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh) override
     {
@@ -89,10 +83,6 @@ public:
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override
     {
         return meshLoader->loadMesh(Paths::findAsset(filepath));
-    }
-    void queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh) override
-    {
-        meshLoader->queueForDestruction(mesh);
     }
 };
 

@@ -162,6 +162,9 @@ public:
     template <typename PIXEL>
     void setPixels(VulkCommandPool &commandPool,  std::span<const PIXEL> pixels);
 
+    // Shows what was written to data(). It needs a retained buffer.
+    void uploadBuffer(VulkCommandPool &commandPool);
+
     const VulkImageView& imageView() const { return view; }
 
     uint32_t width() const { return extent.width; }
@@ -183,9 +186,7 @@ void VulkImage::updatePixels(VulkCommandPool &commandPool, VkRect2D rect, std::s
 
     stagingBuffer.updatePixels(rect, fullSizePixels);
 
-    transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    copyBufferToImage(commandPool, stagingBuffer, handle, width(), height());
-    transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    uploadBuffer(commandPool);
 
 }
 
@@ -198,9 +199,7 @@ void VulkImage::setPixels(VulkCommandPool &commandPool,  VkRect2D rect, std::spa
 
     stagingBuffer.setPixels(rect, pixels);
 
-    transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    copyBufferToImage(commandPool, stagingBuffer, handle, width(), height());
-    transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    uploadBuffer(commandPool);
 }
 
 template <typename PIXEL>
@@ -212,9 +211,7 @@ void VulkImage::setPixels(VulkCommandPool &commandPool,  std::span<const PIXEL> 
 
     stagingBuffer.setPixels(pixels);
 
-    transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    copyBufferToImage(commandPool, stagingBuffer, handle, width(), height());
-    transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    uploadBuffer(commandPool);
 }
 
 class VulkSampler : public VulkHandle<VkSampler> {

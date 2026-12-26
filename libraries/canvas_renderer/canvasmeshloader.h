@@ -1,6 +1,7 @@
 #ifndef CANVASMESHLOADER_H
 #define CANVASMESHLOADER_H
 
+#include <memory>
 #include <optional>
 
 #include "canvasbackend.h"
@@ -11,11 +12,11 @@ namespace mssm {
 
 class CanvasMesh : public StaticMeshInternal {
 private:
-    CanvasBackend&       backend;
-    MeshId               mesh;
-    uint32_t             indexCount;
-    uint32_t             boneCount;
-    std::optional<Image> texture;
+    std::weak_ptr<CanvasBackend> weakBackend;
+    MeshId                       mesh;
+    uint32_t                     indexCount;
+    uint32_t                     boneCount;
+    std::optional<Image>         texture;
 
 public:
     template <typename TVertex>
@@ -41,7 +42,7 @@ private:
     CanvasBackend& backend;
 
 public:
-    // The back end must outlive the loader and all of its meshes
+    // The back end must outlive the loader. Meshes can outlive both, but then they are empty.
     explicit CanvasMeshLoader(CanvasBackend& backend) : backend{backend} {}
 
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh) override;
@@ -50,9 +51,6 @@ public:
 
     // Not implemented for any back end yet. Use loadTriangularMesh() from triangularmesh.h.
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override;
-
-    // Nothing to do, because CanvasRenderer keeps the meshes it draws until they are on screen
-    void queueForDestruction(std::shared_ptr<StaticMeshInternal> /*mesh*/) override {}
 };
 
 } // namespace mssm

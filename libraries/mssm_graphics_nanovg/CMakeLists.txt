@@ -66,3 +66,7 @@ set_target_properties(${NAME} PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 endif()
+
+if(MSSM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

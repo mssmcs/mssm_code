@@ -44,9 +44,4 @@ void mssm::Graphics::saveImg(std::shared_ptr<mssm::ImageInternal> img, std::stri
     m_imageLoader->saveImg(img, filename);
 }
 
-void mssm::Graphics::queueForDestruction(std::shared_ptr<mssm::ImageInternal> img)
-{
-    m_imageLoader->queueForDestruction(img);
-}
-
 

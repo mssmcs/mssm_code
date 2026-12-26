@@ -48,8 +48,9 @@ namespace mssm {
         // Takes ownership of the pixels, which have to come from new[]
         virtual std::shared_ptr<ImageInternal> initImg(int width, int height, Color* pixels, bool cachePixels) = 0;
         virtual void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) = 0;
-        virtual void queueForDestruction(std::shared_ptr<ImageInternal> img) = 0;
     };
+
+    // Copies share the picture. It is freed after the last copy is gone, or together with the window.
     class Image
     {
     protected:
@@ -62,7 +63,6 @@ namespace mssm {
         Image(ImageLoader& imageLoader, const std::string &filename, bool cachePixels = false, ImageStyle style = ImageStyle::smooth);
         Image(ImageLoader& imageLoader, const std::string &filename, ImageStyle style);
         Image(ImageLoader& imageLoader, int width, int height, mssm::Color c, bool cachePixels = false);
-        ~Image();
         void set(int width, int height, mssm::Color c, bool cachePixels = false);        void load(const std::string& fileName, bool cachePixels = false, ImageStyle style = ImageStyle::smooth);
         void save(const std::string& pngFileName);
         Color* pixels() { return img->pixels; } // changes won't take effect until updatePixels
