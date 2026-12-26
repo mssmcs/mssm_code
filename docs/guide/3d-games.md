@@ -1,0 +1,210 @@
+# 3D games
+
+The `game3d` library has shapes, models from files, walls and cameras.
+
+In your project's `CMakeLists.txt`, change the `set(LIBRARIES ...)` line to this. 3D needs `mssm_graphics_webgpu` instead of `mssm_graphics_nanovg`.
+
+```cmake
+set(LIBRARIES mssm_graphics_webgpu game3d)
+```
+
+## Shapes to look at
+
+```cpp
+#include "game3d.h"
+#include "graphics3d.h"
+
+using namespace std;
+using namespace mssm;
+
+int main()
+{
+    Graphics3d g("Shapes", 1024, 768);
+    g.setBackground(Color{40, 50, 80});
+    g.setLightParams({20, 40, 30}, WHITE); // where the light is, and its color
+
+    // {x, y, z} is the center. y points up, so 0.5 puts a box of height 1 on the ground.
+    Object3d ground(Model::floor(g, 20, 20, Color{90, 160, 80}));
+    Object3d crate(Model::box(g, {1, 1, 1}, ORANGE), {-2, 0.5, 0});
+    Object3d ball(Model::sphere(g, 0.7, RED), {0, 0.7, 0});
+    Object3d tree(Model::cone(g, 0.8, 2, GREEN), {2, 1, 0});
+
+    OrbitCamera camera({0, 0.5, 0}, 7); // what to look at, and from how far away
+
+    while (g.draw()) {
+        crate.turnLeft(1 * g.elapsedSeconds()); // 1 radian per second
+
+        camera.update(g); // drag to look around, and use the wheel to zoom
+        g.setCameraParams(camera);
+
+        ground.draw(g);
+        crate.draw(g);
+        ball.draw(g);
+        tree.draw(g);
+        g.text({20, 40}, 24, "Drag to look around");
+    }
+
+    return 0;
+}
+```
+
+![A box, a ball and a cone on green ground](images/shapes3d.png)
+
+What to know about it:
+
+- **y points up,** not down as in 2D. Without turning, an object faces toward negative z.
+- **Sizes can be in any unit.** Meters are a good choice.
+- **Angles are in radians.** Half a turn is `numbers::pi`, from `#include <numbers>`.
+- **Set the camera before you draw,** in every frame. Text and 2D shapes go on top, still in pixels.
+- **Make models before the loop.** Making one is slow, but many objects can share it.
+
+| Shape | What the numbers are |
+|-------|----------------------|
+| `Model::box(g, {1, 2, 3}, RED)` | Width, height and depth |
+| `Model::sphere(g, 1, RED)` | Radius |
+| `Model::cylinder(g, 1, 2, RED)` | Radius and height |
+| `Model::cone(g, 1, 2, RED)` | Radius and height |
+| `Model::torus(g, 2, 0.5, RED)` | Radius of the ring, and how thick it is |
+| `Model::floor(g, 20, 20, RED)` | Width and depth |
+
+To cover a shape with a picture, use `Image(g, "brick.png")` instead of the color.
+
+## Walk, jump and collect
+
+```cpp
+#include "game3d.h"
+#include "graphics3d.h"
+
+#include <algorithm>
+#include <format>
+#include <vector>
+
+using namespace std;
+using namespace mssm;
+
+int main()
+{
+    Graphics3d g("Collect", 1024, 768);
+    g.setBackground(Color{40, 50, 80});
+    g.setLightParams({20, 40, 30}, WHITE);
+
+    Object3d ground(Model::floor(g, 40, 40, Color{90, 160, 80}));
+    Object3d player(Model::box(g, {0.8, 1.6, 0.8}, ORANGE), {0, 0.8, 8});
+
+    Model            crateModel = Model::box(g, {2, 1.5, 2}, Color{200, 140, 80});
+    Model            coinModel = Model::sphere(g, 0.3, YELLOW);
+    vector<Object3d> crates;
+    vector<Object3d> coins;
+    for (int i = 0; i < 5; i++) {
+        double x = -8 + 4 * i;
+        crates.emplace_back(crateModel, Vec3d{x, 0.75, -4});
+        coins.emplace_back(coinModel, Vec3d{x, 2.2, -4});
+    }
+
+    // Walls stop the player. The ground is one too: its center is 1 below, and it's 2 thick.
+    vector<Cuboid> walls{{{0, -1, 0}, {40, 2, 40}}};
+    for (const Object3d& crate : crates) {
+        walls.push_back(crate.box());
+    }
+
+    FollowCamera camera;
+    bool         standing = false;
+
+    while (g.draw()) {
+        double seconds = min(g.elapsedSeconds(), 0.1);
+
+        // Turn with left and right, and walk with up and down
+        Vec2d move = moveDirection(g);
+        player.turnLeft(-2.5 * move.x * seconds);
+        Vec3d walk = player.forward() * (-6 * move.y); // up is negative on the screen
+        player.velocity.x = walk.x;
+        player.velocity.z = walk.z;
+
+        player.velocity.y -= 25 * seconds; // gravity
+        if (standing && g.onKeyPress(Key::Space)) {
+            player.velocity.y = 11;
+        }
+        standing = player.update(seconds, walls).bottom; // moves, but not into walls
+
+        if (player.pos.y < -10) { // fell off the edge
+            player.pos = {0, 0.8, 8};
+            player.velocity = {0, 0, 0};
+        }
+
+        erase_if(coins, [&](const Object3d& coin) { return player.touches(coin); });
+
+        camera.follow(player, seconds);
+        g.setCameraParams(camera);
+
+        ground.draw(g);
+        player.draw(g);
+        for (const Object3d& crate : crates) {
+            crate.draw(g);
+        }
+        for (const Object3d& coin : coins) {
+            coin.draw(g);
+        }
+        g.text({20, 40}, 30, format("Coins left: {}", coins.size()));
+    }
+
+    return 0;
+}
+```
+
+![A player made of a box in front of crates with coins on top](images/collect3d.png)
+
+**The boxes that stop things don't turn.** `crate.box()` stays straight even if the crate is turned, so don't turn walls by a little.
+
+## Use a model from a file
+
+Models can be glTF files (`.glb` or `.gltf`) or OBJ files. To try the knight from the `gem_hunt` example, type this in the `mssm_code` folder:
+
+```bat
+copy examples\gem_hunt\assets\knight.glb apps\my_game\assets
+```
+
+In the program above, replace the line that makes `player`:
+
+```cpp
+Object3d player(Model::load(g, "knight.glb", 1.6, "Idle"), {0, 0.8, 8}); // 1.6 along its longest side
+```
+
+This file has animations. Play one in every frame, after `player.update`:
+
+```cpp
+if (!standing) {
+    player.play("Jump_Idle");
+}
+else {
+    player.play(move.y != 0 ? "Running_A" : "Idle");
+}
+```
+
+`"Idle"` in the first line makes the knight as large as in that animation. Without it, the arms are straight out to the sides, which makes the box for collisions too wide.
+
+The names come from the file. If you use a wrong one, the error lists the right ones. There are free characters at [KayKit](https://kaylousberg.itch.io) and [Quaternius](https://quaternius.com).
+
+## Other cameras
+
+| Camera | What it's for |
+|--------|---------------|
+| `OrbitCamera` | Looking at something from all sides |
+| `FollowCamera` | Staying behind the player. Change its `distance` and `height`. |
+| `FirstPersonCamera` | Looking through the player's eyes. See the `maze` example. |
+
+## Click on something
+
+`rayThrough` makes a line from the camera to what the mouse points at. This turns the crate under the mouse yellow:
+
+```cpp
+Ray ray = rayThrough(g, camera, g.mousePos());
+for (Object3d& crate : crates) {
+    crate.tint = hitDistance(ray, crate.box()) ? YELLOW : WHITE;
+}
+```
+
+A `tint` multiplies the model's own colors, and `WHITE` leaves them as they are.
+
+See `solar_system`, `gem_hunt` and `maze` in the examples for complete programs.
+
+Back to the [student guide](README.md)
