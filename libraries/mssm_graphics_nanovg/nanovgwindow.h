@@ -25,7 +25,6 @@ private:
     // mssm::Color getPixel(int x, int y) {
     //     return pixels[y*w+x];
     // }
-    friend class Image;
     //friend class mssm::GraphicsBase;
 };
 
