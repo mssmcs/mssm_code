@@ -12,6 +12,8 @@ CPMAddPackage(
     URL  https://github.com/openpnp/openpnp-capture/archive/${COMMIT_HASH}.zip
     # GIT_SHALLOW     TRUE
     EXCLUDE_FROM_ALL TRUE
+    # By default, it turns every other library in the build into a DLL
+    OPTIONS "BUILD_SHARED_LIBS OFF"
 )
 
 add_library(camera STATIC
@@ -20,6 +22,9 @@ add_library(camera STATIC
     ${camera_SOURCE_DIR}/common/logging.cpp
     ${camera_SOURCE_DIR}/common/stream.cpp
 )
+
+# Without this, MSVC expects the functions to come from a DLL
+target_compile_definitions(${NAME} PUBLIC OPENPNPCAPTURE_STATIC)
 
 target_include_directories(
     ${NAME}

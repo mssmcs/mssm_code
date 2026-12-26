@@ -27,6 +27,10 @@ add_library(${NAME} STATIC
 
 target_compile_definitions(libserialport PUBLIC SP_PRIV=)
 target_compile_definitions(${NAME} PUBLIC SP_PRIV=)
+if(MSVC)
+    # Without this, the header expects the functions to come from a DLL
+    target_compile_definitions(libserialport PUBLIC LIBSERIALPORT_MSBUILD)
+endif()
 
 
 if(WIN32)

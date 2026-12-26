@@ -130,6 +130,8 @@ using SvgPathElementPtr = std::unique_ptr<SvgPathElement>;
 
 class SvgPathElement
 {
+public:
+    virtual ~SvgPathElement() {}
     // enum class ElementType
     // {
     //     MoveTo,

@@ -5,6 +5,7 @@
 #include "tiny_obj_loader.h"
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 

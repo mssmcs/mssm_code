@@ -180,9 +180,7 @@ std::string vec4_to_string(const Vec4base<T>& v) {
     return "{" + std::to_string(v.x) + ", " + std::to_string(v.y)+ ", " + std::to_string(v.z) + ", " + std::to_string(v.w) + "}";
 }
 
-// Use the appropriate formatter based on whether C++23 print is available
-#if MSSM_HAS_CPP23_PRINT
-// C++23 formatter
+// For std::format, print and println
 template <typename T>
 struct std::formatter<Vec4base<T>> : std::formatter<std::string> {
     template <typename FormatContext>
@@ -190,20 +188,6 @@ struct std::formatter<Vec4base<T>> : std::formatter<std::string> {
         return std::formatter<std::string>::format(vec4_to_string(v), ctx);
     }
 };
-#else
-// fmt formatter
-template <typename T>
-struct fmt::formatter<Vec4base<T>> {
-    constexpr auto parse(fmt::format_parse_context& ctx) -> decltype(ctx.begin()) {
-        return ctx.begin();
-    }
-
-    template <typename FormatContext>
-    auto format(const Vec4base<T>& v, FormatContext& ctx) const {
-        return fmt::format_to(ctx.out(), "{}", vec4_to_string(v));
-    }
-};
-#endif
 
 
 #endif // VEC4D_H

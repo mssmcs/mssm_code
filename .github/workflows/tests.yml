@@ -18,6 +18,10 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      WINDOWS_LIBRARIES: ";mssm;mssm_graphics_vulk;mssm_graphics_webgpu;camera;cgltf;cli11;csv;csv_reader;\
+        dime;dxf_canvas;earcut;eigen;ffmpeg;geometry;half_edge;inja;json;matrix_market;pugixml;serial;svg2;\
+        svg_canvas;tracked"
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +34,23 @@ jobs:
             os: windows-latest
             cc: gcc
             cxx: g++
+          - name: Windows (MinGW 13.1) # the compiler in Qt 6.11's MinGW kit, without C++23 <print>
+            os: windows-latest
+            cc: gcc
+            cxx: g++
+            toolchain: https://github.com/niXman/mingw-builds-binaries/releases/download/13.1.0-rt_v11-rev1/x86_64-13.1.0-release-posix-seh-msvcrt-rt_v11-rev1.7z
+            sha256: 6b41fdf246756c04d2ac413d8835e347ffc18fdeda265f5310ac6aeb3c1dbbcf
+          - name: Windows (LLVM) # the compiler in Qt 6.12's llvm-mingw kit
+            os: windows-latest
+            cc: clang
+            cxx: clang++
+            toolchain: https://github.com/mstorsjo/llvm-mingw/releases/download/20260602/llvm-mingw-20260602-ucrt-x86_64.zip
+            sha256: 3de3eda9377bbaf35f8c9001f190380f63b8ee981fa55d3ae9d7cce7c6ad7c70
+          - name: Windows (MSVC)
+            os: windows-latest
+            cc: cl
+            cxx: cl
+            cflags: /we4013 # the same error as in the C flag for the others
           - name: macOS (Apple Clang)
             os: macos-latest
             cc: clang
@@ -48,18 +69,38 @@ jobs:
             wayland-protocols libxkbcommon-dev xorg-dev extra-cmake-modules libglu1-mesa-dev \
             mesa-vulkan-drivers
 
+      - name: Install the compiler
+        if: matrix.toolchain
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o toolchain.archive "${{ matrix.toolchain }}"
+          echo "${{ matrix.sha256 }}  toolchain.archive" | sha256sum --check
+          7z x toolchain.archive -otoolchain > /dev/null
+          cygpath -w "$PWD"/toolchain/*/bin >> "$GITHUB_PATH"
+
+      # MSVC only works with the environment variables that this script sets
+      - name: Set up MSVC
+        if: matrix.cc == 'cl'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
+          call "%VS%\VC\Auxiliary\Build\vcvars64.bat"
+          for %%v in (PATH INCLUDE LIB LIBPATH) do call echo %%v=%%%%v%%>> "%GITHUB_ENV%"
+
       # CMake 4 rejects PlatformFolders 4.2.0 (libraries/paths) without the policy
       # setting. PlatformFolders 4.3.0 no longer needs it. The quotes stop PowerShell
       # from splitting the argument at the dot.
-      # NanoVG has no tests, but this checks that it compiles. The C flag gives every
-      # compiler an error that GCC 14 and later have by default.
+      # The extra libraries have no tests, but this checks that they compile. Some of them
+      # are only for Windows, so only the Windows jobs build the whole list. The C flag gives
+      # every compiler an error that GCC 14 and later have by default.
       - name: Configure
         run: >
           cmake -S tests -B tests/build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-          -DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg
-          -DCMAKE_C_FLAGS=-Werror=implicit-function-declaration
+          "-DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg${{ runner.os == 'Windows' && env.WINDOWS_LIBRARIES || '' }}"
+          -DCMAKE_C_FLAGS=${{ matrix.cflags || '-Werror=implicit-function-declaration' }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
 

@@ -61,11 +61,9 @@ endif()
 # Bundle MinGW runtime DLLs so packaged executables run on machines
 # without a MinGW toolchain installed.
 if(MINGW)
-  get_filename_component(_mssm_mingw_bin_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
-
   foreach(_mssm_runtime_dll IN LISTS MSSM_MINGW_RUNTIME_DLL_NAMES)
-    set(_mssm_runtime_dll_path "${_mssm_mingw_bin_dir}/${_mssm_runtime_dll}")
-    if(EXISTS "${_mssm_runtime_dll_path}")
+    mssm_find_mingw_runtime_dll(_mssm_runtime_dll_path "${_mssm_runtime_dll}")
+    if(_mssm_runtime_dll_path)
       install(
         FILES "${_mssm_runtime_dll_path}"
         DESTINATION ${CMAKE_INSTALL_BINDIR}

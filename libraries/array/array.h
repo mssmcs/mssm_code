@@ -10,6 +10,7 @@
 #include <vector>
 #include <iterator>
 #include <sstream>
+#include <stdexcept>
 
 namespace mssm {
 
@@ -449,9 +450,7 @@ std::string array_to_string(const mssm::Array<T>& arr) {
     return result;
 }
 
-// Use the appropriate formatter based on whether C++23 print is available
-#if MSSM_HAS_CPP23_PRINT
-// C++23 formatter
+// For std::format, print and println
 template <typename T>
 struct std::formatter<mssm::Array<T>> : std::formatter<std::string> {
     template <typename FormatContext>
@@ -459,19 +458,5 @@ struct std::formatter<mssm::Array<T>> : std::formatter<std::string> {
         return std::formatter<std::string>::format(array_to_string(arr), ctx);
     }
 };
-#else
-// fmt formatter
-template <typename T>
-struct fmt::formatter<mssm::Array<T>> {
-    constexpr auto parse(fmt::format_parse_context& ctx) -> decltype(ctx.begin()) {
-        return ctx.begin();
-    }
-
-    template <typename FormatContext>
-    auto format(const mssm::Array<T>& arr, FormatContext& ctx) const {
-        return fmt::format_to(ctx.out(), "{}", array_to_string(arr));
-    }
-};
-#endif
 
 #endif // MSSM_ARRAY_H

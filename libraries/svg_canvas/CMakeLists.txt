@@ -25,7 +25,7 @@ set(NAME "svg_canvas")
 
 add_library(${NAME} STATIC
 svg.hpp
-svgcanvas.h
+SVGCanvas.h
 svgcanvas.cpp
 )
 
