@@ -62,14 +62,12 @@ public:
                                                  mssm::Color *pixels,
                                                  bool cachePixels) override;
     void saveImg(std::shared_ptr<mssm::ImageInternal> img, std::string filename) override;
-    void queueForDestruction(std::shared_ptr<mssm::ImageInternal> img) override;
 
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh) override;
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const mssm::Image& texture) override;
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const mssm::Image& texture) override;
 
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override;
-    void queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh) override;
 };
 
 template <typename WINDOW, typename CANVAS> requires SupportsVulkanWindow<WINDOW> && IsCanvas<CANVAS>
@@ -178,18 +176,6 @@ template <typename WINDOW, typename CANVAS> requires SupportsVulkanWindow<WINDOW
 std::shared_ptr<StaticMeshInternal> VulkanGraphicsWindow<WINDOW, CANVAS>::loadMesh(const std::string& filepath)
 {
     return renderManager->loadMesh(filepath);
-}
-
-template <typename WINDOW, typename CANVAS> requires SupportsVulkanWindow<WINDOW> && IsCanvas<CANVAS>
-void VulkanGraphicsWindow<WINDOW, CANVAS>::queueForDestruction(std::shared_ptr<StaticMeshInternal> mesh)
-{
-    renderManager->queueForDestruction(mesh);
-}
-
-template <typename WINDOW, typename CANVAS> requires SupportsVulkanWindow<WINDOW> && IsCanvas<CANVAS>
-void VulkanGraphicsWindow<WINDOW, CANVAS>::queueForDestruction(std::shared_ptr<mssm::ImageInternal> img)
-{
-    renderManager->queueForDestruction(img);
 }
 
 template <typename WINDOW, typename CANVAS> requires SupportsVulkanWindow<WINDOW> && IsCanvas<CANVAS>

@@ -3,6 +3,7 @@
 
 #include <deque>
 #include <functional>
+#include <memory>
 #include <sstream>
 #include <string>
 #include "paths.h"
@@ -63,7 +64,7 @@ template <typename WINDOW, typename CANVAS>
 class GraphicsBase : public SoundHost, public mssm::EvtSourceWrapper
 {
 protected:
-    GraphicsBackendBase<WINDOW, CANVAS> *backend{};
+    std::unique_ptr<GraphicsBackendBase<WINDOW, CANVAS>> backend; // owns the window and the canvas
     WINDOW *window{};
     CANVAS *canvas{};
 public:
@@ -145,7 +146,7 @@ mssm::GraphicsBase<WINDOW, CANVAS>::GraphicsBase(std::string title,
                                                  std::function<GraphicsBackendBase<WINDOW, CANVAS>*(std::string title, int width, int height)> loadGraphicsBackend)
     : mssm::EvtSourceWrapper{{}}
 {
-    backend = loadGraphicsBackend(title, width, height);
+    backend.reset(loadGraphicsBackend(title, width, height));
     canvas = backend->getCanvas1();
     window = backend->getWindow1();
     eventSource = backend->eventSource();

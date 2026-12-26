@@ -180,6 +180,17 @@ void VulkImage::loadBufferIntoImage(VulkCommandPool& commandPool, VulkImageBuffe
     transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
+void VulkImage::uploadBuffer(VulkCommandPool& commandPool)
+{
+    if (!stagingBuffer.isHandleValid()) {
+        throw std::runtime_error("staging buffer not initialized");
+    }
+
+    transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    copyBufferToImage(commandPool, stagingBuffer, handle, width(), height());
+    transitionImageLayout(commandPool, handle, format, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+
 void copyBuffer(VulkCommandPool& commandPool, VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size)
 {
     VulkCommandBuffer::oneTimeCommmand(commandPool, [srcBuffer, dstBuffer, size](VulkDevice& device, VkCommandBuffer cmdBuffer) {

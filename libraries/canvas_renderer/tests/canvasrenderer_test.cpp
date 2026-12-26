@@ -30,7 +30,6 @@ public:
     std::shared_ptr<ImageInternal> createImg(int, int, Color, bool) override { return nullptr; }
     std::shared_ptr<ImageInternal> initImg(int, int, Color*, bool) override { return nullptr; }
     void saveImg(std::shared_ptr<ImageInternal>, std::string) override {}
-    void queueForDestruction(std::shared_ptr<ImageInternal>) override {}
 };
 
 } // namespace

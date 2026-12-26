@@ -30,7 +30,6 @@ public:
                                            Color *pixels,
                                            bool cachePixels) override;
     void saveImg(std::shared_ptr<mssm::ImageInternal> img, std::string filename) override;
-    void queueForDestruction(std::shared_ptr<mssm::ImageInternal> img) override;
 };
 
 } // mssm

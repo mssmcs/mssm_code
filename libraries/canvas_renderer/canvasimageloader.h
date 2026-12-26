@@ -16,7 +16,7 @@ private:
     CanvasBackend& backend;
 
 public:
-    // The back end must outlive the loader and all of its images
+    // The back end must outlive the loader. Images can outlive both, but then they are empty.
     explicit CanvasImageLoader(CanvasBackend& backend) : backend{backend} {}
 
     // cachePixels keeps a copy of the pixels, which an image needs so you can read, change
@@ -30,9 +30,6 @@ public:
 
     // Writes a PNG file
     void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) override;
-
-    // Nothing to do, because CanvasRenderer keeps the images it draws until they are on screen
-    void queueForDestruction(std::shared_ptr<ImageInternal> /*img*/) override {}
 };
 
 } // namespace mssm

@@ -104,7 +104,8 @@ public:
     VulkDescSet createDescripterSet(VulkDescSetLayout& layout, uint32_t maxFramesInFlight);
 
 public:
-    void initialize(std::list<VulkDescSetLayout>& layouts, uint32_t maxFramesInFlight);
+    // Has room for one VulkDescSet of each layout
+    void initialize(const std::vector<VulkDescSetLayout*>& layouts, uint32_t maxFramesInFlight);
 };
 
 class VulkDescUpdate {
@@ -118,6 +119,7 @@ class VulkDescUpdate {
 public:
     VulkDescUpdate(VkDescriptorSet descriptorSet, uint32_t binding, VkDescriptorType descriptorType, uint32_t descriptorCount)
          : descriptorSet{descriptorSet}, binding{binding}, descriptorType{descriptorType}, descriptorCount{descriptorCount} {}
+    virtual ~VulkDescUpdate() = default;
     virtual void populate(VkWriteDescriptorSet& ds);
 };
 
@@ -211,6 +213,7 @@ public:
     VulkPipelineDescriptorSets() {}
     VulkPipelineDescriptorSets(VulkPipelineLayout& layout) : layout{&layout} {}
     void addDescSet(VulkDescSet& descSet) { descSets.push_back(&descSet); }
+    void replaceDescSet(size_t index, VulkDescSet& descSet) { descSets.at(index) = &descSet; }
     size_t size() const { return descSets.size(); }
     VkDescriptorSet* data(uint32_t frameInFlight);
 };
@@ -221,9 +224,11 @@ public:
     uint32_t maxFramesInFlight{};
 private:
     VulkDescriptorPool descPool;
+    std::list<VulkDescriptorPool> extraPools;
 public:
     VulkDescriptorSetManager(uint32_t maxFramesInFlight) : maxFramesInFlight{maxFramesInFlight} {}
-    VulkDescSet createDescSet(VulkDescSetLayout& layout);
+    VulkDescSet createDescSet(VulkDescSetLayout& layout);      // once for each layout
+    VulkDescSet createExtraDescSet(VulkDescSetLayout& layout); // any number of times
     VulkDescSetLayoutBuilder addLayout();
 };
 

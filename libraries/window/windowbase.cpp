@@ -22,7 +22,6 @@ CoreWindow::CoreWindow(string title, int width, int height)
 
 CoreWindow::~CoreWindow()
 {
-    std::cerr << "Destroying core window" << std::endl;
 }
 
 

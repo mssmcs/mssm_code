@@ -5,6 +5,8 @@
 #undef max
 #undef min
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 
 
 
@@ -96,7 +98,7 @@ std::shared_ptr<mssm::ImageInternal> NanovgWindow::loadImg(std::string filename,
         int w;
         int h;
         nvgImageSize(vg, idx, &w, &h);
-        return std::make_shared<ImageInternalVG>(vg, idx, w, h, reinterpret_cast<Color*>(cachedImage));
+        return std::make_shared<ImageInternalVG>(context, idx, w, h, reinterpret_cast<Color*>(cachedImage));
     }
     else {
         throw std::runtime_error("failed to load texture image!");
@@ -120,7 +122,7 @@ std::shared_ptr<ImageInternal> NanovgWindow::createImg(int width,
 
     int idx = nvgCreateImageRGBA(vg, width, height, NVG_IMAGE_NEAREST, reinterpret_cast<const unsigned char*>(pixels));
 
-    auto img = std::make_shared<ImageInternalVG>(vg, idx, width, height, cachePixels ? pixels : nullptr);
+    auto img = std::make_shared<ImageInternalVG>(context, idx, width, height, cachePixels ? pixels : nullptr);
 
     if (!cachePixels) {
         free(pixels);
@@ -136,27 +138,25 @@ std::shared_ptr<ImageInternal> NanovgWindow::initImg(int width,
 {
     int idx = nvgCreateImageRGBA(vg, width, height, NVG_IMAGE_NEAREST, reinterpret_cast<const unsigned char*>(pixels));
 
-    auto img = std::make_shared<ImageInternalVG>(vg, idx, width, height, cachePixels ? pixels : nullptr);
-
-    if (!cachePixels) {
-        delete [] pixels;
+    Color* cached = nullptr;
+    if (cachePixels) {
+        size_t numBytes = static_cast<size_t>(width) * height * sizeof(Color);
+        cached = static_cast<Color*>(malloc(numBytes));
+        memcpy(cached, pixels, numBytes);
     }
+    delete [] pixels;
 
-    return img;
+    return std::make_shared<ImageInternalVG>(context, idx, width, height, cached);
 }
 
 void NanovgWindow::saveImg(std::shared_ptr<mssm::ImageInternal> img, std::string filename)
 {
+    if (!img || !img->getPixels()) {
+        throw std::runtime_error("To save an image, create it with cachePixels set to true");
+    }
     stbi_write_png(filename.c_str(), img->width(), img->height(), 4, img->getPixels(), 4*img->width());
 }
 
-
-void NanovgWindow::queueForDestruction(std::shared_ptr<mssm::ImageInternal> img)
-{
-  //  std::cout << "Not implemented NanovgWindow::queueForDestruction" << std::endl;
-    // TODO: what should we do here
-//    throw std::logic_error("Not implemented NanovgWindow::queueForDestruction");
-}
 
 void NanovgWindow::polygonPattern(const std::vector<Vec2d> &points, mssm::Color c, mssm::Color f)
 {
@@ -185,8 +185,8 @@ void NanovgWindow::setBackground(mssm::Color c)
 
 }
 
-ImageInternalVG::ImageInternalVG(NVGcontext* vg, int idx, int width, int height, Color *cached)
-    : vg{vg}, vgImageIdx{idx}
+ImageInternalVG::ImageInternalVG(const std::shared_ptr<NVGcontext>& context, int idx, int width, int height, Color *cached)
+    : weakContext{context}, vgImageIdx{idx}
 {
     w = width;
     h = height;
@@ -195,8 +195,8 @@ ImageInternalVG::ImageInternalVG(NVGcontext* vg, int idx, int width, int height,
 
 ImageInternalVG::~ImageInternalVG()
 {
-    if (vgImageIdx) {
-        nvgDeleteImage(vg, vgImageIdx);
+    if (auto vg = weakContext.lock(); vg && vgImageIdx) {
+        nvgDeleteImage(vg.get(), vgImageIdx);
     }
     freeCachedPixels();
 }
@@ -214,7 +214,9 @@ void ImageInternalVG::updatePixels()
     if (!pixels) {
         throw std::logic_error("Cannot updatePixels unless image pixels are cached!");
     }
-    nvgUpdateImage(vg, vgImageIdx, reinterpret_cast<const unsigned char*>(pixels));
+    if (auto vg = weakContext.lock()) {
+        nvgUpdateImage(vg.get(), vgImageIdx, reinterpret_cast<const unsigned char*>(pixels));
+    }
 }
 
 NanovgWindow::NanovgWindow(std::string title, int width, int height)
@@ -225,8 +227,14 @@ NanovgWindow::NanovgWindow(std::string title, int width, int height)
 
 NanovgWindow::~NanovgWindow()
 {
+    // OpenGL deletes from the current window, which can be another one
+    GLFWwindow* current = glfwGetCurrentContext();
+    if (getWindow()) {
+        glfwMakeContextCurrent(getWindow());
+    }
     keepImages.clear();
-    nvgDeleteGL3(vg);
+    context.reset();
+    glfwMakeContextCurrent(current);
 #ifdef INCLUDE_SOUND
     soundPlayer.deinit();
 #endif
@@ -317,6 +325,7 @@ void NanovgWindow::configure()
         printf("Could not init nanovg.\n");
         return;
     }
+    context.reset(vg, nvgDeleteGL3);
 
     fonts.load([this](const std::string& name, const std::string& path) {
         return nvgCreateFont(vg, name.c_str(), path.c_str());

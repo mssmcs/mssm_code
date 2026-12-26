@@ -117,14 +117,15 @@ void VulkCanvas::initializePipelines()
         .addStorageBufferBinding()
         .build(device, descSetManager, bindingOffset, DescriptorBindingFrequency::PerFrame);
 
-    descSet1 = descSetLayout1->createDescSet();
     descSet2 = descSetLayout2->createDescSet();
     descSet3 = descSetLayout3->createDescSet();
 
     pipelineLayout.initialize<PushConstant>({descSetLayout1, descSetLayout2, descSetLayout3});
 
     pipelineDS = VulkPipelineDescriptorSets(pipelineLayout);
-    pipelineDS.addDescSet(descSet1);
+    addImageSet();
+    imageSet = imageSets.begin();
+    pipelineDS.addDescSet(imageSet->descSet);
     pipelineDS.addDescSet(descSet2);
     pipelineDS.addDescSet(descSet3);
 
@@ -237,13 +238,6 @@ void VulkCanvas::initializePipelines()
         "font.frag.glsl.spv",
         pipelineLayout,
         vBuff2dUV, false);
-
-    for (int i = 0; i < renderManager.getNumFramesInFlight(); i++) {
-        VulkDescSetUpdates updates(*descSetLayout1, descSet1.handle(i));
-        updates.addBufferUpdate(0, uniformBuffer->buffer(i));
-        updates.addImageUpdate(1, renderManager.imageViews(), imageSamplers(), maxNumTextures);
-        updates.apply();
-    }
 
     std::cerr << "Done Creating pipelines" << std::endl;
 
@@ -389,17 +383,9 @@ void VulkCanvas::beginPaint()
 {
     VulkCanvasBase::beginPaint();  // must be first thing
 
-    if (renderManager.getImagesDirty()) {
-        auto views = renderManager.imageViews();
-        renderManager.waitForIdle(); // the frame before this one could still be using them
-        for (int i = 0; i < renderManager.getNumFramesInFlight(); i++) {
-            VulkDescSetUpdates updates(*descSetLayout1, descSet1.handle(i));
-            updates.addBufferUpdate(0, uniformBuffer->buffer(i));
-            updates.addImageUpdate(1, views, imageSamplers(), maxNumTextures);
-            updates.apply();
-        }
-        renderManager.clearImagesDirty();
-    }
+    // The GPU is done with this flight's last frame, so its sets can change again
+    imageSet = imageSets.begin();
+    fillImageSet();
 
     VulkDescSetUpdates updates2(*descSetLayout2, descSet2.handle(renderManager.flightNumber()));
     updates2.addImageUpdate(2, { fontAtlas->imageView() }, { textureSampler }, 1);
@@ -413,6 +399,40 @@ void VulkCanvas::beginPaint()
     resetViewport();
 
     dc->commandBuffer->bindIndexBuffer(iBuff->buffer(), 0);
+}
+
+void VulkCanvas::addImageSet()
+{
+    auto& added = imageSets.emplace_back();
+    added.descSet = descSetManager.createExtraDescSet(*descSetLayout1);
+    added.versions.resize(renderManager.getNumFramesInFlight());
+}
+
+void VulkCanvas::fillImageSet()
+{
+    auto  flight = renderManager.flightNumber();
+    auto& version = imageSet->versions[flight];
+    if (version != renderManager.getImagesVersion()) {
+        VulkDescSetUpdates updates(*descSetLayout1, imageSet->descSet.handle(flight));
+        updates.addBufferUpdate(0, uniformBuffer->buffer(flight));
+        updates.addImageUpdate(1, renderManager.imageViews(), imageSamplers(), maxNumTextures);
+        updates.apply();
+        version = renderManager.getImagesVersion();
+    }
+    pipelineDS.replaceDescSet(0, imageSet->descSet);
+}
+
+void VulkCanvas::useNewestImages()
+{
+    if (imageSet->versions[renderManager.flightNumber()] == renderManager.getImagesVersion()) {
+        return;
+    }
+    if (std::next(imageSet) == imageSets.end()) {
+        addImageSet();
+    }
+    ++imageSet;
+    fillImageSet();
+    dc->currPipeline = nullptr; // so that the next shape binds the new set
 }
 
 void VulkCanvas::prepareBoneBuffer(int flight)
@@ -604,6 +624,7 @@ void VulkCanvas::drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, con
     look.tint.setRealArrayRGBA(meshConstant.tint);
 
     if (const mssm::Image* texture = mesh.internal->getTexture()) {
+        useNewestImages();
         meshConstant.textureId = texture->textureIndex();
     }
 
@@ -708,6 +729,7 @@ static mssm::Color withAlpha(double alpha)
 
 void VulkCanvas::image(Vec2d pos, const mssm::Image &img, double alpha)
 {
+    useNewestImages();
     vTexturedRect->ensureSpace(1);
     auto idx = vTexturedRect->push(pos, static_cast<double>(img.width()), static_cast<double>(img.height()), withAlpha(alpha), img.textureIndex()); // img.width(), img.height(), WHITE, WHITE);
     dc->cmdBindPipeline(this->plTexturedRect, pipelineDS);
@@ -716,6 +738,7 @@ void VulkCanvas::image(Vec2d pos, const mssm::Image &img, double alpha)
 
 void VulkCanvas::image(Vec2d pos, const mssm::Image &img, Vec2d src, int srcw, int srch, double alpha)
 {
+    useNewestImages();
     vTexturedRectUV->ensureSpace(1);
     Vec2f fPos(pos);
     Vec2f fSize(srcw, srch);
@@ -730,6 +753,7 @@ void VulkCanvas::image(Vec2d pos, const mssm::Image &img, Vec2d src, int srcw, i
 
 void VulkCanvas::image(Vec2d pos, double w, double h, const mssm::Image &img, double alpha)
 {
+    useNewestImages();
     vTexturedRect->ensureSpace(1);
     auto idx = vTexturedRect->push(pos, w, h, withAlpha(alpha), img.textureIndex()); // img.width(), img.height(), WHITE, WHITE);
     dc->cmdBindPipeline(this->plTexturedRect, pipelineDS);
@@ -738,6 +762,7 @@ void VulkCanvas::image(Vec2d pos, double w, double h, const mssm::Image &img, do
 
 void VulkCanvas::image(Vec2d pos, double w, double h, const mssm::Image &img, Vec2d src, int srcw, int srch, double alpha)
 {
+    useNewestImages();
     vTexturedRectUV->ensureSpace(1);
     Vec2f fPos(pos);
     Vec2f fSize(w, h);
