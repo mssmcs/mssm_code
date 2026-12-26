@@ -1,5 +1,7 @@
 # mssm_code
 
+**Students:** start with the [student guide](docs/guide/README.md). It has short pages with code to copy, from the first project to 3D games.
+
 ## Build
 
 mssm_code uses **project bundles** — top-level folders you open as one CMake project:

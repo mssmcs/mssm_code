@@ -1,0 +1,114 @@
+# Widgets
+
+Widgets are buttons, sliders, check boxes and text boxes. They're handy for trying out numbers while your game runs, such as how fast something should be.
+
+In your project's `CMakeLists.txt`, add `layout` to the `set(LIBRARIES ...)` line:
+
+```cmake
+set(LIBRARIES mssm_graphics_nanovg layout)
+```
+
+## A ball that you can change
+
+```cpp
+#include "graphics.h"
+#include "widgets.h"
+
+#include <string>
+
+using namespace std;
+using namespace mssm;
+
+int main()
+{
+    Graphics g("Widgets", 800, 600);
+
+    double speed = 200;
+    int    size = 60;
+    bool   filled = true;
+    string name = "Bouncy";
+    int    bounces = 0;
+
+    Widgets ui(g, Corner::topLeft, VStack{
+        Label{"Bounces", &bounces},
+        Slider{"Speed", &speed, 0, 1000},
+        Slider{"Size", &size, 10, 200},
+        CheckBox{"Filled", &filled},
+        TextBox{"Name", &name},
+        Button{"Start over", [&] { bounces = 0; }},
+    });
+
+    double x = 500;
+    double direction = 1; // 1 is right, and -1 is left
+
+    while (g.draw()) {
+        x += direction * speed * g.elapsedSeconds();
+        if (x > g.width() - size / 2.0 && direction > 0) {
+            direction = -1;
+            bounces++;
+        }
+        if (x < 250 + size / 2.0 && direction < 0) {
+            direction = 1;
+            bounces++;
+        }
+
+        g.line({250, 0}, {250, g.height()}, GREY);
+        g.ellipse({x, 300}, size, size, YELLOW, filled ? ORANGE : TRANSPARENT);
+        g.text({x, 290.0 - size / 2.0}, 24, name, WHITE, HAlign::center);
+
+        ui.draw(); // last, so that it's on top
+    }
+
+    return 0;
+}
+```
+
+![Widgets on the left, and a ball that bounces on the right](images/widgets.png)
+
+What to know about it:
+
+- **Each widget is tied to a variable.** The `&` gives it the variable itself instead of a copy. When you move the slider, `speed` changes. When your program changes `speed`, the slider moves.
+- **Make the variables before `ui`,** in the same function, so that they last as long as it does.
+- **Make `ui` once, before the loop.** Call `ui.draw()` once in every frame, after you draw the game.
+
+## The widgets
+
+| Widget | Variable | What it does |
+|--------|----------|--------------|
+| `Label{"Score", &score}` | A number, `bool` or `string` | Shows it |
+| `Label{"Press space to jump"}` | None | Shows the text |
+| `Slider{"Speed", &speed, 0, 10}` | `int` or `double` | Changes it, here from 0 to 10 |
+| `CheckBox{"Sound", &sound}` | `bool` | Turns it on or off |
+| `TextBox{"Name", &name}` | `string` | The player can type in it |
+| `Button{"Restart", [&] { score = 0; }}` | None | Runs the code between the `{ }` when it's clicked |
+
+`VStack` puts them above each other, and `HStack` puts them side by side. One can go inside the other:
+
+```cpp
+Widgets ui(g, Corner::bottomRight, VStack{
+    Label{"Lives", &lives},
+    HStack{
+        Button{"Fewer", [&] { lives--; }},
+        Button{"More", [&] { lives++; }},
+    },
+});
+```
+
+The corners are `topLeft`, `topRight`, `bottomLeft` and `bottomRight`.
+
+## Clicks that aren't for the game
+
+A click on a button is still a click in your game, and typing a name still presses keys. Ask `ui` first:
+
+```cpp
+if (g.onMousePress(MouseButton::Left) && !ui.usesMouse()) {
+    // the click is for the game
+}
+if (g.onKeyPress(Key::Space) && !ui.usesKeyboard()) {
+    // the player isn't typing in a text box
+}
+```
+
+See `widgets_example` in the examples for a small game with widgets.
+
+Next: [3D games](3d-games.md)
