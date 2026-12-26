@@ -171,3 +171,7 @@ Exact exe paths depend on kit; use the link line from the build log if the kit f
 - [`docs/BUNDLES.md`](../docs/BUNDLES.md) — bundle model
 - [`tests/README.md`](../tests/README.md) — tests bundle entry point
 - Root [`README.md`](../README.md) — short overview and links
+
+## Drawing tests for back ends
+
+`canvas_renderer/tests/canvasbackend2d_test.cpp` and `canvasbackend3d_test.cpp` draw to a picture without a window and check its pixels. Every back end that implements `CanvasBackend` can run them. To add one, implement `createOffscreenCanvas` (see `canvasbackendtest.h`) in its test program and call `mssm_add_canvas_backend_tests`, as in `mssm_webgpu/tests`.
