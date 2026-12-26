@@ -33,6 +33,34 @@ std::vector<Vec2d> withoutRepeats(std::span<const Vec2d> points, bool closed)
     return result;
 }
 
+// Whether every corner turns the same way, and the points only go around once.
+// The points must not repeat the one before.
+bool isConvex(std::span<const Vec2d> points)
+{
+    bool   turnsLeft = false;
+    bool   turnsRight = false;
+    int    numFlips = 0; // how often the direction changes between left and right
+    double lastX = 0;
+    for (size_t i = 0; i < points.size(); i++) {
+        Vec2d corner = points[(i + 1) % points.size()];
+        Vec2d in = corner - points[i];
+        Vec2d out = points[(i + 2) % points.size()] - corner;
+        double turn = in.x * out.y - in.y * out.x;
+        turnsLeft = turnsLeft || turn < 0;
+        turnsRight = turnsRight || turn > 0;
+        if (turn == 0 && in.x * out.x + in.y * out.y < 0) {
+            return false; // goes straight back
+        }
+        if (in.x != 0) {
+            numFlips += in.x * lastX < 0 ? 1 : 0;
+            lastX = in.x;
+        }
+    }
+    // A star that crosses itself also turns only one way, but goes around more than once.
+    // Going around once flips twice, and one of those can be between the last side and the first.
+    return turnsLeft != turnsRight && numFlips <= 2;
+}
+
 std::vector<Vec2d> shifted(std::span<const Vec2d> points)
 {
     std::vector<Vec2d> result(points.begin(), points.end());
@@ -134,6 +162,16 @@ void CanvasRenderer::fillPolygon(std::span<const Vec2d> points, Color c)
     }
     auto corners = withoutRepeats(points, true);
     if (corners.size() < 3 || !startTriangles(NoTexture)) {
+        return;
+    }
+
+    if (isConvex(corners)) {
+        // Every triangle can start at the same corner, which is much faster to work out
+        for (size_t i = 2; i < corners.size(); i++) {
+            addVertex(corners[0], c);
+            addVertex(corners[i - 1], c);
+            addVertex(corners[i], c);
+        }
         return;
     }
 

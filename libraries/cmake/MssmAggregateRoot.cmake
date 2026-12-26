@@ -128,11 +128,32 @@ resolve_library_dependencies("${ALL_LIBRARIES}" ALL_LIBRARIES)
 
 message(STATUS "All libraries: ${ALL_LIBRARIES}")
 
+# Without optimization, the libraries are several times slower, and most programs are built with
+# Debug. The programs themselves aren't optimized, so stepping through them still works.
+option(MSSM_OPTIMIZE_LIBRARIES "Optimize the libraries in Debug builds too. Turn it off to debug a library" ON)
+
+set(MSSM_APP_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+set(MSSM_APP_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+if(MSSM_OPTIMIZE_LIBRARIES AND NOT MSSM_ENABLE_SANITIZERS)
+    foreach(flags CMAKE_C_FLAGS_DEBUG CMAKE_CXX_FLAGS_DEBUG)
+        if(MSVC)
+            # MSVC can't combine these with /O2
+            string(REGEX REPLACE "[/-](Od|Ob0|RTC[1csu]+)" "" ${flags} "${${flags}}")
+            string(APPEND ${flags} " /O2")
+        else()
+            string(APPEND ${flags} " -O2")
+        endif()
+    endforeach()
+endif()
+
 foreach(LIBRARY ${ALL_LIBRARIES})
     string(STRIP "${LIBRARY}" LIBRARY)
     message(STATUS "Library: ${LIBRARY} at ${LIBRARY_ABSOLUTE_PATH}/${LIBRARY}")
     add_subdirectory("${LIBRARY_ABSOLUTE_PATH}/${LIBRARY}" local_library/${LIBRARY})
 endforeach()
+
+set(CMAKE_C_FLAGS_DEBUG "${MSSM_APP_C_FLAGS_DEBUG}")
+set(CMAKE_CXX_FLAGS_DEBUG "${MSSM_APP_CXX_FLAGS_DEBUG}")
 
 message(STATUS "Done loading libraries")
 

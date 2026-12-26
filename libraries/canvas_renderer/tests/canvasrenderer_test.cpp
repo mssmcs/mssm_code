@@ -150,6 +150,44 @@ TEST_F(CanvasRendererTest, FillsPolygonWithADent)
     EXPECT_EQ(backend.at(27, 7), BLACK);
 }
 
+TEST_F(CanvasRendererTest, FillsConvexPolygonsOnce)
+{
+    // Half transparent, so a pixel that is filled twice has a different color. The second one
+    // goes the other way around, and has a point in the middle of a side.
+    const Color fill(255, 0, 0, 128);
+    canvas->polygon({{2, 2}, {12, 2}, {16, 8}, {12, 14}, {2, 14}}, TRANSPARENT, fill);
+    canvas->polygon({{20, 2}, {20, 14}, {30, 14}, {30, 8}, {30, 2}}, TRANSPARENT, fill);
+    canvas->endFrame();
+    EXPECT_EQ(backend.frame.vertices.size(), 2 * 3 * 3);
+    EXPECT_NEAR(backend.numDrawn(), 144 + 120, 3);
+    for (int y = 3; y < 13; y++) {
+        for (int x : {3, 5, 7, 9, 11, 21, 23, 25, 27, 29}) {
+            EXPECT_EQ(backend.at(x, y), backend.at(3, 3)) << x << ", " << y;
+        }
+    }
+}
+
+TEST_F(CanvasRendererTest, FillsALargeEllipseOnce)
+{
+    canvas->ellipse({20, 15}, 38, 28, TRANSPARENT, Color(255, 0, 0, 128));
+    canvas->endFrame();
+    for (int y = 6; y < 24; y++) {
+        for (int x = 10; x < 30; x++) {
+            EXPECT_EQ(backend.at(x, y), backend.at(20, 15)) << x << ", " << y;
+        }
+    }
+}
+
+TEST_F(CanvasRendererTest, FillsAnArrowWithADent)
+{
+    // Only one corner turns the other way
+    canvas->polygon({{5, 5}, {25, 15}, {5, 25}, {15, 15}}, TRANSPARENT, RED);
+    canvas->endFrame();
+    EXPECT_NEAR(backend.numDrawn(), 100, 10);
+    EXPECT_EQ(backend.at(8, 15), BLACK);
+    EXPECT_EQ(backend.at(20, 15), RED);
+}
+
 TEST_F(CanvasRendererTest, PolygonMayRepeatItsFirstPoint)
 {
     canvas->polygon({{5, 5}, {15, 5}, {15, 5}, {15, 15}, {5, 15}, {5, 5}}, TRANSPARENT, RED);
