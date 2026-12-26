@@ -11,6 +11,7 @@ mssm_code uses **project bundles** — top-level folders you open as one CMake p
 | [`apps/`](apps/) | Student and course applications |
 | `examples/` | Teaching and library demos (separate repo, cloned here; see [`docs/BUNDLES.md`](docs/BUNDLES.md)) |
 | [`tests/`](tests/) | Library unit tests (`ctest`; no apps) |
+| [`benchmarks/`](benchmarks/) | Programs that measure how fast the libraries are |
 
 All bundles share [`libraries/cmake/MssmAggregateRoot.cmake`](libraries/cmake/MssmAggregateRoot.cmake). See [`docs/BUNDLES.md`](docs/BUNDLES.md).
 
@@ -87,6 +88,12 @@ Qt Creator normally uses kit-specific folders such as:
 So by default they do **not** step on each other.  
 To keep them isolated, use different build directories per workflow and avoid sharing
 the same `-BuildDir` with a Qt Creator build directory.
+
+### Debug builds
+
+In a Debug build, the libraries are optimized but the apps aren't. Programs run much faster that way, and you can still step through an app's code.
+
+Stepping into a library's code is harder, because the compiler rearranges it. **To debug a library**, turn that off: in Qt Creator, uncheck `MSSM_OPTIMIZE_LIBRARIES` under **Projects > Build > CMake** and run CMake again, or configure with `-DMSSM_OPTIMIZE_LIBRARIES=OFF`. Builds with sanitizers never optimize the libraries.
 
 ### Crash Diagnostics and Sanitizers
 

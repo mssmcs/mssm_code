@@ -9,6 +9,7 @@ A **bundle** is a top-level folder under `mssm_code` that you open as **one CMak
 | **apps** | [`apps/`](../apps/) | Student and course applications |
 | **examples** | `examples/` | Teaching and library demos (`layout_example`, …) |
 | **tests** | [`tests/`](../tests/) | Library unit tests only (no apps) |
+| **benchmarks** | [`benchmarks/`](../benchmarks/) | Programs that measure how fast the libraries are |
 
 Each bundle has its **own** build directory (for example `examples/build/Desktop_Qt_6_11_0_MinGW_64_bit-Debug`). Bundles do not share build trees.
 
@@ -21,6 +22,7 @@ The **`mssm_code` repo** ([`.gitignore`](../.gitignore)) uses opt-in at the root
 | `libraries/`, `assets/`, `shared/`, … | **`mssm_code`** | Core libraries and shared assets |
 | [`tests/`](../tests/) | **`mssm_code`** | In-repo CMake/`ctest` harness; test sources live under `libraries/<lib>/tests/` |
 | [`apps/`](../apps/) | **`mssm_code`** | Aggregator files and `new_app` scripts only; app subfolders are ignored by [`apps/.gitignore`](../apps/.gitignore) |
+| [`benchmarks/`](../benchmarks/) | **`mssm_code`** | How fast the libraries are; run by hand, not by `ctest` |
 | `examples/` | **[`mssmcs/mssm_examples`](https://github.com/mssmcs/mssm_examples)** | Clone into `mssm_code/examples/` |
 | `grading/` | **[`mssmcs/grading`](https://github.com/mssmcs/grading)** | Clone into `mssm_code/grading/` |
 
