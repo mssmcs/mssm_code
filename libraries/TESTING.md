@@ -37,7 +37,7 @@ endif()
 
 To compile a library that has no tests, add it to **`MSSM_EXTRA_LIBRARIES`** (default empty). The GitHub checks do this for `mssm_graphics_nanovg`.
 
-**`MSSM_TEST_RUN_APPS`** (default `OFF`) adds a test named `run_<app>` for each app or example with a window. It runs the program for 30 frames, and fails if the program crashes, stops with an error or takes longer than 2 minutes. The GitHub checks in `mssm_examples` use it on Windows, Linux and Mac. The program closes by itself because of the environment variable `MSSM_CLOSE_AFTER_FRAMES`, which works for every app that uses `libraries/window`.
+**`MSSM_TEST_RUN_APPS`** (default `OFF`) adds a test named `run_<app>` for each app or example with a window. It runs the program for 30 frames, and fails if the program crashes, stops with an error or takes longer than 2 minutes. The GitHub checks in `mssm_examples` use it on Windows, Linux and Mac. The program closes by itself because of the environment variable `MSSM_CLOSE_AFTER_FRAMES`, which works for every app that uses `libraries/window`. Each test has its graphics back end as a label, so `ctest -LE nanovg` leaves out the apps that use NanoVG.
 
 Test targets use **`mssm_add_gtest()`** from `MssmTest.cmake` (links `googletest_main`, runs `gtest_discover_tests`).
 

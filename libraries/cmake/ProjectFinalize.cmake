@@ -31,7 +31,11 @@ if(MSSM_TEST_RUN_APPS AND "window" IN_LIST LIBRARIES)
         COMMAND ${PROJECT_NAME}
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
     )
+    # The label lets ctest leave out a back end (ctest -LE nanovg) on a computer that can't show it
+    set(_mssm_back_end "${LIBRARIES}")
+    list(FILTER _mssm_back_end INCLUDE REGEX "^mssm_graphics_")
     set_tests_properties("run_${PROJECT_NAME}" PROPERTIES
+        LABELS "${_mssm_back_end}"
         ENVIRONMENT "MSSM_CLOSE_AFTER_FRAMES=30"
         FAIL_REGULAR_EXPRESSION "WebGPU error" # these are printed, but don't stop the app
         TIMEOUT 120
