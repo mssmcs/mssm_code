@@ -146,6 +146,7 @@ Library unit tests use **GoogleTest**, live under `libraries/<lib>/tests/`, and 
 - **Bundles and Qt workflow:** [`docs/BUNDLES.md`](docs/BUNDLES.md)
 - **Run all tests quickly:** open the [`tests/`](tests/) bundle, build, then `ctest --output-on-failure`
 - **While hacking an app:** configure `examples/` or `apps/` with `-DMSSM_BUILD_TESTS=ON`
+- **Check that every app starts:** add `-DMSSM_TEST_RUN_APPS=ON`, build, then `ctest -R run_ --output-on-failure`
 
 Reference implementation: `libraries/layout/tests/` (`layout_sizebound_tests`, `window_event_mask_tests` via `mssm_add_gtest` in [`libraries/cmake/MssmTest.cmake`](libraries/cmake/MssmTest.cmake)).
 

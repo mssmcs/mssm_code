@@ -1,5 +1,6 @@
 mssm_add_gtest(window_tests
     SOURCES
+        close_test.cpp
         gamepad_test.cpp
         mouse_test.cpp
         testwindow.h
