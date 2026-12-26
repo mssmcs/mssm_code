@@ -240,8 +240,9 @@ set_project_libraries() {
   tmp_file="$(mktemp)"
   local replaced=0
   while IFS= read -r line; do
-    if [[ "$replaced" -eq 0 && "$line" =~ ^[[:space:]]*set[[:space:]]*\([[:space:]]*LIBRARIES.*\)[[:space:]]*$ ]]; then
-      echo "$replacement" >> "$tmp_file"
+    if [[ "$replaced" -eq 0 && "$line" =~ ^[[:space:]]*set[[:space:]]*\([[:space:]]*LIBRARIES([[:space:]][^\)]*)?\)(.*)$ ]]; then
+      # What comes after the closing parenthesis, such as a comment, stays
+      echo "$replacement${BASH_REMATCH[2]}" >> "$tmp_file"
       replaced=1
     else
       echo "$line" >> "$tmp_file"
