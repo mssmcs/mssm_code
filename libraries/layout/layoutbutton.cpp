@@ -348,6 +348,15 @@ ButtonSet2::ButtonSet2(bool isRadio, std::function<void (int, bool)> onPress)
 
 }
 
+ButtonSet2::~ButtonSet2()
+{
+    for (auto& b : buttons) {
+        if (b.button->buttonSet2 == this) {
+            b.button->buttonSet2 = nullptr;
+        }
+    }
+}
+
 void ButtonSet2::setCallback(std::function<void (int, bool)> onPress)
 {
     this->onPress = onPress;

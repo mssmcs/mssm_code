@@ -21,6 +21,9 @@ private:
     std::function<void(int buttonId, bool checked)> onPress{};
 public:
     ButtonSet2(bool isRadio, std::function<void(int buttonId, bool checked)> onPress = {});
+    virtual ~ButtonSet2(); // the buttons can outlive their set
+    ButtonSet2(const ButtonSet2&) = delete;
+    ButtonSet2& operator=(const ButtonSet2&) = delete;
     void setCallback(std::function<void(int buttonId, bool checked)> onPress);
     LayoutButtonBase *add(LayoutButtonBase* button, double autoClickTime = 0.0);
     void remove(LayoutButtonBase* button);
@@ -45,6 +48,7 @@ protected:
     DrawMode mode{DrawMode::normal};
     bool checked{false};  // only valid if checkbox or radio
     ButtonSet2* buttonSet2;
+    friend class ButtonSet2;
 public:
     LayoutButtonBase(Private privateTag, LayoutContext* context, ButtonType buttonType = ButtonType::normal, ButtonSet2* buttonSet = nullptr, double autoPressHoverTime = 0.0);
     virtual ~LayoutButtonBase();
