@@ -28,7 +28,10 @@ endif()
 # Multi-config generators (VS, Ninja Multi-Config) place the executable under
 # RUNTIME_OUTPUT_DIRECTORY/<Config>/; single-config generators use RUNTIME_OUTPUT_DIRECTORY
 # as-is. Match assets to the same layout so findAsset sees them next to the exe.
-if(CMAKE_CONFIGURATION_TYPES)
+# CMAKE_CONFIGURATION_TYPES doesn't tell which one it is, because some libraries (OpenCV) set it
+# in the cache of every build.
+get_property(_MSSM_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if(_MSSM_MULTI_CONFIG)
     set(_MSSM_RUNTIME_CONFIG_SUBDIR "/$<CONFIG>")
 else()
     set(_MSSM_RUNTIME_CONFIG_SUBDIR "")
