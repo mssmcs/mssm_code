@@ -2,6 +2,8 @@
 // builds this with its own graphics.h.
 
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <optional>
@@ -9,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <vector>
 
 #include "graphics.h"
 #ifdef TEST_VULKAN
@@ -108,6 +111,12 @@ protected:
 
     void SetUp() override
     {
+#ifdef TEST_VULKAN
+        // Also throw an error if two frames use the same memory at once. The name depends on the
+        // version of the validation layers.
+        setenv("VK_LAYER_VALIDATE_SYNC", "1", 1);
+        setenv("VK_VALIDATION_VALIDATE_SYNC", "1", 1);
+#endif
         if (!glfwInit() || glfwGetPlatform() != GLFW_PLATFORM_X11) {
             GTEST_SKIP() << "no X11 screen";
         }
@@ -209,6 +218,21 @@ TEST_F(GraphicsWindowTest, SavingWithoutCachedPixelsSaysWhatWentWrong)
     EXPECT_THROW(Image(g).save(file), std::runtime_error);
 }
 
+TEST_F(GraphicsWindowTest, PolygonShowsAfterManyOtherShapes)
+{
+    // Vulkan starts with room for 1000 corners, and gets more when it runs out
+    Graphics g("test", 200, 200);
+    g.draw();
+    g.points(std::vector<Vec2d>(990, Vec2d{5, 5}), RED);
+    std::vector<Vec2d> corners;
+    for (int i = 0; i < 40; i++) {
+        corners.push_back({100 + 50 * std::cos(i * M_PI / 20), 100 + 50 * std::sin(i * M_PI / 20)});
+    }
+    g.polygon(corners, TRANSPARENT, GREEN);
+    g.draw();
+    EXPECT_TRUE(shows(g, 100, 100, GREEN));
+}
+
 TEST_F(GraphicsWindowTest, WindowClosesAndImagesCanOutliveIt)
 {
     int before = numWindows();
@@ -231,6 +255,31 @@ TEST_F(GraphicsWindowTest, WindowClosesAndImagesCanOutliveIt)
 }
 
 #ifdef TEST_VULKAN
+
+TEST_F(GraphicsWindowTest, AllPointsShowWhenTheyNeedMoreRoom)
+{
+    Graphics g("test", 200, 200);
+    g.draw();
+    g.points(std::vector<Vec2d>(500, Vec2d{5, 5}), RED);
+    // The first 400 are in one place, and the rest in another
+    std::vector<Vec2d> points(800, Vec2d{5, 5});
+    for (int i = 0; i < 400; i++) {
+        points[i] = {90 + i % 20, 90 + i / 20};
+    }
+    g.points(points, GREEN);
+    g.draw();
+    EXPECT_TRUE(shows(g, 100, 100, GREEN));
+}
+
+TEST_F(GraphicsWindowTest, FramesDoNotShareTheDepthBufferAtTheSameTime)
+{
+    // The validation layers throw an error if they do
+    Graphics3d g("test", 200, 200);
+    for (int i = 0; i < 6; i++) {
+        ASSERT_TRUE(g.draw());
+        g.polygon3d({{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}, TRANSPARENT, GREEN);
+    }
+}
 
 // Without this, what a derived class allocates in every frame isn't freed
 static_assert(std::has_virtual_destructor_v<VulkDescUpdate>);

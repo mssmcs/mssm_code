@@ -930,6 +930,8 @@ void VulkCanvas::t_polygon(T points, mssm::Color border, mssm::Color fill)
 {
     int numV = end(points) - begin(points);
 
+    vBuff2d->ensureSpace(numV); // can start a new buffer, so it comes before nextVertIdx
+
     int idx = 0;
     int vIndex = vBuff2d->nextVertIdx();
     TPPLPoly poly;
@@ -950,7 +952,6 @@ void VulkCanvas::t_polygon(T points, mssm::Color border, mssm::Color fill)
     auto numTriIndices = list.size()*3;
 
     iBuff->ensureSpace(numTriIndices);
-    vBuff2d->ensureSpace(numV);
 
     for (auto &p : points) {
         vBuff2d->push(Vec2d{p.x, p.y}, fill);
@@ -980,9 +981,9 @@ template<typename T>
 void VulkCanvas::t_points(T points, mssm::Color color)
 {
     auto numV = end(points) - begin(points);
-    auto startIdx = vBuff2d->nextVertIdx();
 
-    vBuff2d->ensureSpace(numV);
+    vBuff2d->ensureSpace(numV); // can start a new buffer, so it comes before nextVertIdx
+    auto startIdx = vBuff2d->nextVertIdx();
 
     for (auto &p : points) {
         vBuff2d->push(p, color);

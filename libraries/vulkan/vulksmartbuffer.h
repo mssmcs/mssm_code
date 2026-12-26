@@ -29,7 +29,9 @@ class VulkSmartBuffer : public VulkSmartBufferBase
 {
     VulkBufferPool* bufferPool{};
     std::vector<VulkBuffer<T>> buffers;
-    std::vector<VulkBuffer<T>> toReturnToPool;
+    // For each frame in flight, the buffers that it outgrew. The GPU can still be reading them
+    // while the next frame is made, so they stay here until it's this flight's turn again.
+    std::vector<std::vector<VulkBuffer<T>>> toReturnToPool;
     size_t writeIdx{};
     std::span<T> mappedSpan;
 public:
@@ -62,7 +64,7 @@ public:
             VulkBuffer<T>& oldBuffer = buffer();
             auto lastBindingIndex = oldBuffer.getLastBindingIndex();
             VulkBuffer<T> newBufferTmp = bufferPool->getTypedBuffer<T>((writeIdx + count)*2, oldBuffer.bufferUsage(), oldBuffer.memoryProperties());
-            toReturnToPool.push_back(std::move(oldBuffer));
+            toReturnToPool[frameInFlight()].push_back(std::move(oldBuffer));
             VulkBuffer<T>& newBuffer = buffers[frameInFlight()] = std::move(newBufferTmp);
             mappedSpan = newBuffer.mappedSpan();
             writeIdx = 0;
@@ -138,6 +140,7 @@ template<typename T>
 VulkSmartBuffer<T>::VulkSmartBuffer(VulkBufferPool& bufferPoolRef, VulkFramebufferSynchronization& sync, VulkDevice& device, VkDeviceSize vertexCount, int bufferCount, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties)
     : VulkSmartBufferBase(sync), bufferPool{&bufferPoolRef}
 {
+    toReturnToPool.resize(bufferCount);
     buffers = createBufferArray<T>(bufferPool, device, bufferCount, vertexCount, usage, properties);
 }
 
@@ -147,10 +150,11 @@ inline void VulkSmartBuffer<T>::prepare()
     auto& buffer = buffers[frameInFlight()];
     mappedSpan = buffer.mappedSpan();
     writeIdx = 0;
-    for (auto& b : toReturnToPool) {
+    auto& outgrown = toReturnToPool[frameInFlight()];
+    for (auto& b : outgrown) {
         bufferPool->returnBuffer(std::move(b));
     }
-    toReturnToPool.clear();
+    outgrown.clear();
 }
 
 template<typename T>
