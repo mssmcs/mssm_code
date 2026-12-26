@@ -37,6 +37,8 @@ endif()
 
 option(MSSM_BUILD_TESTS "Build library unit tests (GoogleTest)" OFF)
 
+option(MSSM_TEST_RUN_APPS "Add a test for each app with a window, which runs it for a few frames" OFF)
+
 if(NOT MSSM_TEST_LIBRARIES)
     set(MSSM_TEST_LIBRARIES layout window http paths fonts mssm_webgpu canvas_renderer sound mssm_graphics game2d game3d physics2d CACHE STRING "Libraries with tests/ subdirectories")
 endif()
@@ -106,8 +108,11 @@ endforeach()
 set(MSSM_EXTRA_LIBRARIES "" CACHE STRING "Libraries to build as well as the ones that projects and tests use")
 list(APPEND ALL_LIBRARIES ${MSSM_EXTRA_LIBRARIES})
 
-if(MSSM_BUILD_TESTS)
+if(MSSM_BUILD_TESTS OR MSSM_TEST_RUN_APPS)
     enable_testing()
+endif()
+
+if(MSSM_BUILD_TESTS)
     include("${CMAKE_SOURCE_DIR}/../libraries/cmake/MssmTest.cmake")
     list(APPEND ALL_LIBRARIES googletest)
     foreach(test_lib ${MSSM_TEST_LIBRARIES})

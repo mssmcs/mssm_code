@@ -1,4 +1,5 @@
 #include "windowbase.h"
+#include <cstdlib>
 #include <limits>
 
 using namespace std;
@@ -10,6 +11,10 @@ CoreWindow::CoreWindow(string title, int width, int height)
 {
     currentWidth = width;
     currentHeight = height;
+
+    if (const char* frames = std::getenv("MSSM_CLOSE_AFTER_FRAMES")) {
+        setCloseAfterFrames(std::atoi(frames));
+    }
 }
 
 CoreWindow::~CoreWindow()
@@ -37,8 +42,13 @@ bool CoreWindow::update(bool autoEndDrawing)
     }
     else if (isDrawing && !closed && autoEndDrawing) {
         // submit previous drawing commands
-        endDrawing(shouldClose());
+        framesDrawn++;
+        bool enoughFrames = closeAfterFrames > 0 && framesDrawn >= closeAfterFrames;
+        endDrawing(enoughFrames || shouldClose());
         isDrawing = false;
+        if (enoughFrames) {
+            close();
+        }
     }
 
     if (closed || shouldClose()) {

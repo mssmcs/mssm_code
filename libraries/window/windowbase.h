@@ -18,6 +18,9 @@ class CoreWindow : public EventManager
     bool        closed{false};
     bool        isDrawing{false};
 
+    int         closeAfterFrames{0}; // 0 means never
+    int         framesDrawn{0};
+
     bool        requestToggleFullScreen{false};
     bool        requestCapturedMouse{false};
     int         currentWidth{100};
@@ -44,6 +47,10 @@ public:
 
     bool update(bool autoEndDrawing);
     void close() { closed = true; }
+
+    // Closes the window by itself after this many frames, for automatic checks. The environment
+    // variable MSSM_CLOSE_AFTER_FRAMES does the same without changing the program.
+    void setCloseAfterFrames(int frames) { closeAfterFrames = frames; }
 
     double mousePosNormalizedX() const { return 2.0 * mousePosX() / currentWidth - 1.0; }
     double mousePosNormalizedY() const { return 1.0 - 2.0 * mousePosY() / currentHeight; }
