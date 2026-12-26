@@ -5,7 +5,7 @@ set(NAME "mssm_sound")
 CPMAddPackage(
     NAME  miniaudio
     GIT_REPOSITORY  https://github.com/mackron/miniaudio.git
-    GIT_TAG 0.11.21
+    GIT_TAG 0.11.26
     GIT_SHALLOW     TRUE
     DOWNLOAD_ONLY   TRUE
     EXCLUDE_FROM_ALL TRUE
