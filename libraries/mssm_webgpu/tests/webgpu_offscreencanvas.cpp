@@ -15,7 +15,12 @@ class WebGpuOffscreenCanvas : public OffscreenCanvas
 public:
     WebGpuOffscreenCanvas()
     {
-        context.connect();
+        try {
+            context.connect();
+        }
+        catch (const std::runtime_error& e) {
+            throw NoGpu(e.what());
+        }
         webGpu = std::make_unique<WebGpuCanvasBackend>(context, OffscreenImage::Format);
     }
 

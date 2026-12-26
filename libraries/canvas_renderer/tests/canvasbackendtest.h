@@ -37,8 +37,14 @@ public:
     virtual bool mustClipExactly() const = 0;
 };
 
-// Each back end's tests have their own. It throws a std::runtime_error if this computer can't
-// run the back end, and then the tests are skipped.
+// This computer has nothing that the back end can draw with, so the tests are skipped
+struct NoGpu : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
+// Each back end's tests have their own. It throws NoGpu if there is none. The tests fail with
+// any other exception.
 std::unique_ptr<OffscreenCanvas> createOffscreenCanvas();
 
 // Draws on a 100 x 60 black canvas
@@ -56,7 +62,7 @@ protected:
         try {
             screen = createOffscreenCanvas();
         }
-        catch (const std::runtime_error& e) {
+        catch (const NoGpu& e) {
             GTEST_SKIP() << e.what();
         }
         canvas = std::make_unique<mssm::CanvasRenderer>(backend());
