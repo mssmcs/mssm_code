@@ -202,9 +202,10 @@ function Set-ProjectLibraries([string]$TargetRoot, [string]$LibrariesSpec) {
 
     $content = Get-Content -LiteralPath $cmakeFile -Raw
     $replacement = "set(LIBRARIES ${normalized})"
-    $pattern = "(?m)^\s*set\s*\(\s*LIBRARIES[^\)]*\)\s*$"
-    if ([System.Text.RegularExpressions.Regex]::IsMatch($content, $pattern)) {
-        $content = [System.Text.RegularExpressions.Regex]::Replace($content, $pattern, $replacement, 1)
+    # Only matches up to the closing parenthesis, so a comment after it stays
+    $pattern = [regex]"(?m)^[ \t]*set\s*\(\s*LIBRARIES\b[^)]*\)"
+    if ($pattern.IsMatch($content)) {
+        $content = $pattern.Replace($content, $replacement, 1)
     }
     else {
         $content += "`n${replacement}`n"
