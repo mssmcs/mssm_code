@@ -322,6 +322,10 @@ public:
     virtual double timeMicros() const = 0;
     virtual double timeSeconds() const = 0;
     virtual double timeMs() const = 0;
+
+    // The time since the last frame, for moving things at the same speed on every computer. It is
+    // never more than 0.1 seconds, so that nothing jumps after a pause, such as when a file is
+    // loaded or the window is dragged. The time functions above include the whole pause.
     virtual double elapsedMs() const = 0;
     virtual double elapsedMicros() const = 0;
     virtual double elapsedSeconds() const = 0;

@@ -334,7 +334,7 @@ vector<Cuboid> walls{{{0, -1, 0}, {40, 2, 40}}, crate.box()}; // the first is th
 FollowCamera   camera;
 
 while (g.draw()) {
-    double seconds = min(g.elapsedSeconds(), 0.1);
+    double seconds = g.elapsedSeconds();
 
     player.velocity.y -= 25 * seconds;                    // gravity
     bool standing = player.update(seconds, walls).bottom; // moves, but not into walls
@@ -379,7 +379,7 @@ while (g.draw()) {
 
     camera.update(g); // the mouse or the right stick turns it
     player.velocity = 5 * walkDirection(g, camera);
-    player.update(min(g.elapsedSeconds(), 0.1), walls);
+    player.update(g.elapsedSeconds(), walls);
     camera.lookFrom(player.pos + Vec3d{0, 0.7, 0});
     g.setCameraParams(camera);
 

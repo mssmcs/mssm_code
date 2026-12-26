@@ -34,6 +34,7 @@ private:
    virtual void handleToggleFullScreen() override;
    virtual void handleCaptureMouse(bool capture) override;
    virtual void pollEvents() override;
+   virtual void pollEventsAfterWait() override;
 
 protected:
    GLFWwindow* getWindow() { return window; }

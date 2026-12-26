@@ -20,7 +20,6 @@ class VulkSwapChain : public VulkHandle<VkSwapchainKHR>
         VkSurfaceFormatKHR chooseSurfaceFormat();
         VkExtent2D chooseSwapExtent(VkExtent2D actualWindowExtent);
         int chooseImageCount();
-        VkPresentModeKHR choosePresentMode();
     };
 private:
     //GLFWwindow* window;

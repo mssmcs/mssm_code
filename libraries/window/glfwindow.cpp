@@ -521,7 +521,18 @@ void CoreWindowGLFW::pollEvents()
         glfwSwapBuffers(window);
     }
     glfwPollEvents();
-    updateGamepads(readGamepads(window));
+    if (isOpenGL) {
+        updateGamepads(readGamepads(window));
+    }
+}
+
+void CoreWindowGLFW::pollEventsAfterWait()
+{
+    // OpenGL already waited, in glfwSwapBuffers
+    if (!isOpenGL) {
+        glfwPollEvents();
+        updateGamepads(readGamepads(window));
+    }
 }
 
 } // namespace mssm

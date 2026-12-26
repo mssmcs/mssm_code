@@ -75,7 +75,10 @@ VkSwapchainKHR VulkSwapChain::createSwapchain(VulkDevice &device,
     createInfo.preTransform = supportDetails.capabilities.currentTransform;
     createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
 
-    createInfo.presentMode = supportDetails.choosePresentMode();
+    // Waits for the monitor, like the other back ends. Mailbox would run the draw loop as fast as
+    // it can, so anything that moves a fixed distance per frame would go much too fast. Every
+    // driver supports FIFO.
+    createInfo.presentMode = VK_PRESENT_MODE_FIFO_KHR;
 
     createInfo.clipped = VK_TRUE;
 
@@ -176,17 +179,4 @@ int VulkSwapChain::SwapChainSupportDetails::chooseImageCount()
         imageCount = capabilities.maxImageCount;
     }
     return imageCount;
-}
-
-VkPresentModeKHR VulkSwapChain::SwapChainSupportDetails::choosePresentMode()
-{
-    //return VK_PRESENT_MODE_IMMEDIATE_KHR;
-
-    for (const auto &availablePresentMode : presentModes) {
-        if (availablePresentMode == VK_PRESENT_MODE_MAILBOX_KHR) {
-            return availablePresentMode;
-        }
-    }
-
-    return VK_PRESENT_MODE_FIFO_KHR;
 }

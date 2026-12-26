@@ -1,10 +1,13 @@
 #include "windowbase.h"
+#include <algorithm>
 #include <cstdlib>
 #include <limits>
 
 using namespace std;
 
 using namespace mssm;
+
+static constexpr std::chrono::microseconds MaxElapsed{100000};
 
 CoreWindow::CoreWindow(string title, int width, int height)
     : title{title}
@@ -80,8 +83,11 @@ bool CoreWindow::update(bool autoEndDrawing)
     isDrawing = beginDrawing(wasResized);
 
     auto currDrawTime = std::chrono::steady_clock::now();
-    elapsed = std::chrono::duration_cast<std::chrono::microseconds>(currDrawTime - lastDrawTime).count();
+    elapsed = std::min(std::chrono::duration_cast<std::chrono::microseconds>(currDrawTime - lastDrawTime),
+                       MaxElapsed).count();
     lastDrawTime = currDrawTime;
+
+    pollEventsAfterWait();
 
     return true;
 }

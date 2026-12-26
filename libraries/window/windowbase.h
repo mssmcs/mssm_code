@@ -30,7 +30,7 @@ class CoreWindow : public EventManager
 
     std::chrono::microseconds::rep start_time;
     std::chrono::steady_clock::time_point lastDrawTime;
-    std::chrono::microseconds::rep elapsed;
+    std::chrono::microseconds::rep elapsed{0};
 
 public:
     CoreWindow(std::string title, int width, int height);
@@ -68,6 +68,9 @@ protected:
     virtual void handleToggleFullScreen() = 0;
     virtual void handleCaptureMouse(bool capture) = 0;
     virtual void pollEvents() = 0;
+    // For windows where beginDrawing waits for the monitor. Reads the input that came during the
+    // wait, so that the program doesn't have to react to it one frame later.
+    virtual void pollEventsAfterWait() {}
     virtual bool beginDrawing(bool wasResized) = 0;
     virtual void endDrawing(bool closing) = 0;
 protected:
