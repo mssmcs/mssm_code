@@ -101,8 +101,6 @@ private:
     bool upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes);
     void upload3d(const CanvasFrame& frame);
 
-    struct PixelRect { uint32_t x, y, width, height; };
-    PixelRect toPixels(const CanvasRect& rect, const CanvasFrame& frame) const;
     void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame);
     void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw);
     void draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index);

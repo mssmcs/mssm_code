@@ -174,4 +174,4 @@ Exact exe paths depend on kit; use the link line from the build log if the kit f
 
 ## Drawing tests for back ends
 
-`canvas_renderer/tests/canvasbackend2d_test.cpp` and `canvasbackend3d_test.cpp` draw to a picture without a window and check its pixels. Every back end that implements `CanvasBackend` can run them. To add one, implement `createOffscreenCanvas` (see `canvasbackendtest.h`) in its test program and call `mssm_add_canvas_backend_tests`, as in `mssm_webgpu/tests`.
+`canvas_renderer/tests/canvasbackend2d_test.cpp` and `canvasbackend3d_test.cpp` draw to a picture without a window and check its pixels. Every back end that implements `CanvasBackend` can run them. To add one, implement `createOffscreenCanvas` (see `canvasbackendtest.h`) in its test program and call `mssm_add_canvas_backend_tests`, as in `mssm_webgpu/tests`. The Vulkan one, `vulkan_canvas_tests`, is built with `mssm_graphics_vulk` in `MSSM_EXTRA_LIBRARIES`. It needs `glslangValidator` too, but no window, so it also works on Windows.

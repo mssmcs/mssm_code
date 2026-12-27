@@ -1,11 +1,13 @@
 set(NAME "vulk_canvas")
-# DEPENDS_ON: vulkan color vec fonts linmath paths poly_partition canvas3d static_mesh
+# DEPENDS_ON: vulkan color vec fonts linmath paths poly_partition canvas3d static_mesh canvas_renderer
 
 #include(${PROJECT_SOURCE_DIR}/cmake/StaticAnalyzers.cmake)
 
 add_library(${NAME} STATIC
     vulkcanvas.cpp
     vulkcanvas.h
+    vulkcanvasbackend.cpp
+    vulkcanvasbackend.h
     triwriter.cpp
     triwriter.h
     vertexattrvulk.h
@@ -22,6 +24,7 @@ poly_partition
 canvas3d
 mssm_fonts
 static_mesh
+canvas_renderer
 )
 
 # include(${CMAKE_SOURCE_DIR}/../libraries/cmake/glsl-shaders.cmake)
@@ -41,3 +44,7 @@ static_mesh
 # target_glsl_shaders(${NAME}
 #     PRIVATE ${GLSL_SOURCE_FILES}
 #     COMPILE_OPTIONS --target-env vulkan1.1)
+
+if(MSSM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()
