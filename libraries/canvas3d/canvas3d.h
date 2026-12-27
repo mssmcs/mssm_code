@@ -77,8 +77,8 @@ public:
     virtual void setLightParams(Vec3d pos, Color color) = 0;
 
     // Turns on shadows, up to this far from the camera. 0 turns them off, as they are at first.
-    // They're sharper with a smaller distance. The light should be outside of the scene, like a
-    // sun, because a light only casts shadows to one side.
+    // They're sharper with a smaller distance. The light can be outside of the scene, like a sun, or
+    // inside, like a lamp. That takes a little longer to draw.
     //
     // Solid models cast shadows. See-through ones, glowing ones and lines don't. If the camera or
     // light changes during a frame, only the shapes that are drawn with the first ones have shadows.

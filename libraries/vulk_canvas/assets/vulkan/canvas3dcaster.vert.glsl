@@ -11,7 +11,9 @@ layout(set = 1, binding = 0) uniform Settings {
     vec3 lightPosition;
     float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
-    mat4 lightView; // from the world to the shadow map
+    float shadowViewSize; // how many of the map's pixels each view is wide and high
+    int numLightViews; // 1 or 6
+    mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 
 layout(location = 0) in vec3 position;
@@ -19,6 +21,6 @@ layout(location = 6) in mat4 instanceModel; // the same as in CanvasInstance in 
 
 void main() {
     // The matrix has y going up, and Vulkan has it going down
-    gl_Position = settings.lightView * instanceModel * vec4(position, 1.0);
+    gl_Position = settings.viewProjection * instanceModel * vec4(position, 1.0);
     gl_Position.y = -gl_Position.y;
 }

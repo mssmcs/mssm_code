@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <cstring>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -101,7 +102,9 @@ struct Settings {
     lightPosition: vec3f,
     shadowPixelSize: f32, // at a distance of 1 from the light
     lightColor: vec3f,
-    lightView: mat4x4f, // from the world to the shadow map
+    shadowViewSize: f32, // how many of the map's pixels each view is wide and high
+    numLightViews: i32, // 1 or 6
+    lightViews: array<mat4x4f, 6>, // from the world to the shadow map
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -180,15 +183,27 @@ fn skinnedVertexMain(input: VertexInput, instance: Instance, @location(4) boneNu
     return transform(input, instance, bentMatrix(instance, boneNumbers, weights));
 }
 
-// These draw what the light sees. They only need the depth.
+// These draw what the light sees, with its view as viewProjection. They only need the depth.
 @vertex
 fn shadowVertexMain(input: VertexInput, instance: Instance) -> @builtin(position) vec4f {
-    return settings.lightView * modelMatrix(instance) * vec4f(input.position, 1.0);
+    return settings.viewProjection * modelMatrix(instance) * vec4f(input.position, 1.0);
 }
 
 @vertex
 fn skinnedShadowVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> @builtin(position) vec4f {
-    return settings.lightView * bentMatrix(instance, boneNumbers, weights) * vec4f(input.position, 1.0);
+    return settings.viewProjection * bentMatrix(instance, boneNumbers, weights) * vec4f(input.position, 1.0);
+}
+
+// Which of the light's six views has a point. See CanvasShadows in canvasbackend.h.
+fn lightViewOf(fromLight: vec3f) -> i32 {
+    let size = abs(fromLight);
+    if (size.x >= size.y && size.x >= size.z) {
+        return select(1, 0, fromLight.x > 0.0);
+    }
+    if (size.y >= size.z) {
+        return select(3, 2, fromLight.y > 0.0);
+    }
+    return select(5, 4, fromLight.z > 0.0);
 }
 
 // How much of the light reaches a point, from 0 to 1. The Vulkan shader does the same.
@@ -198,12 +213,18 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
     }
     // The lookups are up to 3 of the map's pixels away, where the surface itself can be nearer to
     // the light. So this uses a point far enough above the surface that it can't be in its shadow.
-    let pixelSize = settings.shadowPixelSize * (settings.lightView * vec4f(position, 1.0)).w;
-    let forward = vec3f(settings.lightView[0].w, settings.lightView[1].w, settings.lightView[2].w); // where the map looks
+    var view = 0;
+    var lightView = settings.lightViews[0];
+    if (settings.numLightViews > 1) {
+        view = lightViewOf(-toLight);
+        lightView = settings.lightViews[view];
+    }
+    let pixelSize = settings.shadowPixelSize * (lightView * vec4f(position, 1.0)).w;
+    let forward = vec3f(lightView[0].w, lightView[1].w, lightView[2].w); // where the view looks
     let slope = length(cross(normal, forward));
     let above = position + pixelSize * (3.0 * slope * normal + 0.5 * toLight);
 
-    let inLight = settings.lightView * vec4f(above, 1.0);
+    let inLight = lightView * vec4f(above, 1.0);
     let place = inLight.xyz / inLight.w;
     let toEdge = 1.0 - max(abs(place.x), abs(place.y));
     if (inLight.w <= 0.0 || toEdge <= 0.0 || place.z <= 0.0) {
@@ -211,8 +232,9 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
     }
 
     // The average of 9 lookups makes the edges soft
-    let uv = vec2f(0.5 + 0.5 * place.x, 0.5 - 0.5 * place.y);
+    let inView = vec2f(0.5 + 0.5 * place.x, 0.5 - 0.5 * place.y);
     let pixel = 1.0 / vec2f(textureDimensions(shadowMap));
+    let uv = (vec2f(f32(view % 3), f32(view / 3)) + inView) * settings.shadowViewSize * pixel;
     var sum = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
@@ -220,9 +242,12 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
         }
     }
 
-    // Shadows fade out where they end
+    // Shadows fade out where they end. With six views, another view follows at the edge.
     let farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
-    let strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0) * clamp(toEdge * 20.0, 0.0, 1.0);
+    var strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0);
+    if (settings.numLightViews == 1) {
+        strength *= clamp(toEdge * 20.0, 0.0, 1.0);
+    }
     return mix(1.0, sum / 9.0, strength);
 }
 
@@ -295,9 +320,11 @@ struct alignas(256) Settings3d {
     alignas(16) float lightPosition[3];
     float shadowPixelSize;
     alignas(16) float lightColor[3];
-    alignas(16) mat4x4 lightView;
+    float shadowViewSize;
+    int32_t numLightViews;
+    alignas(16) mat4x4 lightViews[6];
 };
-constexpr uint64_t SettingsSize = offsetof(Settings3d, lightView) + sizeof(mat4x4);
+constexpr uint64_t SettingsSize = offsetof(Settings3d, lightViews) + sizeof(Settings3d::lightViews);
 
 WGPUStringView view(const char* text)
 {
@@ -534,7 +561,7 @@ void WebGpuCanvasBackend::prepare3d()
     samplerDesc.maxAnisotropy = 1;
     samplerDesc.compare = WGPUCompareFunction_GreaterEqual; // nearer is larger
     shadowSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
-    createShadowMap(1); // most programs don't need more
+    createShadowMap(1, 1); // most programs don't need more
 
     const WGPUBindGroupLayout layouts[] = {settingsLayout.get(), textureLayout.get()};
     WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
@@ -608,19 +635,20 @@ void WebGpuCanvasBackend::prepare3d()
     skinnedCasterPipeline = createCasterPipeline(skinnedBuffers, shader.get(), "skinnedShadowVertexMain");
 }
 
-void WebGpuCanvasBackend::createShadowMap(uint32_t size)
+void WebGpuCanvasBackend::createShadowMap(uint32_t width, uint32_t height)
 {
     // A new one is 0 everywhere, which is as far away as possible
     WGPUTextureDescriptor descriptor{};
     descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
     descriptor.dimension = WGPUTextureDimension_2D;
-    descriptor.size = {size, size, 1};
+    descriptor.size = {width, height, 1};
     descriptor.format = DepthFormat;
     descriptor.mipLevelCount = 1;
     descriptor.sampleCount = 1;
     shadowMap.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
     shadowMapView.reset(wgpuTextureCreateView(shadowMap.get(), nullptr));
-    shadowMapSize = size;
+    shadowMapWidth = width;
+    shadowMapHeight = height;
 }
 
 WebGpuPipeline WebGpuCanvasBackend::createCasterPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction)
@@ -874,19 +902,27 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
 
     auto& shadows = frame.shadows;
     bool hasShadows = shadows.distance > 0;
-    bool hasNewShadowMap = hasShadows && shadowMapSize != ShadowMapSize;
+    auto mapWidth = static_cast<uint32_t>(shadows.mapWidth());
+    auto mapHeight = static_cast<uint32_t>(shadows.mapHeight());
+    bool hasNewShadowMap = hasShadows && (shadowMapWidth < mapWidth || shadowMapHeight < mapHeight);
     if (hasNewShadowMap) {
-        createShadowMap(ShadowMapSize);
+        createShadowMap(mapWidth, mapHeight);
     }
 
-    std::vector<Settings3d> settings(frame.draws3d.size());
-    for (size_t i = 0; i < settings.size(); i++) {
+    // The light's views come after the draws
+    std::vector<Settings3d> settings(frame.draws3d.size() + (hasShadows ? shadows.numViews : 0));
+    for (size_t i = frame.draws3d.size(); i < settings.size(); i++) {
+        mat4x4_dup(settings[i].viewProjection, shadows.lightViews[i - frame.draws3d.size()]);
+    }
+    for (size_t i = 0; i < frame.draws3d.size(); i++) {
         auto& draw = frame.draws3d[i];
         auto& s = settings[i];
-        if (hasShadows) { // also without draw.hasShadows, because the shadow map uses the first settings
-            mat4x4_dup(s.lightView, shadows.lightView);
+        if (draw.hasShadows) {
+            std::memcpy(s.lightViews, shadows.lightViews, shadows.numViews * sizeof(mat4x4));
+            s.numLightViews = shadows.numViews;
+            s.shadowViewSize = static_cast<float>(shadows.viewSize());
             s.shadowPixelSize = shadows.pixelSize;
-            s.shadowDistance = draw.hasShadows ? shadows.distance : 0;
+            s.shadowDistance = shadows.distance;
         }
         mat4x4_dup(s.viewProjection, draw.viewProjection);
         auto copy = [](float (&to)[3], const Vec3f& from) {
@@ -985,10 +1021,17 @@ void WebGpuCanvasBackend::drawShadowMap(WGPUCommandEncoder encoder, const Canvas
     descriptor.depthStencilAttachment = &depthAttachment;
     WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder, &descriptor)};
 
-    const uint32_t firstSettings = 0; // all of them have the same view from the light
-    wgpuRenderPassEncoderSetBindGroup(pass.get(), 0, casterBindGroup.get(), 1, &firstSettings);
     wgpuRenderPassEncoderSetVertexBuffer(pass.get(), 1, instanceBuffer.buffer.get(), 0, frame.instances.size() * sizeof(CanvasInstance));
+    auto lastView = static_cast<uint32_t>(-1);
     for (auto& caster : frame.shadows.casters) {
+        if (caster.view != lastView) {
+            lastView = caster.view;
+            auto settingsOffset = static_cast<uint32_t>((frame.draws3d.size() + caster.view) * sizeof(Settings3d));
+            auto rect = frame.shadows.viewRect(caster.view);
+            wgpuRenderPassEncoderSetBindGroup(pass.get(), 0, casterBindGroup.get(), 1, &settingsOffset);
+            wgpuRenderPassEncoderSetViewport(pass.get(), static_cast<float>(rect.x), static_cast<float>(rect.y),
+                                             static_cast<float>(rect.width), static_cast<float>(rect.height), 0, 1);
+        }
         const Mesh* mesh = caster.mesh == NoMesh ? nullptr : &meshes.at(caster.mesh);
         wgpuRenderPassEncoderSetPipeline(pass.get(), mesh && mesh->hasBones ? skinnedCasterPipeline.get() : casterPipeline.get());
         if (!mesh) {

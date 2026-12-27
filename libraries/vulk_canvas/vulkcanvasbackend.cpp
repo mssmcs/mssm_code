@@ -42,10 +42,12 @@ struct alignas(256) Settings3d {
     alignas(16) float lightPosition[3];
     float shadowPixelSize;
     alignas(16) float lightColor[3];
-    alignas(16) mat4x4 lightView;
+    float shadowViewSize;
+    int32_t numLightViews;
+    alignas(16) mat4x4 lightViews[6];
 };
 constexpr uint32_t InstanceBinding = 1; // where the 3D pipelines get their instances from
-constexpr VkDeviceSize SettingsSize = offsetof(Settings3d, lightView) + sizeof(mat4x4);
+constexpr VkDeviceSize SettingsSize = offsetof(Settings3d, lightViews) + sizeof(Settings3d::lightViews);
 
 void check(VkResult result, const char* what)
 {
@@ -186,8 +188,8 @@ struct VulkCanvasBackend::ShadowMap {
     VulkHandle<VkFramebuffer> framebuffer;
     bool isReady{false}; // the shaders can only read it after it was drawn once
 
-    ShadowMap(VulkDevice& device, uint32_t size, VkRenderPass renderPass)
-        : image{device, size, size, DepthFormat, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
+    ShadowMap(VulkDevice& device, uint32_t width, uint32_t height, VkRenderPass renderPass)
+        : image{device, width, height, DepthFormat, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
           framebuffer{device}
     {
         const VkImageView view = image.view;
@@ -196,8 +198,8 @@ struct VulkCanvasBackend::ShadowMap {
         info.renderPass = renderPass;
         info.attachmentCount = 1;
         info.pAttachments = &view;
-        info.width = size;
-        info.height = size;
+        info.width = width;
+        info.height = height;
         info.layers = 1;
         VkFramebuffer handle{};
         check(device.fn.vkCreateFramebuffer(device, &info, nullptr, &handle), "vkCreateFramebuffer");
@@ -761,7 +763,7 @@ void VulkCanvasBackend::prepare3d()
     // Casters only need their position
     createShadowPass();
     createShadowSampler();
-    shadowMap = std::make_shared<ShadowMap>(device, 1, shadowPass); // most programs don't need more
+    shadowMap = std::make_shared<ShadowMap>(device, 1, 1, shadowPass); // most programs don't need more
     std::vector<VkVertexInputAttributeDescription> model{forEachInstance.begin(), forEachInstance.begin() + 4};
     auto casters = settings;
     casters.vertexShader = "canvas3dcaster.vert.glsl.spv";
@@ -1029,13 +1031,16 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
 
     auto& shadows = frame.shadows;
     bool hasShadows = shadows.distance > 0;
-    if (hasShadows && shadowMap->image.width != ShadowMapSize) {
+    auto mapWidth = static_cast<uint32_t>(shadows.mapWidth());
+    auto mapHeight = static_cast<uint32_t>(shadows.mapHeight());
+    if (hasShadows && (shadowMap->image.width < mapWidth || shadowMap->image.height < mapHeight)) {
         unused.push_back(std::move(shadowMap));
-        shadowMap = std::make_shared<ShadowMap>(device, ShadowMapSize, shadowPass);
+        shadowMap = std::make_shared<ShadowMap>(device, mapWidth, mapHeight, shadowPass);
     }
 
     size_t numDraws = frame.draws3d.size();
-    bool hasNewSettings = flight.settings.reserve(device, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, numDraws * sizeof(Settings3d));
+    size_t numViews = hasShadows ? shadows.numViews : 0; // they come after the draws
+    bool hasNewSettings = flight.settings.reserve(device, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, (numDraws + numViews) * sizeof(Settings3d));
     auto* settings = flight.settings.buffer->mapRaw<Settings3d>();
     for (size_t i = 0; i < numDraws; i++) {
         auto& draw = frame.draws3d[i];
@@ -1049,12 +1054,19 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         copy(s.cameraPosition, draw.cameraPosition);
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
-        if (hasShadows) { // also without draw.hasShadows, because the shadow map uses the first settings
-            mat4x4_dup(s.lightView, shadows.lightView);
+        if (draw.hasShadows) {
+            std::memcpy(s.lightViews, shadows.lightViews, shadows.numViews * sizeof(mat4x4));
+            s.numLightViews = shadows.numViews;
+            s.shadowViewSize = static_cast<float>(shadows.viewSize());
             s.shadowPixelSize = shadows.pixelSize;
-            s.shadowDistance = draw.hasShadows ? shadows.distance : 0;
+            s.shadowDistance = shadows.distance;
         }
         std::memcpy(&settings[i], &s, SettingsSize); // the rest of it is empty
+    }
+    for (size_t view = 0; view < numViews; view++) {
+        Settings3d s{};
+        mat4x4_dup(s.viewProjection, shadows.lightViews[view]);
+        std::memcpy(&settings[numDraws + view], &s, SettingsSize);
     }
 
     // The set always has a bone buffer, so without bones it needs one that isn't used
@@ -1089,27 +1101,31 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
 void VulkCanvasBackend::drawShadowMap(Flight& flight, const CanvasFrame& frame)
 {
     const VkCommandBuffer commands = flight.commands;
-    const uint32_t size = shadowMap->image.width;
     const VkClearValue farthest{}; // 0
     VkRenderPassBeginInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     info.renderPass = shadowPass;
     info.framebuffer = shadowMap->framebuffer;
-    info.renderArea.extent = {size, size};
+    // The map can be larger than this frame needs
+    info.renderArea.extent = {std::min(shadowMap->image.width, static_cast<uint32_t>(frame.shadows.mapWidth())),
+                              std::min(shadowMap->image.height, static_cast<uint32_t>(frame.shadows.mapHeight()))};
     info.clearValueCount = 1;
     info.pClearValues = &farthest;
     device.fn.vkCmdBeginRenderPass(commands, &info, VK_SUBPASS_CONTENTS_INLINE);
     shadowMap->isReady = true;
 
-    if (!frame.shadows.casters.empty()) {
-        const VkViewport viewport{0, 0, static_cast<float>(size), static_cast<float>(size), 0, 1};
-        const VkRect2D scissor{{0, 0}, {size, size}};
-        device.fn.vkCmdSetViewport(commands, 0, 1, &viewport);
-        device.fn.vkCmdSetScissor(commands, 0, 1, &scissor);
-        const uint32_t firstSettings = 0; // all of them have the same view from the light
-        device.fn.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 1, 1, &flight.settingsSet, 1, &firstSettings);
-    }
+    auto lastView = static_cast<uint32_t>(-1);
     for (auto& caster : frame.shadows.casters) {
+        if (caster.view != lastView) {
+            lastView = caster.view;
+            auto rect = frame.shadows.viewRect(caster.view);
+            const VkViewport viewport{static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.width), static_cast<float>(rect.height), 0, 1};
+            const VkRect2D scissor{{rect.x, rect.y}, {static_cast<uint32_t>(rect.width), static_cast<uint32_t>(rect.height)}};
+            device.fn.vkCmdSetViewport(commands, 0, 1, &viewport);
+            device.fn.vkCmdSetScissor(commands, 0, 1, &scissor);
+            const auto settingsOffset = static_cast<uint32_t>((frame.draws3d.size() + caster.view) * sizeof(Settings3d));
+            device.fn.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 1, 1, &flight.settingsSet, 1, &settingsOffset);
+        }
         Mesh* mesh = caster.mesh == NoMesh ? nullptr : meshes.at(caster.mesh).get();
         device.fn.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, mesh && mesh->hasBones ? skinnedCasterPipeline : casterPipeline);
         const VkBuffer buffers[] = {mesh ? VkBuffer{mesh->vertices} : VkBuffer{*flight.vertices3d.buffer}, *flight.instances.buffer};

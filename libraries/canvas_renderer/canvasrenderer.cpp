@@ -111,6 +111,7 @@ void CanvasRenderer::beginFrame(int width, int height)
         last.clear();
     }
     drawsCast.clear();
+    drawBoxes.clear();
     frame.shadows.distance = 0;
     frame.shadows.casters.clear();
     hiddenCasters.clear();

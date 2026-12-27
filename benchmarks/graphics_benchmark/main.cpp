@@ -139,7 +139,8 @@ int main(int argc, char** argv)
     StaticMesh texturedBox(g, boxTriangles({3, 3, 3}, WHITE), checkers);
 
     g.setCameraParams({0, 0, 60}, {0, 0, 0}, {0, 1, 0}, 0.1, 2000);
-    g.setLightParams({50, 50, 100}, WHITE);
+    const Vec3d lightPosition{100, 100, 200}; // outside of the part with shadows
+    g.setLightParams(lightPosition, WHITE);
 
     // Spread over the window
     auto place = [](int i) { return Vec2d(i * 37 % 780, i * 53 % 580); };
@@ -173,6 +174,15 @@ int main(int argc, char** argv)
         }
     };
 
+    // With shadows in every direction, from a light in the middle of the scene
+    auto drawAroundLight = [&](const function<void()>& drawScene) {
+        g.setLightParams({0.5, 0.5, -5}, WHITE);
+        g.setShadowDistance(150);
+        drawScene();
+        g.setShadowDistance(0);
+        g.setLightParams(lightPosition, WHITE);
+    };
+
     vector<Scene> scenes{
         {"nothing", [] {}},
         {"10,000 images, 1 picture", [&] { for (int i = 0; i < 10000; i++) { g.image(place(i), images[0]); } }},
@@ -188,6 +198,7 @@ int main(int argc, char** argv)
         {"20,000 boxes", [&] { drawManyBoxes(box, box); }},
         {"20,000 boxes, 2 kinds mixed", [&] { drawManyBoxes(box, smallBox); }},
         {"20,000 boxes with shadows", [&] { g.setShadowDistance(150); drawManyBoxes(box, box); g.setShadowDistance(0); }},
+        {"20,000 boxes around a light", [&] { drawAroundLight([&] { drawManyBoxes(box, box); }); }},
         {"1,000 detailed balls all around", drawBalls},
         {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
     };

@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <gtest/gtest.h>
+#include <memory>
 #include <random>
 #include <span>
 #include <utility>
@@ -26,13 +28,18 @@ protected:
             return;
         }
         mat4x4_identity(model);
+        setCamera();
+        canvas->setLightParams({0, 0, 1000}, WHITE);
+    }
+
+    void setCamera()
+    {
         CameraParams camera;
         camera.camera = {0, 0, 10};
         camera.fov = 2 * std::atan(3.0);
         camera.near = 1;
         camera.far = 100;
         canvas->setCameraParams(camera);
-        canvas->setLightParams({0, 0, 1000}, WHITE);
     }
 
     // Faces the camera
@@ -700,4 +707,161 @@ TEST_F(CanvasBackendShadowTest, OnlyTheFirstCameraAndLightHaveShadows)
     drawSquare(5, -10, 20, 0.1, WHITE); // on the wall where the shadow is
     finish();
     EXPECT_GT(inShadow(), 60);
+}
+
+// A light 5 in front of a square, which is 5 in front of a wall. The camera is as far from the wall
+// as the light, but to the side, so it sees the shadow next to the square. All of that is turned
+// and moved together, so the light shines in every direction.
+class CanvasBackendLampTest : public CanvasBackendShadowTest
+{
+protected:
+    enum class Kind { Triangles, Mesh, BentMesh };
+    std::unique_ptr<CanvasImageLoader> images;
+    std::unique_ptr<CanvasMeshLoader> loader;
+
+    void SetUp() override
+    {
+        CanvasBackendShadowTest::SetUp();
+        if (!IsSkipped()) {
+            images = std::make_unique<CanvasImageLoader>(backend());
+            loader = std::make_unique<CanvasMeshLoader>(backend());
+        }
+    }
+
+    static Vec3d turned(const mat4x4& turn, Vec3d p)
+    {
+        const vec4 from = {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z), 1};
+        vec4 to;
+        mat4x4_mul_vec4(to, turn, from);
+        return {to[0], to[1], to[2]};
+    }
+
+    void drawScene(const mat4x4& turn, Kind kind)
+    {
+        StaticMesh wall{*loader, square(-30, -30, 60, -10, WHITE)};
+        auto blocker = square(-2, -2, 4, -5, RED);
+        canvas->beginFrame(100, 60);
+        CameraParams camera;
+        camera.camera = turned(turn, {12, 0, 0});
+        camera.target = turned(turn, {0, 0, -10});
+        camera.up = turned(turn, {0, 1, 0}) - turned(turn, {0, 0, 0});
+        camera.fov = 1;
+        camera.near = 1;
+        camera.far = 100;
+        canvas->setCameraParams(camera);
+        canvas->setLightParams(turned(turn, {0, 0, 0}), WHITE);
+        canvas->drawMesh(wall, turn);
+        switch (kind) {
+        case Kind::Triangles: {
+            auto writer = canvas->getTriangleWriter(2);
+            for (auto index : blocker.indices) {
+                auto corner = blocker.vertices[index];
+                corner.pos = Vec3f{turned(turn, Vec3d{corner.pos})};
+                writer->push(corner);
+            }
+            writer->finish();
+            finish();
+            break;
+        }
+        case Kind::Mesh: {
+            StaticMesh mesh{*loader, blocker};
+            canvas->drawMesh(mesh, turn);
+            finish();
+            break;
+        }
+        case Kind::BentMesh: {
+            // Its bones move it from a place that is far away
+            TriangularMesh<SkinnedVertex> bent;
+            for (auto corner : blocker.vertices) {
+                corner.pos.x += 200;
+                bent.vertices.push_back({corner, {0, 0, 0, 0}, {1, 0, 0, 0}});
+            }
+            bent.indices = blocker.indices;
+            StaticMesh mesh{*loader, bent, Image{*images, 1, 1, RED}};
+            const BoneMatrix back{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -200, 0, 0, 1};
+            canvas->drawMesh(mesh, turn, {.bones = std::span{&back, 1}});
+            finish();
+            break;
+        }
+        }
+    }
+
+    // The shadow goes 4 to each side of the wall's middle
+    void expectShadowOnWall()
+    {
+        const Vec3d forward = Vec3d{-12, 0, -10}.unit();
+        const Vec3d right{-forward.z, 0, forward.x};
+        const double scale = 30 / std::tan(0.5); // pixels for a slope of 1
+        int numDark = 0;
+        for (int x = -6; x <= 14; x++) { // the square is in front of what is farther left
+            for (int y = -9; y <= 9; y++) {
+                if (std::max(std::abs(x), std::abs(y)) == 4) {
+                    continue; // the edge
+                }
+                Vec3d fromCamera = Vec3d{static_cast<double>(x), static_cast<double>(y), -10} - Vec3d{12, 0, 0};
+                double ahead = fromCamera.dot(forward);
+                auto pixelX = static_cast<int>(50 + fromCamera.dot(right) / ahead * scale);
+                auto pixelY = static_cast<int>(30 - y / ahead * scale);
+                if (pixelX < 0 || pixelX >= 100 || pixelY < 0 || pixelY >= 60) {
+                    continue;
+                }
+                bool isDark = std::max(std::abs(x), std::abs(y)) < 4;
+                numDark += isDark;
+                int brightness = at(pixelX, pixelY).b; // the square has none
+                if (isDark) {
+                    ASSERT_NEAR(brightness, 25, 1) << x << ", " << y;
+                }
+                else {
+                    ASSERT_GT(brightness, 60) << x << ", " << y;
+                }
+            }
+        }
+        ASSERT_EQ(numDark, 49);
+    }
+};
+
+TEST_F(CanvasBackendLampTest, CastsShadowsInEveryDirection)
+{
+    mat4x4 moved;
+    mat4x4_translate(moved, 3, -2, 5);
+    // Along each axis, and then in other directions, where the shadow is in several views
+    std::vector<std::pair<float, float>> turns{{0, 0}, {0, 1.5708f}, {0, 3.1416f}, {0, -1.5708f}, {1.5708f, 0}, {-1.5708f, 0}, {0, 0.7854f}, {0.6155f, 0.7854f}};
+    std::mt19937 random{1};
+    std::uniform_real_distribution<float> angle{-3.1f, 3.1f};
+    for (int i = 0; i < 40; i++) {
+        turns.push_back({angle(random), angle(random)});
+    }
+    for (auto [x, y] : turns) {
+        mat4x4 turn;
+        mat4x4_rotate_X(turn, moved, x);
+        mat4x4_rotate_Y(turn, turn, y);
+        for (Kind kind : {Kind::Triangles, Kind::Mesh, Kind::BentMesh}) {
+            SCOPED_TRACE(testing::Message() << x << ", " << y << ", kind " << static_cast<int>(kind));
+            drawScene(turn, kind);
+            expectShadowOnWall();
+            if (HasFatalFailure()) {
+                return;
+            }
+        }
+    }
+}
+
+TEST_F(CanvasBackendLampTest, TakesTurnsWithALightOutside)
+{
+    auto drawWithLightOutside = [&] {
+        canvas->beginFrame(100, 60);
+        setCamera();
+        canvas->setLightParams({-40, 0, 20}, WHITE);
+        canvas->setShadowDistance(20);
+        drawWall();
+        drawSquare(-4, -4, 8, 4, RED);
+        finish();
+        expectShadow();
+        return pixels;
+    };
+    auto before = drawWithLightOutside();
+    canvas->setShadowDistance(60);
+    drawScene(model, Kind::Mesh);
+    expectShadowOnWall();
+    EXPECT_EQ(drawWithLightOutside(), before);
 }
