@@ -17,5 +17,5 @@ mssm_add_gtest(vulkan_canvas_tests
         vulk_canvas
 )
 
-mssm_add_canvas_backend_tests(vulkan_canvas_tests)
+mssm_add_canvas_backend_tests(vulkan_canvas_tests 3D)
 mssm_add_vulkan_test_shaders(vulkan_canvas_tests)
