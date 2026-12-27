@@ -111,3 +111,18 @@ jobs:
 
       - name: Test
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ctest --test-dir tests/build/ci --output-on-failure --no-tests=error
+
+      # The benchmarks have code that is only for Windows. This only checks that they
+      # compile. The Vulkan ones are left out where glslangValidator isn't installed.
+      - name: Configure the benchmarks
+        if: runner.os != 'macOS'
+        run: >
+          cmake -S benchmarks -B benchmarks/build/ci -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+
+      - name: Build the benchmarks
+        if: runner.os != 'macOS'
+        run: cmake --build benchmarks/build/ci --target all -- -k 0

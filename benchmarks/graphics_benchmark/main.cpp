@@ -18,6 +18,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifndef NOGDI
+#define NOGDI // its TRANSPARENT would replace the color
+#endif
 #include <windows.h>
 #else
 #include <time.h>
