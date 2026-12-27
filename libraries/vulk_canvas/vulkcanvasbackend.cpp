@@ -22,7 +22,10 @@ constexpr VkDeviceSize MaxKeptUploadSize = 16 * 1024 * 1024;
 
 constexpr VkFormat DepthFormat = VK_FORMAT_D32_SFLOAT;
 
-constexpr VkImageSubresourceRange WholeImage{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+constexpr VkImageSubresourceRange WholeImage{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
+
+// Keeps floors sharp that are seen from a low angle. More than this hardly looks better.
+constexpr float MaxAnisotropy = 8;
 
 struct PushConstants2d {
     float canvasWidth;
@@ -82,16 +85,17 @@ struct VulkCanvasBackend::Image {
     VulkHandle<VkImageView> view;
     const uint32_t width;
     const uint32_t height;
+    const uint32_t numSizes; // its own, and those of its smaller copies
 
-    Image(VulkDevice& device, uint32_t width, uint32_t height, VkFormat format, VkSampleCountFlagBits numSamples, VkImageUsageFlags usage)
-        : image{device}, view{device}, width{width}, height{height}
+    Image(VulkDevice& device, uint32_t width, uint32_t height, VkFormat format, VkSampleCountFlagBits numSamples, VkImageUsageFlags usage, uint32_t numSizes = 1)
+        : image{device}, view{device}, width{width}, height{height}, numSizes{numSizes}
     {
         VkImageCreateInfo imageInfo{};
         imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         imageInfo.imageType = VK_IMAGE_TYPE_2D;
         imageInfo.format = format;
         imageInfo.extent = {width, height, 1};
-        imageInfo.mipLevels = 1;
+        imageInfo.mipLevels = numSizes;
         imageInfo.arrayLayers = 1;
         imageInfo.samples = numSamples;
         imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -179,10 +183,12 @@ struct VulkCanvasBackend::Texture {
     const VkDescriptorSet set;
     const VkDescriptorSet repeatingSet; // for 3D
     bool canBeDrawn{false}; // from the first upload on
+    bool hasOldCopies{true}; // whether it changed since its smaller copies were made
 
     Texture(VulkDevice& device, uint32_t width, uint32_t height, TextureFormat format, VkSampler sampler, VkSampler repeatingSampler, TextureSets& sets)
         : image{device, width, height, format == TextureFormat::RGBA ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8_UNORM,
-                VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT},
+                VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                format == TextureFormat::RGBA ? numTextureSizes(width, height) : 1},
           format{format}, sets{sets}, set{sets.take()}, repeatingSet{sets.take()}
     {
         fillSet(device, set, sampler);
@@ -306,7 +312,7 @@ VulkCanvasBackend::VulkCanvasBackend(VulkDevice& device, VkFormat targetFormat, 
 {
     createSampler(smoothSampler, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     createSampler(sharpSampler, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
-    createSampler(repeatingSampler, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+    createSampler(repeatingSampler, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT, true);
     createSetLayout(textureLayout, {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
     createPipelineLayout(layout2d, {textureLayout}, sizeof(PushConstants2d));
     createPass(passWithoutDepth, false);
@@ -325,7 +331,7 @@ VulkCanvasBackend::~VulkCanvasBackend()
     device.waitForIdle();
 }
 
-void VulkCanvasBackend::createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter, VkSamplerAddressMode outside)
+void VulkCanvasBackend::createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter, VkSamplerAddressMode outside, bool usesSmallerCopies)
 {
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -335,6 +341,14 @@ void VulkCanvasBackend::createSampler(VulkHandle<VkSampler>& sampler, VkFilter f
     info.addressModeU = outside;
     info.addressModeV = outside;
     info.addressModeW = outside;
+    if (usesSmallerCopies) {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(device, &properties);
+        info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        info.maxLod = VK_LOD_CLAMP_NONE;
+        info.anisotropyEnable = VK_TRUE;
+        info.maxAnisotropy = std::min(MaxAnisotropy, properties.limits.maxSamplerAnisotropy);
+    }
     VkSampler handle{};
     check(device.fn.vkCreateSampler(device, &info, nullptr, &handle), "vkCreateSampler");
     sampler.setHandle(handle);
@@ -763,6 +777,7 @@ void VulkCanvasBackend::copyUploads(VkCommandBuffer commands, Flight& flight)
         device.fn.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                        0, 0, nullptr, 0, nullptr, 1, &barrier);
         texture.canBeDrawn = true;
+        texture.hasOldCopies = true;
 
         flight.garbage.push_back(std::move(upload.texture)); // it can be destroyed before the GPU is done
     }
@@ -787,6 +802,62 @@ void VulkCanvasBackend::copyUploads(VkCommandBuffer commands, Flight& flight)
         meshUploads.clear();
     }
     uploadBytes = {}; // also frees the memory, because the first frame can have every image
+}
+
+// Only 3D uses them, so a program that keeps changing an image in 2D doesn't wait for this
+void VulkCanvasBackend::makeSmallerCopies(VkCommandBuffer commands, const CanvasFrame& frame)
+{
+    for (auto& draw : frame.draws3d) {
+        if (draw.texture == NoTexture) {
+            continue;
+        }
+        auto& texture = *textures.at(draw.texture);
+        if (!texture.hasOldCopies) {
+            continue;
+        }
+        texture.hasOldCopies = false;
+
+        auto& image = texture.image;
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image.image;
+        barrier.subresourceRange = WholeImage;
+        barrier.subresourceRange.levelCount = 1;
+        auto change = [&](uint32_t size, VkImageLayout from, VkAccessFlags written, VkPipelineStageFlags after,
+                          VkImageLayout to, VkAccessFlags access, VkPipelineStageFlags before) {
+            barrier.subresourceRange.baseMipLevel = size;
+            barrier.oldLayout = from;
+            barrier.newLayout = to;
+            barrier.srcAccessMask = written;
+            barrier.dstAccessMask = access;
+            device.fn.vkCmdPipelineBarrier(commands, after, before, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        };
+        auto size = [&](uint32_t level) {
+            return VkOffset3D{static_cast<int32_t>(std::max(1u, image.width >> level)), static_cast<int32_t>(std::max(1u, image.height >> level)), 1};
+        };
+
+        // Each copy is made from the one before. Earlier frames can still use the old ones.
+        change(0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        for (uint32_t level = 1; level < image.numSizes; level++) {
+            change(level, VK_IMAGE_LAYOUT_UNDEFINED, 0, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+            VkImageBlit blit{};
+            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level - 1, 0, 1};
+            blit.srcOffsets[1] = size(level - 1);
+            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+            blit.dstOffsets[1] = size(level);
+            device.fn.vkCmdBlitImage(commands, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                     image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+            change(level, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        }
+        barrier.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
+        change(0, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    }
 }
 
 void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
@@ -1003,6 +1074,9 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
 
     flight.commands.begin(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
     copyUploads(flight.commands, flight);
+    if (has3d) {
+        makeSmallerCopies(flight.commands, frame);
+    }
     if (hasTarget) {
         flight.vertices.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
         flight.ellipses.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.ellipses.data(), frame.ellipses.size() * sizeof(CanvasEllipse));

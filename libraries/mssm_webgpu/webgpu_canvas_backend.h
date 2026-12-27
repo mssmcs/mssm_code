@@ -18,6 +18,8 @@ private:
         WebGpuBindGroup bindGroup;
         WebGpuBindGroup repeatingBindGroup; // for meshes. Only RGBA textures have it.
         TextureFormat   format;
+        uint32_t        numSizes{1};        // its own, and those of its smaller copies
+        bool            hasOldCopies{true}; // whether it changed since its smaller copies were made
     };
 
     struct Mesh {
@@ -64,6 +66,7 @@ private:
     WebGpuPipeline   trianglePipeline;
     WebGpuPipeline   linePipeline;
     WebGpuPipeline   skinnedPipeline; // for meshes with bones
+    WebGpuPipeline   copyPipeline;    // makes the smaller copies of textures
     WebGpuBindGroup  settingsBindGroup;
     FrameBuffer      settingsBuffer;
     FrameBuffer      boneBuffer;
@@ -98,12 +101,14 @@ private:
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d);
     Pipelines2d createPipelines2d(bool hasDepth);
     void prepare3d();
+    void createCopyPipeline();
 
     void createSamples();
     void createDepth();
     // Returns true if there is a new, larger buffer
     bool upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes);
     void upload3d(const CanvasFrame& frame);
+    void makeSmallerCopies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of textures that changed
 
     void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame);
     void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw);
