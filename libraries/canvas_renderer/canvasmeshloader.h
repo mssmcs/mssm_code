@@ -24,6 +24,7 @@ private:
     uint32_t                     boneCount;
     std::optional<Image>         texture;
     MeshBox                      box;
+    bool                         hasOpaqueColors;
 
 public:
     template <typename TVertex>
@@ -35,6 +36,8 @@ public:
 
     MeshId       id() const { return mesh; }
     const MeshBox& getBox() const { return box; } // bones can move vertices out of it
+    // Whether nothing shows through it. That can change with its texture.
+    bool isOpaque() const { return hasOpaqueColors && (!texture || texture->img->isOpaque()); }
     uint32_t     getIndexCount() const override { return indexCount; }
     uint32_t     getBoneCount() const override { return boneCount; }
     MeshType     getMeshType() const override

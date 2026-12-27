@@ -1,5 +1,6 @@
 #include "canvasimageloader.h"
 
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -16,9 +17,11 @@ private:
     std::weak_ptr<CanvasBackend> weakBackend;
     TextureId                    texture;
     std::vector<Color>           cached;
+    bool                         opaque{false};
 
     void upload(const Color* newPixels)
     {
+        opaque = std::all_of(newPixels, newPixels + static_cast<size_t>(w) * h, [](const Color& c) { return c.a == 255; });
         if (auto backend = weakBackend.lock()) {
             backend->updateTexture(texture, {0, 0, w, h}, newPixels, w * static_cast<int>(sizeof(Color)));
         }
@@ -59,6 +62,7 @@ public:
     CanvasImage& operator=(const CanvasImage&) = delete;
 
     uint32_t textureIndex() const override { return texture; }
+    bool isOpaque() const override { return opaque; }
 };
 
 } // namespace

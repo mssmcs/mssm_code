@@ -1,4 +1,5 @@
 #include <filesystem>
+#include <functional>
 #include <gtest/gtest.h>
 #include <memory>
 #include <optional>
@@ -58,12 +59,18 @@ protected:
         return mesh;
     }
 
-    // Where a point ends up on the canvas, and its depth in z
-    static Vec3d onScreen(const CanvasDraw3d& draw, float x, float y, float z)
+    const CanvasInstance& instance(const CanvasDraw3d& draw, uint32_t i = 0) const
+    {
+        EXPECT_LT(i, draw.instanceCount);
+        return backend.frame.instances.at(draw.firstInstance + i);
+    }
+
+    // Where a point of the first copy ends up on the canvas, and its depth in z
+    Vec3d onScreen(const CanvasDraw3d& draw, float x, float y, float z) const
     {
         const vec4 point = {x, y, z, 1};
         vec4 world, clip;
-        mat4x4_mul_vec4(world, draw.model, point);
+        mat4x4_mul_vec4(world, instance(draw).model, point);
         mat4x4_mul_vec4(clip, draw.viewProjection, world);
         return {(clip[0] / clip[3] + 1) * 100, (1 - clip[1] / clip[3]) * 50, clip[2] / clip[3]};
     }
@@ -211,12 +218,13 @@ TEST_F(CanvasRenderer3dTest, MeshLookIsForOneDraw)
     canvas->drawMesh(mesh, model);
     canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, WHITE);
     auto& draws = finish();
-    ASSERT_EQ(draws.size(), 3u);
-    EXPECT_EQ(draws[0].tint, ORANGE);
-    EXPECT_TRUE(draws[0].glows);
-    for (int i : {1, 2}) {
-        EXPECT_EQ(draws[i].tint, WHITE);
-        EXPECT_FALSE(draws[i].glows);
+    ASSERT_EQ(draws.size(), 2u);
+    ASSERT_EQ(draws[0].instanceCount, 2u);
+    EXPECT_EQ(instance(draws[0]).tint, ORANGE);
+    EXPECT_EQ(instance(draws[0]).glows, 1);
+    for (auto& plain : {instance(draws[0], 1), instance(draws[1])}) {
+        EXPECT_EQ(plain.tint, WHITE);
+        EXPECT_EQ(plain.glows, 0);
     }
 }
 
@@ -235,7 +243,7 @@ TEST_F(CanvasRenderer3dTest, MeshKeepsItsTexture)
     EXPECT_EQ(finish().at(0).texture, texture);
 }
 
-TEST_F(CanvasRenderer3dTest, EachDrawHasItsOwnBones)
+TEST_F(CanvasRenderer3dTest, EachCopyHasItsOwnBones)
 {
     TriangularMesh<SkinnedVertex> bent;
     for (const auto& corner : triangle().vertices) {
@@ -252,7 +260,7 @@ TEST_F(CanvasRenderer3dTest, EachDrawHasItsOwnBones)
     std::vector<BoneMatrix> bones(2);
     bones[1][12] = 7;
     canvas->drawMesh(mesh, model, {.bones = bones});
-    bones[1][12] = 8; // the first draw has copies
+    bones[1][12] = 8; // the first copy keeps its own
     canvas->drawMesh(mesh, model, {.bones = bones});
     bones.pop_back();
     EXPECT_THROW(canvas->drawMesh(mesh, model, {.bones = bones}), std::logic_error);
@@ -264,12 +272,151 @@ TEST_F(CanvasRenderer3dTest, EachDrawHasItsOwnBones)
     canvas->drawMesh(mesh, outside, {.bones = bones});
 
     auto& draws = finish();
-    ASSERT_EQ(draws.size(), 3u);
-    EXPECT_EQ(backend.frame.bones.at(draws[0].firstBone + 1)[12], 7);
-    EXPECT_EQ(backend.frame.bones.at(draws[1].firstBone + 1)[12], 8);
+    ASSERT_EQ(draws.size(), 1u);
+    ASSERT_EQ(draws[0].instanceCount, 3u);
+    EXPECT_EQ(backend.frame.bones.at(instance(draws[0], 0).firstBone + 1)[12], 7);
+    EXPECT_EQ(backend.frame.bones.at(instance(draws[0], 1).firstBone + 1)[12], 8);
     canvas->beginFrame(200, 100);
     canvas->endFrame();
     EXPECT_TRUE(backend.frame.bones.empty());
+}
+
+TEST_F(CanvasRenderer3dTest, CopiesOfAMeshJoinEvenWithOthersBetween)
+{
+    StaticMesh trunk{loader, triangle()};
+    StaticMesh leaves{loader, triangle()};
+    mat4x4 model;
+    for (int i = 0; i < 3; i++) {
+        mat4x4_translate(model, static_cast<float>(i), 0, 0);
+        canvas->drawMesh(trunk, model);
+        canvas->setModelMatrix(model); // only matters for lines and polygons
+        canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+        canvas->drawMesh(leaves, model, {GREEN});
+    }
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 5u); // each line has its own model matrix
+    EXPECT_EQ(backend.frame.instances.size(), 9u);
+    int numLines = 0;
+    int numMeshes = 0;
+    for (auto& draw : draws) {
+        if (draw.isLines) {
+            EXPECT_EQ(draw.instanceCount, 1u);
+            EXPECT_EQ(instance(draw).model[3][0], numLines++);
+            continue;
+        }
+        ASSERT_EQ(draw.instanceCount, 3u);
+        for (int i = 0; i < 3; i++) {
+            EXPECT_EQ(instance(draw, i).model[3][0], i); // in order
+            EXPECT_EQ(instance(draw, i).tint, numMeshes == 0 ? WHITE : GREEN);
+        }
+        numMeshes++;
+    }
+    EXPECT_EQ(numLines, 3);
+
+    // Nothing is left for the next frame
+    canvas->beginFrame(200, 100);
+    canvas->drawMesh(leaves, model);
+    auto& next = finish();
+    ASSERT_EQ(next.size(), 1u);
+    EXPECT_EQ(next[0].instanceCount, 1u);
+    EXPECT_EQ(backend.frame.instances.size(), 1u);
+}
+
+TEST_F(CanvasRenderer3dTest, PolygonDoesntJoinAcrossAModelMatrixWithAMeshBetween)
+{
+    StaticMesh mesh{loader, triangle()};
+    mat4x4 model;
+    mat4x4_identity(model);
+    canvas->drawMesh(mesh, model);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    mat4x4_translate(model, 5, 0, 0);
+    canvas->setModelMatrix(model);
+    canvas->drawMesh(mesh, model); // joins the first, so the line is still the last draw
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 3u);
+    EXPECT_EQ(draws[0].instanceCount, 2u);
+    EXPECT_EQ(instance(draws[2]).model[3][0], 5);
+}
+
+TEST_F(CanvasRenderer3dTest, CopiesWithOtherSettingsDontJoin)
+{
+    StaticMesh mesh{loader, triangle()};
+    mat4x4 model;
+    mat4x4_identity(model);
+    canvas->drawMesh(mesh, model);
+    canvas->setCameraParams({0, 0, 11}, {0, 0, 0}, {0, 1, 0}, 1, 100);
+    canvas->drawMesh(mesh, model);
+    canvas->setCameraParams(CameraParams{});
+    canvas->drawMesh(mesh, model);
+    canvas->setLightParams({1, 2, 3}, YELLOW);
+    canvas->drawMesh(mesh, model);
+    canvas->setClip(50, 0, 100, 100);
+    canvas->drawMesh(mesh, model);
+    canvas->resetClip();
+    canvas->drawMesh(mesh, model);
+    canvas->setViewport(0, 0, 100, 50);
+    canvas->drawMesh(mesh, model);
+    canvas->resetViewport();
+    canvas->drawMesh(mesh, model);
+    canvas->rect({0, 0}, 5, 5, TRANSPARENT, RED); // on top of what was before it
+    canvas->drawMesh(mesh, model);
+    canvas->drawMesh(mesh, model);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 9u);
+    EXPECT_EQ(draws[8].instanceCount, 2u);
+    EXPECT_EQ(draws[8].draws2dBefore, 1u);
+}
+
+TEST_F(CanvasRenderer3dTest, NothingMovesPastASeeThroughShape)
+{
+    auto seeThrough = triangle();
+    seeThrough.vertices[1].color.w = 0.5f;
+    CanvasImageLoader images{backend};
+    Image window{images, 1, 1, Color(255, 255, 255, 100), true};
+    StaticMesh plain{loader, triangle()};
+    StaticMesh other{loader, triangle()};
+    StaticMesh colored{loader, seeThrough};
+    StaticMesh textured{loader, triangle(), window};
+    mat4x4 model;
+    mat4x4_identity(model);
+
+    // How many draws it takes for two plain ones with something between them
+    auto numDraws = [&](const std::function<void()>& between) {
+        canvas->beginFrame(200, 100);
+        canvas->drawMesh(plain, model);
+        between();
+        canvas->drawMesh(plain, model);
+        return finish().size();
+    };
+    EXPECT_EQ(numDraws([&] { canvas->drawMesh(other, model); }), 2u);
+    EXPECT_EQ(numDraws([&] { canvas->drawMesh(other, model, {Color(255, 255, 255, 254)}); }), 3u);
+    EXPECT_EQ(numDraws([&] { canvas->drawMesh(colored, model); }), 3u);
+    EXPECT_EQ(numDraws([&] { canvas->drawMesh(textured, model); }), 3u);
+    EXPECT_EQ(numDraws([&] { canvas->line3d({0, 0, 0}, {1, 0, 0}, RED); }), 2u);
+    EXPECT_EQ(numDraws([&] { canvas->line3d({0, 0, 0}, {1, 0, 0}, Color(255, 0, 0, 100)); }), 3u);
+    window.setPixel(0, 0, WHITE);
+    window.updatePixels();
+    EXPECT_EQ(numDraws([&] { canvas->drawMesh(textured, model); }), 2u);
+
+    // A see-through copy doesn't move either
+    canvas->beginFrame(200, 100);
+    canvas->drawMesh(plain, model);
+    canvas->drawMesh(other, model);
+    canvas->drawMesh(plain, model, {Color(255, 255, 255, 100)});
+    EXPECT_EQ(finish().size(), 3u);
+
+    // But it can join the draw right before it
+    canvas->beginFrame(200, 100);
+    canvas->drawMesh(plain, model);
+    canvas->drawMesh(plain, model, {Color(255, 255, 255, 100)});
+    canvas->drawMesh(plain, model);
+    canvas->drawMesh(other, model);
+    canvas->drawMesh(plain, model, {Color(255, 255, 255, 100)});
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 3u);
+    EXPECT_EQ(draws[0].instanceCount, 3u);
+    EXPECT_EQ(instance(draws[0], 1).tint.a, 100);
 }
 
 // The triangle goes from 0, 0 to 5 right and 5 up
@@ -372,12 +519,11 @@ TEST_F(CanvasRenderer3dTest, NeverSkipsAMeshThatShows)
         mat4x4_rotate(turned, moved, 1, 2, 3, angle(random));
         mat4x4_scale_aniso(model, turned, size(random), size(random), size(random));
 
-        mat4x4_dup(draw.model, model);
         bool shows = false;
         for (auto& corner : corners.vertices) {
             const vec4 point = {corner.pos.x, corner.pos.y, corner.pos.z, 1};
             vec4 world, clip;
-            mat4x4_mul_vec4(world, draw.model, point);
+            mat4x4_mul_vec4(world, model, point);
             mat4x4_mul_vec4(clip, draw.viewProjection, world);
             shows |= std::abs(clip[0]) <= clip[3] && std::abs(clip[1]) <= clip[3] && clip[2] >= 0 && clip[2] <= clip[3];
         }

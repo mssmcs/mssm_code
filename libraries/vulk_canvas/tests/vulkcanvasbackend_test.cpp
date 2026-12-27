@@ -1,6 +1,7 @@
 #include <deque>
 #include <gtest/gtest.h>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -71,6 +72,23 @@ TEST_F(VulkCanvasBackendTest, KeepsChangesToImagesWithoutATarget)
     finish();
     EXPECT_EQ(at(0, 0), GREEN);
     EXPECT_EQ(at(9, 9), RED);
+}
+
+TEST_F(VulkCanvasBackendTest, PrintsNoNeedlessMessages)
+{
+    canvas.reset();
+    screen.reset();
+    testing::internal::CaptureStderr();
+    screen = createOffscreenCanvas();
+    canvas = std::make_unique<CanvasRenderer>(backend());
+    canvas->beginFrame(100, 60);
+    canvas->setCameraParams({0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 1, 100);
+    canvas->line3d({-1, 0, 0}, {1, 0, 0}, WHITE); // the first 3D shape makes all the 3D pipelines
+    finish();
+    EXPECT_GT(numDrawn(), 0);
+    const std::string printed = testing::internal::GetCapturedStderr();
+    EXPECT_FALSE(printed.contains("vkCreateGraphicsPipelines")) << printed;
+    EXPECT_FALSE(printed.contains("Loading layer library")) << printed;
 }
 
 TEST_F(VulkCanvasBackendTest, DestroysMeshesWhileTheGpuDraws)

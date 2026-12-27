@@ -2,6 +2,7 @@
 
 #include "canvasrenderer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -96,7 +97,7 @@ bool CanvasRenderer::canSee(const MeshBox& box, const mat4x4& model)
     return true;
 }
 
-CanvasDraw3d* CanvasRenderer::startDraw3d(const mat4x4& model)
+CanvasDraw3d* CanvasRenderer::startDraw3d()
 {
     CanvasRect visible = intersect(clip, viewport);
     if (visible.width <= 0 || visible.height <= 0) {
@@ -105,13 +106,48 @@ CanvasDraw3d* CanvasRenderer::startDraw3d(const mat4x4& model)
     auto& draw = frame.draws3d.emplace_back();
     draw.draws2dBefore = static_cast<uint32_t>(frame.draws.size());
     draw.clip = visible;
-    mat4x4_dup(draw.model, model);
     updateViewProjection();
     mat4x4_dup(draw.viewProjection, viewProjection);
     draw.cameraPosition = Vec3f{camera.camera};
     draw.lightPosition = lightPosition;
     draw.lightColor = lightColor;
     return &draw;
+}
+
+void CanvasRenderer::addInstance(size_t drawIndex, const CanvasInstance& instance)
+{
+    instancesAreSorted &= drawIndex + 1 == frame.draws3d.size();
+    frame.instances.push_back(instance);
+    instanceDraws.push_back(static_cast<uint32_t>(drawIndex));
+    frame.draws3d[drawIndex].instanceCount++;
+}
+
+void CanvasRenderer::sortInstances()
+{
+    uint32_t next = 0;
+    for (auto& draw : frame.draws3d) {
+        draw.firstInstance = next;
+        next += draw.instanceCount;
+    }
+    if (instancesAreSorted) {
+        return;
+    }
+    sortedInstances.resize(frame.instances.size());
+    for (auto& draw : frame.draws3d) {
+        draw.instanceCount = 0; // counted again, to see where the next one goes
+    }
+    for (size_t i = 0; i < frame.instances.size(); i++) {
+        auto& draw = frame.draws3d[instanceDraws[i]];
+        sortedInstances[draw.firstInstance + draw.instanceCount] = frame.instances[i];
+        draw.instanceCount++;
+    }
+    frame.instances.swap(sortedInstances);
+}
+
+void CanvasRenderer::sharedSettingsChanged3d()
+{
+    settingsChanged3d = true;
+    firstWithSettings3d = frame.draws3d.size();
 }
 
 void CanvasRenderer::addVertices3d(std::span<const Vertex3dUV> vertices, bool isLines)
@@ -121,16 +157,22 @@ void CanvasRenderer::addVertices3d(std::span<const Vertex3dUV> vertices, bool is
     bool canJoin = draw && !settingsChanged3d && draw->mesh == NoMesh && draw->isLines == isLines
                    && draw->draws2dBefore == frame.draws.size();
     if (!canJoin) {
-        draw = startDraw3d(modelMatrix);
+        draw = startDraw3d();
         if (!draw) {
             return;
         }
+        CanvasInstance instance;
+        mat4x4_dup(instance.model, modelMatrix);
+        addInstance(frame.draws3d.size() - 1, instance);
         draw->isLines = isLines;
         draw->firstVertex = static_cast<uint32_t>(frame.vertices3d.size());
         settingsChanged3d = false;
     }
     frame.vertices3d.insert(frame.vertices3d.end(), vertices.begin(), vertices.end());
     draw->vertexCount += static_cast<uint32_t>(vertices.size());
+    if (std::ranges::any_of(vertices, [](auto& vertex) { return vertex.color.w < 1; })) {
+        firstOpenDraw3d = frame.draws3d.size();
+    }
 }
 
 void CanvasRenderer::line3d(Vec3d p1, Vec3d p2, Color c)
@@ -174,7 +216,7 @@ void CanvasRenderer::setCameraParams(const CameraParams& params)
 {
     camera = params;
     viewChanged = true;
-    settingsChanged3d = true;
+    sharedSettingsChanged3d();
 }
 
 void CanvasRenderer::setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far)
@@ -185,14 +227,14 @@ void CanvasRenderer::setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double n
     camera.near = near;
     camera.far = far;
     viewChanged = true;
-    settingsChanged3d = true;
+    sharedSettingsChanged3d();
 }
 
 void CanvasRenderer::setLightParams(Vec3d pos, Color color)
 {
     lightPosition = Vec3f{pos};
     lightColor = color;
-    settingsChanged3d = true;
+    sharedSettingsChanged3d();
 }
 
 void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const MeshLook& look)
@@ -205,18 +247,38 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     if (canvasMesh->getBoneCount() == 0 && !canSee(canvasMesh->getBox(), model)) {
         return;
     }
-    if (auto* draw = startDraw3d(model)) {
+
+    // Every copy can join the last draw. An opaque one can also join an earlier draw, unless
+    // it would have to pass a see-through shape.
+    bool isOpaque = look.tint.a == 255 && canvasMesh->isOpaque();
+    auto last = lastDraws.find(canvasMesh->id());
+    size_t index = last == lastDraws.end() ? frame.draws3d.size() : last->second;
+    bool canJoin = index < frame.draws3d.size() && index >= firstWithSettings3d
+                   && frame.draws3d[index].draws2dBefore == frame.draws.size()
+                   && (index + 1 == frame.draws3d.size() || (isOpaque && index >= firstOpenDraw3d));
+    if (!canJoin) {
+        auto* draw = startDraw3d();
+        if (!draw) {
+            return;
+        }
         draw->mesh = canvasMesh->id();
-        draw->tint = look.tint;
-        draw->glows = look.glows;
-        draw->firstBone = static_cast<uint32_t>(frame.bones.size());
-        frame.bones.insert(frame.bones.end(), look.bones.begin(), look.bones.end());
         if (auto* texture = canvasMesh->getTexture()) {
             draw->texture = texture->textureIndex();
         }
-        if (meshesInUse.empty() || meshesInUse.back() != mesh.internal) {
-            meshesInUse.push_back(mesh.internal);
-        }
+        meshesInUse.push_back(mesh.internal);
+        index = frame.draws3d.size() - 1;
+        lastDraws[canvasMesh->id()] = static_cast<uint32_t>(index);
+    }
+
+    CanvasInstance instance;
+    mat4x4_dup(instance.model, model);
+    instance.tint = look.tint;
+    instance.glows = look.glows ? 1.0f : 0.0f;
+    instance.firstBone = static_cast<uint32_t>(frame.bones.size());
+    frame.bones.insert(frame.bones.end(), look.bones.begin(), look.bones.end());
+    addInstance(index, instance);
+    if (!isOpaque) {
+        firstOpenDraw3d = frame.draws3d.size();
     }
 }
 

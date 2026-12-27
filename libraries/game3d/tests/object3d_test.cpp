@@ -48,12 +48,14 @@ protected:
         return backend.frame.draws3d;
     }
 
+    const CanvasInstance& instance(const CanvasDraw3d& draw) const { return backend.frame.instances.at(draw.firstInstance); }
+
     // Where a point of the model ends up in the world
-    static Vec3d inWorld(const CanvasDraw3d& draw, float x, float y, float z)
+    Vec3d inWorld(const CanvasDraw3d& draw, float x, float y, float z) const
     {
         const vec4 point = {x, y, z, 1};
         vec4 world;
-        mat4x4_mul_vec4(world, draw.model, point);
+        mat4x4_mul_vec4(world, instance(draw).model, point);
         return {world[0], world[1], world[2]};
     }
 };
@@ -70,8 +72,8 @@ TEST_F(Object3dTest, DrawsAtItsPlaceTurnedAndScaled)
     expectNear(inWorld(draw, 0, 0, 0), {10, 20, 30});
     expectNear(inWorld(draw, 0, 0, -1), {8, 20, 30}); // its front
     expectNear(inWorld(draw, 0, 1, 0), {10, 22, 30});
-    EXPECT_EQ(draw.tint, RED);
-    EXPECT_FALSE(draw.glows);
+    EXPECT_EQ(instance(draw).tint, RED);
+    EXPECT_EQ(instance(draw).glows, 0);
     expectNear(object.size(), {2, 2, 2});
 }
 
@@ -81,8 +83,8 @@ TEST_F(Object3dTest, CanGlow)
     object.glows = true;
     object.draw(*canvas);
     auto& draw = finish().at(0);
-    EXPECT_TRUE(draw.glows);
-    EXPECT_EQ(draw.tint, WHITE);
+    EXPECT_EQ(instance(draw).glows, 1);
+    EXPECT_EQ(instance(draw).tint, WHITE);
 }
 
 TEST_F(Object3dTest, MovesByItsVelocity)

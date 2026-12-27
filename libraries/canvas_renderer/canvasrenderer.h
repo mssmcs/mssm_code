@@ -5,6 +5,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "canvas3d.h"
@@ -53,6 +54,15 @@ private:
     // Whether something changed since the last 3D draw, so new shapes can't join it
     bool settingsChanged3d{true};
 
+    // Copies of a mesh join its last draw, even if other shapes came after that. Depth decides
+    // what is in front, so the order only matters for see-through shapes.
+    std::unordered_map<MeshId, uint32_t> lastDraws;     // index into CanvasFrame::draws3d
+    std::vector<uint32_t>       instanceDraws;          // which draw each instance belongs to
+    std::vector<CanvasInstance> sortedInstances;        // only kept to use its memory again
+    bool                        instancesAreSorted{true};
+    size_t firstWithSettings3d{0}; // the draws from here on have the current camera, light and clip
+    size_t firstOpenDraw3d{0};     // a mesh can join from here on without passing a see-through shape
+
     // Only calculated again when it is needed after the camera or viewport changed
     mat4x4 viewProjection;
     bool   viewChanged{true};
@@ -77,7 +87,10 @@ private:
     static std::vector<Vec2d> arcPoints(Vec2d center, double w, double h, double a, double alen);
 
     // Returns null if everything is clipped, so there is nothing to draw
-    CanvasDraw3d* startDraw3d(const mat4x4& model);
+    CanvasDraw3d* startDraw3d();
+    void addInstance(size_t drawIndex, const CanvasInstance& instance);
+    void sortInstances(); // puts those of each draw together
+    void sharedSettingsChanged3d(); // those that all copies in a draw have in common
     void addVertices3d(std::span<const Vertex3dUV> vertices, bool isLines);
     void calcViewProjection(mat4x4& result) const;
     void updateViewProjection(); // if the camera or viewport changed

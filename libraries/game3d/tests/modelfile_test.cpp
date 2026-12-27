@@ -331,9 +331,10 @@ TEST_F(ModelFileTest, ObjectsPlayAnimations)
     moving.draw(canvas);
     copy.draw(canvas);
     canvas.endFrame();
-    auto& draws = backend.frame.draws3d;
-    ASSERT_EQ(draws.size(), 4u);
-    auto boneOf = [&](int i) { return column(backend.frame.bones.at(draws[i].firstBone), 3); };
+    ASSERT_EQ(backend.frame.draws3d.size(), 2u); // the last three are copies of the same mesh
+    auto& instances = backend.frame.instances;
+    ASSERT_EQ(instances.size(), 4u);
+    auto boneOf = [&](int i) { return column(backend.frame.bones.at(instances[i].firstBone), 3); };
     expectNear(boneOf(2) - boneOf(1), {-0.5, 0, 0}); // a quarter of the way, at half the size
     expectNear(boneOf(3) - boneOf(1), {-1.5, 0, 0});
 }

@@ -2,6 +2,7 @@
 #define WEBGPU_CANVAS_BACKEND_H
 
 #include <map>
+#include <span>
 
 #include "canvasbackend.h"
 #include "webgpu_context.h"
@@ -67,6 +68,7 @@ private:
     FrameBuffer      settingsBuffer;
     FrameBuffer      boneBuffer;
     FrameBuffer      vertexBuffer3d;
+    FrameBuffer      instanceBuffer;
 
     std::map<TextureId, Texture> textures;
     TextureId nextTextureId{1};
@@ -92,7 +94,7 @@ private:
     template <typename TVertex>
     MeshId addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices);
     WebGpuTexture createTarget(WGPUTextureFormat format);
-    WebGpuPipeline createPipeline(const WGPUVertexBufferLayout& vertices, WGPUShaderModule shader, WGPUPipelineLayout layout,
+    WebGpuPipeline createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, WGPUPipelineLayout layout,
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d);
     Pipelines2d createPipelines2d(bool hasDepth);
     void prepare3d();

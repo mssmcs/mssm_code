@@ -1,5 +1,6 @@
 #include <cmath>
 #include <gtest/gtest.h>
+#include <random>
 #include <vector>
 
 #include "canvasbackendtest.h"
@@ -335,6 +336,49 @@ TEST_F(CanvasBackend3dTest, MixesMeshesTexturesAndOtherShapes)
     EXPECT_TRUE(isOnly(15, false, false, true));
     EXPECT_TRUE(isOnly(75, false, false, true));
     EXPECT_EQ(numDrawn(), 900);
+}
+
+TEST_F(CanvasBackend3dTest, CopiesInOneDrawLookLikeSeparateOnes)
+{
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    Image green{images, 1, 1, GREEN};
+    std::vector<StaticMesh> meshes;
+    meshes.emplace_back(loader, square(0, 0, 15, 0, WHITE));
+    meshes.emplace_back(loader, square(0, 0, 10, 0, WHITE), green);
+    meshes.emplace_back(loader, square(0, 0, 12, 0, Color(0, 0, 255, 128)));
+
+    // Many overlap. The same numbers come out each time.
+    auto drawAll = [&](bool isSeparate) {
+        std::mt19937 random{5};
+        for (int i = 0; i < 300; i++) {
+            auto next = [&](int limit) { return static_cast<int>(random() % limit); };
+            const StaticMesh& mesh = meshes[next(10) == 0 ? 2 : next(2)];
+            mat4x4_translate(model, static_cast<float>(next(100) - 55), static_cast<float>(next(60) - 35), -0.01f * static_cast<float>(next(1000)));
+            Color tint(100 + next(150), 100 + next(150), 100 + next(150), next(10) == 0 ? 100 : 255);
+            canvas->drawMesh(mesh, model, {tint, next(3) == 0});
+            if (isSeparate) {
+                canvas->resetClip(); // so the next one can't join
+            }
+        }
+        finish();
+        std::vector<Color> pixels;
+        for (int y = 0; y < 60; y++) {
+            for (int x = 0; x < 100; x++) {
+                pixels.push_back(at(x, y));
+            }
+        }
+        return pixels;
+    };
+    auto separate = drawAll(true);
+    canvas->beginFrame(100, 60);
+    auto together = drawAll(false);
+    int numDifferent = 0;
+    for (size_t i = 0; i < separate.size(); i++) {
+        numDifferent += !(separate[i] == together[i]);
+    }
+    EXPECT_EQ(numDifferent, 0);
+    EXPECT_GT(numDrawn(), 4000);
 }
 
 TEST_F(CanvasBackend3dTest, EllipsesGoOnTopOfEarlierAndUnderLater3d)
