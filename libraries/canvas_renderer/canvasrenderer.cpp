@@ -383,7 +383,7 @@ void CanvasRenderer::polyline(std::initializer_list<Vec2d> points, Color color)
 
 void CanvasRenderer::point(Vec2d pos, Color c)
 {
-    // A 2 x 2 square, like the Vulkan back end
+    // A 2 x 2 square
     rect(pos - Vec2d{1, 1}, 2, 2, TRANSPARENT, c);
 }
 

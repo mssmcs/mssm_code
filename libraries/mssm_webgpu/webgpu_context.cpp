@@ -1,9 +1,13 @@
 #include "webgpu_context.h"
 
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <vector>
+
+#include <webgpu/wgpu.h>
 
 namespace mssm {
 
@@ -56,6 +60,28 @@ const char* backendName(WGPUBackendType backend)
     }
 }
 
+std::string adapterDescription(WGPUAdapter adapter)
+{
+    WGPUAdapterInfo info{};
+    if (wgpuAdapterGetInfo(adapter, &info) != WGPUStatus_Success) {
+        return "unknown";
+    }
+    std::string text = toString(info.device) + " (" + backendName(info.backendType) + ")";
+    wgpuAdapterInfoFreeMembers(info);
+    return text;
+}
+
+bool canDrawTo(WGPUAdapter adapter, WGPUSurface surface)
+{
+    if (!surface) {
+        return true;
+    }
+    WGPUSurfaceCapabilities capabilities{};
+    bool canDraw = wgpuSurfaceGetCapabilities(surface, adapter, &capabilities) == WGPUStatus_Success && capabilities.formatCount > 0;
+    wgpuSurfaceCapabilitiesFreeMembers(capabilities);
+    return canDraw;
+}
+
 } // namespace
 
 std::string toString(WGPUStringView text)
@@ -74,12 +100,13 @@ WebGpuContext::WebGpuContext()
     }
 }
 
-void WebGpuContext::connect(WGPUSurface surface)
+WebGpuAdapter WebGpuContext::requestAdapter(WGPUSurface surface)
 {
     Request<WebGpuAdapter> adapterRequest;
 
     WGPURequestAdapterOptions options{};
     options.featureLevel = WGPUFeatureLevel_Core;
+    options.powerPreference = WGPUPowerPreference_HighPerformance;
     options.compatibleSurface = surface;
 
     WGPURequestAdapterCallbackInfo onAdapter{};
@@ -94,7 +121,30 @@ void WebGpuContext::connect(WGPUSurface surface)
 
     wgpuInstanceRequestAdapter(instance.get(), &options, onAdapter);
     waitFor(instance.get(), adapterRequest, "a GPU");
-    adapter = std::move(adapterRequest.result);
+    return std::move(adapterRequest.result);
+}
+
+WebGpuAdapter WebGpuContext::findAdapter(const std::string& name, WGPUSurface surface)
+{
+    std::vector<WGPUAdapter> found(wgpuInstanceEnumerateAdapters(instance.get(), nullptr, nullptr));
+    found.resize(wgpuInstanceEnumerateAdapters(instance.get(), nullptr, found.data()));
+    std::vector<WebGpuAdapter> adapters(found.begin(), found.end()); // so they release themselves
+
+    std::string names;
+    for (auto& candidate : adapters) {
+        std::string candidateName = adapterDescription(candidate.get());
+        names += "\n  " + candidateName;
+        if (candidateName.find(name) != std::string::npos && canDrawTo(candidate.get(), surface)) {
+            return std::move(candidate);
+        }
+    }
+    throw std::runtime_error("MSSM_GPU is set to \"" + name + "\", but the graphics cards are:" + names);
+}
+
+void WebGpuContext::connect(WGPUSurface surface)
+{
+    const char* wanted = std::getenv("MSSM_GPU");
+    adapter = wanted ? findAdapter(wanted, surface) : requestAdapter(surface);
 
     Request<WebGpuDevice> deviceRequest;
 
@@ -120,13 +170,7 @@ void WebGpuContext::connect(WGPUSurface surface)
 
 std::string WebGpuContext::description() const
 {
-    WGPUAdapterInfo info{};
-    if (!adapter || wgpuAdapterGetInfo(adapter.get(), &info) != WGPUStatus_Success) {
-        return "not connected";
-    }
-    std::string text = toString(info.device) + " (" + backendName(info.backendType) + ")";
-    wgpuAdapterInfoFreeMembers(info);
-    return text;
+    return adapter ? adapterDescription(adapter.get()) : "not connected";
 }
 
 } // namespace mssm

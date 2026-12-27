@@ -1,27 +1,30 @@
 set(NAME "mssm_graphics_vulk")
-# DEPENDS_ON: vulkan window vulk_canvas paths array sound rand vulkan_glfw mssm_graphics canvas3d
+# DEPENDS_ON: vulkan vulk_canvas vulkan_glfw mssm_graphics canvas_renderer window
 
-# include(${PROJECT_SOURCE_DIR}/cmake/StaticAnalyzers.cmake)
+# Graphics and Graphics3d that draw with Vulkan, through CanvasRenderer and VulkCanvasBackend
 
 add_library(${NAME} STATIC
-vulkbackendwindow.h vulkbackendwindow.cpp
-vulkgraphicsbackend.h vulkgraphicsbackend.cpp
-graphics3d.h graphics3d.cpp
-graphics.h
-graphics.cpp
+    graphics.h
+    graphics.cpp
+    graphics3d.h
+    graphics3d.cpp
+    vulkcanvasgraphicsbackend.h
+    vulkcanvasgraphicsbackend.cpp
+    vulkcanvaswindow.h
+    vulkcanvaswindow.cpp
 )
 
-target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} )
+target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
 
-target_link_libraries(${NAME} PUBLIC 
-vulk
-vulk_canvas
-vulk_glfw
-mssm_graphics
-canvas3d
+target_link_libraries(${NAME} PUBLIC
+    vulk
+    vulk_canvas
+    vulk_glfw
+    mssm_graphics
+    canvas_renderer
+    mssm_window
 )
-
 
 if(MSSM_BUILD_TESTS)
     add_subdirectory(tests)
