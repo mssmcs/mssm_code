@@ -101,6 +101,7 @@ void CanvasRenderer::beginFrame(int width, int height)
     frame.width = width;
     frame.height = height;
     frame.vertices.clear();
+    frame.ellipses.clear();
     frame.draws.clear();
     frame.vertices3d.clear();
     frame.bones.clear();
@@ -124,12 +125,19 @@ void CanvasRenderer::endFrame()
 
 bool CanvasRenderer::startTriangles(TextureId texture)
 {
+    return startDraw(texture, false);
+}
+
+bool CanvasRenderer::startDraw(TextureId texture, bool isEllipses)
+{
     if (clip.width <= 0 || clip.height <= 0) {
         return false;
     }
     bool follows3d = !frame.draws3d.empty() && frame.draws3d.back().draws2dBefore == frame.draws.size();
-    if (frame.draws.empty() || follows3d || frame.draws.back().texture != texture || frame.draws.back().clip != clip) {
-        frame.draws.push_back({texture, clip, static_cast<uint32_t>(frame.vertices.size()), 0});
+    if (frame.draws.empty() || follows3d || frame.draws.back().texture != texture || frame.draws.back().clip != clip
+        || (frame.draws.back().ellipseCount > 0) != isEllipses) {
+        frame.draws.push_back({texture, clip, static_cast<uint32_t>(frame.vertices.size()), 0,
+                               static_cast<uint32_t>(frame.ellipses.size()), 0});
     }
     return true;
 }
@@ -301,6 +309,18 @@ void CanvasRenderer::line(Vec2d p1, Vec2d p2, Color c)
 
 void CanvasRenderer::ellipse(Vec2d center, double w, double h, Color c, Color f)
 {
+    // The back end's own ellipses are much faster than triangles. But they aren't right for tiny
+    // ones, and the viewport would have to squeeze their border too.
+    bool isTiny = std::abs(w) < 2 || std::abs(h) < 2;
+    if (!isTiny && viewport == fullCanvas()) {
+        if ((c.a > 0 || f.a > 0) && startDraw(NoTexture, true)) {
+            frame.ellipses.push_back({static_cast<float>(center.x), static_cast<float>(center.y),
+                                      static_cast<float>(std::abs(w) / 2), static_cast<float>(std::abs(h) / 2), c, f});
+            frame.draws.back().ellipseCount++;
+        }
+        return;
+    }
+
     auto points = arcPoints(center, w, h, 0, std::numbers::pi * 2);
     points.pop_back(); // the last point is the first one again
     fillPolygon(points, f);

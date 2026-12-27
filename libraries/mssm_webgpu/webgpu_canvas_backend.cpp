@@ -42,6 +42,55 @@ fn colorMain(vertex: Vertex) -> @location(0) vec4f {
 fn alphaMain(vertex: Vertex) -> @location(0) vec4f {
     return vec4f(vertex.color.rgb, vertex.color.a * textureSample(image, textureSampler, vertex.uv).r);
 }
+
+struct Ellipse {
+    @builtin(position) position: vec4f,
+    @location(0) fromCenter: vec2f,
+    @location(1) @interpolate(flat) radius: vec2f,
+    @location(2) @interpolate(flat) border: vec4f,
+    @location(3) @interpolate(flat) fill: vec4f,
+}
+
+// Each instance is an ellipse, and becomes a rectangle a bit larger than it. The fragment
+// shader decides which pixels are in the ellipse.
+@vertex
+fn ellipseVertexMain(@builtin(vertex_index) vertex: u32, @location(0) center: vec2f, @location(1) radius: vec2f,
+                     @location(2) border: vec4f, @location(3) fill: vec4f) -> Ellipse {
+    var corners = array(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1));
+
+    // Half of the border is outside of the ellipse, and the edge is blended
+    let fromCenter = corners[vertex] * (radius + 1.5);
+    let scaled = (center + fromCenter) / canvasSize * 2.0 - 1.0;
+    return Ellipse(vec4f(scaled.x, -scaled.y, 0.0, 1.0), fromCenter, radius, border, fill);
+}
+
+// The Vulkan shader does the same, so a program looks the same with both
+@fragment
+fn ellipseMain(ellipse: Ellipse) -> @location(0) vec4f {
+    let radius = ellipse.radius;
+
+    // How far the pixel is outside of the edge (or inside, if negative), in the canvas's units.
+    // This is exact for a circle, and close to it near the edge of an ellipse.
+    let size = length(ellipse.fromCenter / radius); // 1 at the edge
+    let slope = length(ellipse.fromCenter / (radius * radius));
+    let outside = (size - 1.0) * select(min(radius.x, radius.y), size / slope, slope > 0.0);
+
+    // How much of the pixel is inside of the edge, and on the border, which is 1 unit wide
+    let pixelsPerUnit = 1.0 / fwidth(ellipse.fromCenter.y);
+    let pixels = outside * pixelsPerUnit;
+    let halfLine = 0.5 * pixelsPerUnit;
+    let inside = clamp(0.5 - pixels, 0.0, 1.0);
+    let onBorder = clamp(0.5 - (pixels - halfLine), 0.0, 1.0) - clamp(0.5 - (pixels + halfLine), 0.0, 1.0);
+
+    // The border goes on top of the fill
+    let borderAlpha = ellipse.border.a * onBorder;
+    let fillAlpha = ellipse.fill.a * inside * (1.0 - borderAlpha);
+    let alpha = borderAlpha + fillAlpha;
+    if (alpha <= 0.0) {
+        discard;
+    }
+    return vec4f((ellipse.border.rgb * borderAlpha + ellipse.fill.rgb * fillAlpha) / alpha, alpha);
+}
 )";
 
 const char* const ShaderCode3d = R"(
@@ -315,11 +364,32 @@ WebGpuCanvasBackend::Pipelines2d WebGpuCanvasBackend::createPipelines2d(bool has
     vertices.attributeCount = 3;
     vertices.attributes = attributes;
 
-    auto create = [&](const char* fragmentFunction) {
-        return createPipeline(vertices, shader2d.get(), layout2d.get(), "vertexMain", fragmentFunction,
+    WGPUVertexAttribute ellipseAttributes[4]{};
+    ellipseAttributes[0].format = WGPUVertexFormat_Float32x2;
+    ellipseAttributes[0].offset = offsetof(CanvasEllipse, x);
+    ellipseAttributes[0].shaderLocation = 0;
+    ellipseAttributes[1].format = WGPUVertexFormat_Float32x2;
+    ellipseAttributes[1].offset = offsetof(CanvasEllipse, radiusX);
+    ellipseAttributes[1].shaderLocation = 1;
+    ellipseAttributes[2].format = WGPUVertexFormat_Unorm8x4;
+    ellipseAttributes[2].offset = offsetof(CanvasEllipse, border);
+    ellipseAttributes[2].shaderLocation = 2;
+    ellipseAttributes[3].format = WGPUVertexFormat_Unorm8x4;
+    ellipseAttributes[3].offset = offsetof(CanvasEllipse, fill);
+    ellipseAttributes[3].shaderLocation = 3;
+
+    WGPUVertexBufferLayout ellipses{};
+    ellipses.stepMode = WGPUVertexStepMode_Instance;
+    ellipses.arrayStride = sizeof(CanvasEllipse);
+    ellipses.attributeCount = 4;
+    ellipses.attributes = ellipseAttributes;
+
+    auto create = [&](const WGPUVertexBufferLayout& buffer, const char* vertexFunction, const char* fragmentFunction) {
+        return createPipeline(buffer, shader2d.get(), layout2d.get(), vertexFunction, fragmentFunction,
                               WGPUPrimitiveTopology_TriangleList, hasDepth, false);
     };
-    return {create("colorMain"), create("alphaMain")};
+    return {create(vertices, "vertexMain", "colorMain"), create(vertices, "vertexMain", "alphaMain"),
+            create(ellipses, "ellipseVertexMain", "ellipseMain")};
 }
 
 void WebGpuCanvasBackend::prepare3d()
@@ -614,12 +684,19 @@ void WebGpuCanvasBackend::draw2d(WGPURenderPassEncoder pass, const CanvasFrame& 
     auto& texture = textures.at(draw.texture == NoTexture ? white : draw.texture);
     auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
 
-    wgpuRenderPassEncoderSetPipeline(pass, texture.format == TextureFormat::Alpha ? pipelines.alpha.get() : pipelines.color.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, frameBindGroup.get(), 0, nullptr);
-    wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.bindGroup.get(), 0, nullptr);
-    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.buffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.bindGroup.get(), 0, nullptr); // ellipses don't use it, but it has to be there
     wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
-    wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
+    if (draw.ellipseCount > 0) {
+        wgpuRenderPassEncoderSetPipeline(pass, pipelines.ellipse.get());
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, ellipseBuffer.buffer.get(), 0, frame.ellipses.size() * sizeof(CanvasEllipse));
+        wgpuRenderPassEncoderDraw(pass, 6, draw.ellipseCount, 0, draw.firstEllipse);
+    }
+    else {
+        wgpuRenderPassEncoderSetPipeline(pass, texture.format == TextureFormat::Alpha ? pipelines.alpha.get() : pipelines.color.get());
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.buffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
+        wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
+    }
 }
 
 void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index)
@@ -669,6 +746,7 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     }
     createSamples();
     upload(vertexBuffer, WGPUBufferUsage_Vertex, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
+    upload(ellipseBuffer, WGPUBufferUsage_Vertex, frame.ellipses.data(), frame.ellipses.size() * sizeof(CanvasEllipse));
 
     const float size[] = {static_cast<float>(frame.width), static_cast<float>(frame.height)};
     wgpuQueueWriteBuffer(context.getQueue(), canvasSize.get(), 0, size, sizeof(size));

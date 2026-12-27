@@ -158,6 +158,7 @@ int main(int argc, char** argv)
         {"10,000 rotated images", [&] { for (int i = 0; i < 10000; i++) { g.imageC(place(i), i * 0.1, images[0]); } }},
         {"10,000 rectangles", [&] { for (int i = 0; i < 10000; i++) { g.rect(place(i), 8, 8, RED, BLUE); } }},
         {"10,000 circles", [&] { for (int i = 0; i < 10000; i++) { g.ellipse(place(i), 8, 8, RED, BLUE); } }},
+        {"5,000 circles and 5,000 lines", [&] { for (int i = 0; i < 5000; i++) { g.ellipse(place(i), 8, 8, RED, BLUE); g.line(place(i), place(i) + Vec2d(8, 8), RED); } }},
         {"10,000 lines", [&] { for (int i = 0; i < 10000; i++) { g.line(place(i), place(i) + Vec2d(8, 8), RED); } }},
         {"500 texts of 20 letters", [&] { for (int i = 0; i < 500; i++) { g.text(place(i), 12, "The quick brown fox!", WHITE); } }},
         {"5,000 boxes in 3D", [&] { drawBoxes(0); }},

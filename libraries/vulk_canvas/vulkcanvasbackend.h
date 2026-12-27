@@ -31,7 +31,8 @@ class VulkCanvasBackend : public mssm::CanvasBackend
         VulkHandle<VkRenderPass> renderPass;
         VulkHandle<VkPipeline> color2d;
         VulkHandle<VkPipeline> alpha2d;
-        explicit Pass(VulkDevice& device) : renderPass{device}, color2d{device}, alpha2d{device} {}
+        VulkHandle<VkPipeline> ellipse2d;
+        explicit Pass(VulkDevice& device) : renderPass{device}, color2d{device}, alpha2d{device}, ellipse2d{device} {}
     };
 
     // The program works on one frame while the GPU still draws the one before
@@ -134,6 +135,7 @@ private:
     std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
     void drawShapes(Drawing& drawing);
     void draw2d(Drawing& drawing, const mssm::CanvasDraw& draw);
+    void prepare2d(Drawing& drawing, VkBuffer vertices);
     void draw3d(Drawing& drawing, size_t index);
     void setPipelineAndClip(Drawing& drawing, VkPipeline pipeline, const mssm::CanvasRect& clip);
 };

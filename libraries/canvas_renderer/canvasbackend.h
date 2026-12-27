@@ -41,6 +41,15 @@ struct CanvasVertex {
     Color color;
 };
 
+// An ellipse with a border that is 1 unit wide, half of it inside of the edge and half outside.
+// The border goes on top of the fill. Either can be see-through.
+struct CanvasEllipse {
+    float x, y; // the center
+    float radiusX, radiusY;
+    Color border;
+    Color fill;
+};
+
 struct CanvasRect {
     int x{0}, y{0}, width{0}, height{0};
     bool operator==(const CanvasRect&) const = default;
@@ -56,12 +65,15 @@ inline CanvasRect intersect(const CanvasRect& a, const CanvasRect& b)
     return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
 }
 
-// A run of triangles (3 vertices each) that share a texture and clip rectangle
+// A run of triangles (3 vertices each) that share a texture and clip rectangle, or a run of
+// ellipses that share a clip rectangle
 struct CanvasDraw {
     TextureId  texture{NoTexture};
     CanvasRect clip;           // always inside the canvas, and never empty
     uint32_t   firstVertex{0}; // index into CanvasFrame::vertices
     uint32_t   vertexCount{0};
+    uint32_t   firstEllipse{0};  // index into CanvasFrame::ellipses
+    uint32_t   ellipseCount{0};  // if this isn't 0, there are no vertices or texture
 };
 
 // One mesh, or a run of triangles or lines in 3D. The front of a triangle is the side that
@@ -100,6 +112,7 @@ struct CanvasFrame {
     int   height{0};
     Color background;
     std::vector<CanvasVertex> vertices;
+    std::vector<CanvasEllipse> ellipses;
     std::vector<CanvasDraw>   draws; // in order, from back to front
     std::vector<Vertex3dUV>   vertices3d;
     std::vector<BoneMatrix>   bones;
@@ -165,6 +178,8 @@ public:
     //
     // Each pixel's color is the vertex color times the texture's color, blended over what is
     // already there using its alpha (which is not premultiplied).
+    //
+    // The edges of ellipses must be smooth, even without the samples that smooth other edges.
     virtual void draw(const CanvasFrame& frame) = 0;
 };
 

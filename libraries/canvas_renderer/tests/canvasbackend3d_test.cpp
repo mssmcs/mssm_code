@@ -336,3 +336,21 @@ TEST_F(CanvasBackend3dTest, MixesMeshesTexturesAndOtherShapes)
     EXPECT_TRUE(isOnly(75, false, false, true));
     EXPECT_EQ(numDrawn(), 900);
 }
+
+TEST_F(CanvasBackend3dTest, EllipsesGoOnTopOfEarlierAndUnderLater3d)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(0, 0, 10, 0, RED)};
+    canvas->drawMesh(mesh, model); // 50 to 60 right, 20 to 30 down
+    canvas->ellipse({55, 25}, 40, 40, TRANSPARENT, BLUE);
+    mat4x4_translate(model, 10, 0, 0);
+    canvas->drawMesh(mesh, model); // 60 to 70 right
+    canvas->ellipse({65, 25}, 4, 4, TRANSPARENT, GREEN);
+    canvas->rect({0, 0}, 5, 5, TRANSPARENT, WHITE);
+    finish();
+    EXPECT_EQ(at(55, 25), BLUE);
+    EXPECT_GT(at(61, 21).r, 100);
+    EXPECT_EQ(at(61, 21).b, 0);
+    EXPECT_EQ(at(65, 25), GREEN);
+    EXPECT_EQ(at(2, 2), WHITE);
+}
