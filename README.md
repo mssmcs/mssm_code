@@ -448,12 +448,14 @@ Vulkan and WebGPU use a separate graphics card if the computer has one, instead 
 
 With `mssm_graphics_vulk` and `mssm_graphics_webgpu`, `g.drawTimeStats()` at the end of every frame draws a bar that shows where the last frame's time went. 20 pixels are a millisecond, and the yellow box is as wide as a frame at 60 frames per second:
 
-- Red: waiting for the graphics card. WebGPU can't measure this separately, so there it's a part of green.
-- Green: waiting for the screen
+- Red: waiting until the graphics card is done with an earlier frame. The card itself often waits for the screen, so a long red part is normal in a fast program. WebGPU can't measure this separately, so there it's a part of green.
+- Green: waiting for a free picture to draw to. Some drivers wait for the screen here.
 - Blue: your program's own code
 - Yellow: the engine, which sends the frame to the graphics card
 - Cyan: showing the frame. Some drivers wait for the screen here.
 - Orange: everything until the next frame, such as mouse and keyboard events
+
+Frames are shown in step with the screen, so on a 60 Hz screen the bar normally fills most of the box, however fast the program is. What your program costs is blue and yellow. If the bar stays longer than the box, the screen shows fewer than 60 frames per second.
 
 Notes for `mssm_graphics_webgpu`:
 
