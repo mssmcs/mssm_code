@@ -2,6 +2,7 @@
 #define CANVASBACKEND_H
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -32,6 +33,13 @@ enum class TextureFilter {
     Smooth, // colors blend from one pixel to the next
     Sharp   // each pixel is a square of one color
 };
+
+// How many sizes of a texture a back end keeps for 3D (its mipmaps). Each is half as wide and high
+// as the one before, down to a single pixel.
+inline uint32_t numTextureSizes(uint32_t width, uint32_t height)
+{
+    return static_cast<uint32_t>(std::bit_width(std::max(width, height)));
+}
 
 // Positions are in the canvas's units, with 0, 0 at the top left.
 // u and v go from 0, 0 at the texture's top left to 1, 1 at its bottom right.
@@ -185,6 +193,9 @@ public:
     //
     // Each pixel's color is the vertex color times the texture's color, blended over what is
     // already there using its alpha (which is not premultiplied).
+    //
+    // In 3D, a texture that is drawn smaller than it is must show the average of the pixels that
+    // it can't show separately. Otherwise it would shimmer in the distance.
     //
     // The edges of ellipses must be smooth, even without the samples that smooth other edges.
     virtual void draw(const CanvasFrame& frame) = 0;

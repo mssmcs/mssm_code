@@ -129,6 +129,87 @@ TEST_F(CanvasBackend3dTest, TextureRepeatsAndIsUprightAndTinted)
     }
 }
 
+// A checkerboard in which every pixel is a square, too small to see on the screen
+static void fillCheckerboard(Image& image, Color a, Color b)
+{
+    for (int y = 0; y < image.height(); y++) {
+        for (int x = 0; x < image.width(); x++) {
+            image.setPixel(x, y, (x + y) % 2 == 0 ? a : b);
+        }
+    }
+    image.updatePixels();
+}
+
+TEST_F(CanvasBackend3dTest, TextureInTheDistanceIsTheAverageOfItsPixels)
+{
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    // The second isn't a power of 2, and much wider than it's high
+    Image square(images, 256, 256, BLACK, true);
+    Image wide(images, 300, 20, BLACK, true);
+    fillCheckerboard(square, WHITE, BLACK);
+    fillCheckerboard(wide, RED, BLUE);
+    StaticMesh squareMesh{loader, CanvasBackend3dTest::square(-30, -10, 20, 0, WHITE), square};
+    StaticMesh wideMesh{loader, CanvasBackend3dTest::square(10, -10, 20, 0, WHITE), wide};
+    canvas->drawMesh(squareMesh, model, {.glows = true});
+    canvas->drawMesh(wideMesh, model, {.glows = true});
+    finish();
+    for (int y = 21; y < 39; y++) {
+        for (int x = 21; x < 39; x++) {
+            ASSERT_NEAR(at(x, y).r, 127, 3) << x << ", " << y;
+            ASSERT_NEAR(at(x + 40, y).r, 127, 12) << x << ", " << y;
+            ASSERT_NEAR(at(x + 40, y).b, 127, 12) << x << ", " << y;
+        }
+    }
+}
+
+TEST_F(CanvasBackend3dTest, TextureInTheDistanceChangesWithItsImage)
+{
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    Image image(images, 256, 256, RED, true);
+    StaticMesh mesh{loader, square(-10, -10, 20, 0, WHITE), image};
+    canvas->drawMesh(mesh, model, {.glows = true});
+    finish();
+    EXPECT_EQ(at(50, 30), RED);
+
+    for (Color color : {GREEN, BLUE}) {
+        canvas->beginFrame(100, 60);
+        fillCheckerboard(image, color, color);
+        canvas->drawMesh(mesh, model, {.glows = true});
+        canvas->image({0, 0}, 20, 20, image);
+        finish();
+        EXPECT_EQ(at(50, 30), color);
+        EXPECT_EQ(at(10, 10), color);
+    }
+}
+
+// With only the smaller copies, the stripes would run into each other
+TEST_F(CanvasBackend3dTest, TextureOnAFloorIsSharpAcrossFromALowAngle)
+{
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    Image stripes(images, 64, 64, BLACK, true);
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) {
+            stripes.setPixel(x, y, x % 32 < 16 ? WHITE : BLACK);
+        }
+    }
+    stripes.updatePixels();
+    // The far end is only a few pixels high, but each stripe is wide
+    TriangularMesh<Vertex3dUV> floor = square(-20, -20, 40, 0, WHITE);
+    StaticMesh mesh{loader, floor, stripes};
+    mat4x4_rotate_X(model, model, static_cast<float>(-1.45));
+    canvas->drawMesh(mesh, model, {.glows = true});
+    finish();
+    int numGray = 0;
+    for (int x = 40; x < 60; x++) {
+        int brightness = at(x, 31).r;
+        numGray += brightness > 20 && brightness < 235;
+    }
+    EXPECT_LE(numGray, 4); // only at the edges of the stripes
+}
+
 TEST_F(CanvasBackend3dTest, LightDependsOnAngleAndHasAColor)
 {
     // Light from far to the right hits only surfaces that lean to the right. This

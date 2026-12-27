@@ -117,7 +117,7 @@ public:
     void draw(const mssm::CanvasFrame& frame) override;
 
 private:
-    void createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter, VkSamplerAddressMode outside);
+    void createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter, VkSamplerAddressMode outside, bool usesSmallerCopies = false);
     void createSetLayout(VulkHandle<VkDescriptorSetLayout>& layout, const std::vector<VkDescriptorSetLayoutBinding>& bindings);
     void createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize);
     void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth);
@@ -131,6 +131,7 @@ private:
 
     void resize(std::shared_ptr<Image>& image, VkFormat format, VkImageUsageFlags usage);
     void copyUploads(VkCommandBuffer commands, Flight& flight);
+    void makeSmallerCopies(VkCommandBuffer commands, const mssm::CanvasFrame& frame); // of textures that changed
     void upload3d(Flight& flight, const mssm::CanvasFrame& frame);
     std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
     void drawShapes(Drawing& drawing);
