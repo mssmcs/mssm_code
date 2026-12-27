@@ -446,9 +446,9 @@ New back ends share their drawing code through `libraries/canvas_renderer`. It t
 
 Vulkan and WebGPU use a separate graphics card if the computer has one, instead of the one built into the processor. The console says which. To choose another one, set `MSSM_GPU` to a part of its name before you run the app from the same command prompt, such as `set MSSM_GPU=AMD`.
 
-With `mssm_graphics_vulk`, `g.drawTimeStats()` at the end of every frame draws a bar that shows where the last frame's time went. 20 pixels are a millisecond, and the yellow box is as wide as a frame at 60 frames per second:
+With `mssm_graphics_vulk` and `mssm_graphics_webgpu`, `g.drawTimeStats()` at the end of every frame draws a bar that shows where the last frame's time went. 20 pixels are a millisecond, and the yellow box is as wide as a frame at 60 frames per second:
 
-- Red: waiting for the graphics card
+- Red: waiting for the graphics card. WebGPU can't measure this separately, so there it's a part of green.
 - Green: waiting for the screen
 - Blue: your program's own code
 - Yellow: the engine, which sends the frame to the graphics card

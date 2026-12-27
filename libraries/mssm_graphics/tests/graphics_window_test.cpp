@@ -267,6 +267,34 @@ TEST_F(GraphicsWindowTest, DrawsEverywhereAfterResizing)
     }
 }
 
+#ifdef TEST_TIME_STATS
+
+TEST_F(GraphicsWindowTest, TimeStatsMeasureEveryPartOfAFrame)
+{
+#ifdef TEST_VULKAN
+    using Window = VulkCanvasWindow;
+    constexpr int FirstPart = FrameTimes::GpuWait;
+#else
+    using Window = WebGpuWindow;
+    constexpr int FirstPart = FrameTimes::ScreenWait; // it can't measure the one before
+#endif
+    Graphics g("test", 200, 200);
+    for (int i = 0; i < 4; i++) {
+        ASSERT_TRUE(g.draw());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        g.drawTimeStats();
+    }
+    ASSERT_TRUE(g.draw());
+    EXPECT_TRUE(shows(g, 100, 0, YELLOW)); // the box around the bar
+    auto& times = dynamic_cast<Window&>(*g.getWindow()).getFrameTimes();
+    for (int part = FirstPart; part < FrameTimes::NumParts; part++) {
+        EXPECT_GT(times.ms(static_cast<FrameTimes::Part>(part)), 0) << "part " << part;
+    }
+    EXPECT_GE(times.ms(FrameTimes::Program), 20);
+}
+
+#endif
+
 #ifdef TEST_VULKAN
 
 TEST_F(GraphicsWindowTest, AllPointsShowWhenTheyNeedMoreRoom)
@@ -292,23 +320,6 @@ TEST_F(GraphicsWindowTest, FramesDoNotShareTheDepthBufferAtTheSameTime)
         ASSERT_TRUE(g.draw());
         g.polygon3d({{-1, -1, 0}, {1, -1, 0}, {0, 1, 0}}, TRANSPARENT, GREEN);
     }
-}
-
-TEST_F(GraphicsWindowTest, TimeStatsMeasureEveryPartOfAFrame)
-{
-    Graphics g("test", 200, 200);
-    for (int i = 0; i < 4; i++) {
-        ASSERT_TRUE(g.draw());
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        g.drawTimeStats();
-    }
-    ASSERT_TRUE(g.draw());
-    EXPECT_TRUE(shows(g, 100, 0, YELLOW)); // the box around the bar
-    auto& times = dynamic_cast<VulkCanvasWindow&>(*g.getWindow()).getFrameTimes();
-    for (int part = 0; part < FrameTimes::NumParts; part++) {
-        EXPECT_GT(times.ms(static_cast<FrameTimes::Part>(part)), 0) << "part " << part;
-    }
-    EXPECT_GE(times.ms(FrameTimes::Program), 20);
 }
 
 namespace {
