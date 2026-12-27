@@ -18,7 +18,7 @@ void VulkCanvasSurface::configure(uint32_t newWidth, uint32_t newHeight)
     device.waitForIdle();
     pictures.clear();
     swapChain.reset(); // a window can only have one
-    swapChain = std::make_unique<VulkSwapChain>(device, surface, VkExtent2D{newWidth, newHeight}, false);
+    swapChain = std::make_unique<VulkSwapChain>(device, surface, VkExtent2D{newWidth, newHeight});
     width = newWidth;
     height = newHeight;
     isOutdated = false;

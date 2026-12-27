@@ -3,7 +3,6 @@
 
 #include <vector>
 #include "vulkimageview.h"
-#include "vulkimage.h"
 
 class VulkDevice;
 
@@ -24,16 +23,13 @@ class VulkSwapChain : public VulkHandle<VkSwapchainKHR>
 private:
     //GLFWwindow* window;
     std::vector<VkImage> swapChainImages;
-    VulkImage depthBuffer;
     VkFormat imageFormat;
     VkExtent2D imageExtent;
 public:
     // Note: if window is minimized, swapchain is not created (count() will be 0)
-    VulkSwapChain(VulkDevice& device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent, bool createDepthBuffer);
+    VulkSwapChain(VulkDevice& device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent);
     std::vector<VulkImageView> createImageViews() { return createImageViews(device(), swapChainImages, imageFormat); }
-    VulkImageView getDepthBufferImageView() { return depthBuffer.imageView(); }
     VkFormat getImageFormat() const { return imageFormat; }
-    VkFormat getDepthBufferFormat() const { return depthBuffer.getFormat(); }
     VkExtent2D getImageExtent() const { return imageExtent; }
     int count() const { return swapChainImages.size(); }
     bool hasSwapChain() const { return handle != VK_NULL_HANDLE; }

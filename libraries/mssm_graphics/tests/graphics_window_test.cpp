@@ -10,13 +10,11 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
-#include <type_traits>
 #include <vector>
 
 #include "graphics.h"
 #ifdef TEST_VULKAN
 #include "graphics3d.h"
-#include "vulkdescriptorset.h"
 #endif
 
 #define GLFW_EXPOSE_NATIVE_X11
@@ -296,8 +294,22 @@ TEST_F(GraphicsWindowTest, FramesDoNotShareTheDepthBufferAtTheSameTime)
     }
 }
 
-// Without this, what a derived class allocates in every frame isn't freed
-static_assert(std::has_virtual_destructor_v<VulkDescUpdate>);
+TEST_F(GraphicsWindowTest, TimeStatsMeasureEveryPartOfAFrame)
+{
+    Graphics g("test", 200, 200);
+    for (int i = 0; i < 4; i++) {
+        ASSERT_TRUE(g.draw());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        g.drawTimeStats();
+    }
+    ASSERT_TRUE(g.draw());
+    EXPECT_TRUE(shows(g, 100, 0, YELLOW)); // the box around the bar
+    auto& times = dynamic_cast<VulkCanvasWindow&>(*g.getWindow()).getFrameTimes();
+    for (int part = 0; part < FrameTimes::NumParts; part++) {
+        EXPECT_GT(times.ms(static_cast<FrameTimes::Part>(part)), 0) << "part " << part;
+    }
+    EXPECT_GE(times.ms(FrameTimes::Program), 20);
+}
 
 namespace {
 

@@ -1,19 +1,15 @@
 #include "vulkswapchain.h"
 #include "vulkdevice.h"
 #include "vulkutil.h"
-#include "vulkimage.h"
 #include <algorithm>
 #include <limits>
 
-VulkSwapChain::VulkSwapChain(VulkDevice &device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent, bool createDepthBuffer)
+VulkSwapChain::VulkSwapChain(VulkDevice &device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent)
     : VulkHandle<VkSwapchainKHR>(device) //, window(window)
 {
     handle = createSwapchain(device, surface, actualWindowExtent, VK_NULL_HANDLE, imageFormat, imageExtent);
     if (handle) {
         swapChainImages = getSwapChainImages(device, handle);
-        if (createDepthBuffer) {
-            depthBuffer.createDepthBuffer(device, imageExtent.width, imageExtent.height);
-        }
     }
     else {
         // if window is minimized, swapchain is not created
