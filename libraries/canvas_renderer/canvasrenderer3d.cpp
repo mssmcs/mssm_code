@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 
 #include "canvasmeshloader.h"
@@ -153,7 +154,7 @@ bool CanvasRenderer::startShadows()
     // end. This is the smallest ball around it.
     double upward = std::tan(camera.fov / 2);
     double angle = std::atan(std::hypot(upward, upward * frame.width / frame.height));
-    bool isWide = angle > M_PI / 4;
+    bool isWide = angle > std::numbers::pi / 4;
     double radius = shadowDistance * (isWide ? std::sin(angle) : 0.5 / std::cos(angle));
     Vec3d center = camera.camera + camera.ForwardDir() * (isWide ? shadowDistance * std::cos(angle) : radius);
 
