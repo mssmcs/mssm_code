@@ -436,22 +436,15 @@ void VulkCanvasBackend::createPipeline(VulkHandle<VkPipeline>& pipeline, const P
     shaders.addFragStage(settings.fragmentShader);
 
     std::vector<VkVertexInputBindingDescription> bindings{{0, settings.vertexSize, settings.isInstanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX}};
-    auto attributes = settings.attributes;
     if (settings.is3d) {
         bindings.push_back({InstanceBinding, sizeof(CanvasInstance), VK_VERTEX_INPUT_RATE_INSTANCE});
-        for (uint32_t column = 0; column < 4; column++) {
-            attributes.push_back({6 + column, InstanceBinding, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(CanvasInstance, model) + column * sizeof(vec4))});
-        }
-        attributes.push_back({10, InstanceBinding, VK_FORMAT_R8G8B8A8_UNORM, offsetof(CanvasInstance, tint)});
-        attributes.push_back({11, InstanceBinding, VK_FORMAT_R32_SFLOAT, offsetof(CanvasInstance, glows)});
-        attributes.push_back({12, InstanceBinding, VK_FORMAT_R32_UINT, offsetof(CanvasInstance, firstBone)});
     }
     VkPipelineVertexInputStateCreateInfo vertices{};
     vertices.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vertices.vertexBindingDescriptionCount = static_cast<uint32_t>(bindings.size());
     vertices.pVertexBindingDescriptions = bindings.data();
-    vertices.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size());
-    vertices.pVertexAttributeDescriptions = attributes.data();
+    vertices.vertexAttributeDescriptionCount = static_cast<uint32_t>(settings.attributes.size());
+    vertices.pVertexAttributeDescriptions = settings.attributes.data();
 
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -579,6 +572,14 @@ void VulkCanvasBackend::prepare3d()
         check(device.fn.vkAllocateDescriptorSets(device, &setInfo, &flight->settingsSet), "vkAllocateDescriptorSets");
     }
 
+    // What every 3D shader reads for each instance. The validation layers warn about an attribute
+    // that a shader doesn't read, so the others are only for the shaders that need them.
+    std::vector<VkVertexInputAttributeDescription> forEachInstance;
+    for (uint32_t column = 0; column < 4; column++) {
+        forEachInstance.push_back({6 + column, InstanceBinding, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(CanvasInstance, model) + column * sizeof(vec4))});
+    }
+    forEachInstance.push_back({10, InstanceBinding, VK_FORMAT_R8G8B8A8_UNORM, offsetof(CanvasInstance, tint)});
+
     PipelineSettings settings{.vertexShader = "canvas3d.vert.glsl.spv",
                               .fragmentShader = "canvas3d.frag.glsl.spv",
                               .layout = layout3d,
@@ -587,8 +588,10 @@ void VulkCanvasBackend::prepare3d()
                               .attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex3dUV, pos)},
                                              {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex3dUV, normal)},
                                              {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex3dUV, uv)},
-                                             {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex3dUV, color)}},
+                                             {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex3dUV, color)},
+                                             {11, InstanceBinding, VK_FORMAT_R32_SFLOAT, offsetof(CanvasInstance, glows)}},
                               .is3d = true};
+    settings.attributes.insert(settings.attributes.end(), forEachInstance.begin(), forEachInstance.end());
     createPipeline(trianglePipeline, settings);
 
     // A vertex with bones starts with an ordinary one
@@ -598,6 +601,7 @@ void VulkCanvasBackend::prepare3d()
     skinned.vertexSize = sizeof(SkinnedVertex);
     skinned.attributes.push_back({4, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(SkinnedVertex, bones)});
     skinned.attributes.push_back({5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SkinnedVertex, weights)});
+    skinned.attributes.push_back({12, InstanceBinding, VK_FORMAT_R32_UINT, offsetof(CanvasInstance, firstBone)});
     createPipeline(skinnedPipeline, skinned);
 
     // Lines have no light, so only their position and color matter
@@ -605,6 +609,7 @@ void VulkCanvasBackend::prepare3d()
     lines.vertexShader = "canvas3dline.vert.glsl.spv";
     lines.fragmentShader = "canvas3dline.frag.glsl.spv";
     lines.attributes = {settings.attributes[0], settings.attributes[3]};
+    lines.attributes.insert(lines.attributes.end(), forEachInstance.begin(), forEachInstance.end());
     lines.isLines = true;
     createPipeline(linePipeline, lines);
 }
