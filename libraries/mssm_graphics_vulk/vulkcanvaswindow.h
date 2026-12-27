@@ -7,6 +7,7 @@
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
 #include "canvasrenderer.h"
+#include "frametimes.h"
 #include "vulkanwindowglfw.h"
 #include "vulkcanvasbackend.h"
 #include "vulkcanvassurface.h"
@@ -27,6 +28,7 @@ private:
     std::unique_ptr<mssm::CanvasRenderer>    canvas;
     std::unique_ptr<mssm::CanvasImageLoader> imageLoader;
     std::unique_ptr<mssm::CanvasMeshLoader>  meshLoader;
+    mssm::FrameTimes                         frameTimes;
 public:
     VulkCanvasWindow(std::string title, int width, int height);
 
@@ -34,6 +36,12 @@ public:
     mssm::Canvas3d* getCanvas() { return canvas.get(); }
     mssm::ImageLoader* getImageLoader() { return imageLoader.get(); }
     MeshLoader* getMeshLoader() { return meshLoader.get(); }
+
+    const mssm::FrameTimes& getFrameTimes() const { return frameTimes; }
+
+    // How long the graphics card drew an earlier frame. It's 0 until measureDrawing is called.
+    void measureDrawing() { canvasBackend->measureDrawing(); }
+    double getDrawingMs() const { return canvasBackend->getDrawingMs(); }
 
 protected:
     void configure() override;

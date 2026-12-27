@@ -4,6 +4,7 @@
 #define VK_USE_64_BIT_PTR_DEFINES 1
 #include "volk.h"
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include <cassert>

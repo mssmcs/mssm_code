@@ -7,6 +7,7 @@
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
 #include "canvasrenderer.h"
+#include "frametimes.h"
 #include "glfwindow.h"
 #include "webgpu_canvas_backend.h"
 #include "webgpu_context.h"
@@ -23,6 +24,7 @@ private:
     std::unique_ptr<mssm::CanvasRenderer>      canvas;
     std::unique_ptr<mssm::CanvasImageLoader>   imageLoader;
     std::unique_ptr<mssm::CanvasMeshLoader>    meshLoader;
+    mssm::FrameTimes                           frameTimes;
 public:
     WebGpuWindow(std::string title, int width, int height);
 
@@ -30,6 +32,9 @@ public:
     mssm::Canvas3d* getCanvas() { return canvas.get(); }
     mssm::ImageLoader* getImageLoader() { return imageLoader.get(); }
     MeshLoader* getMeshLoader() { return meshLoader.get(); }
+
+    // GpuWait is always 0, because WebGPU does all of its waiting in one call. It's in ScreenWait.
+    const mssm::FrameTimes& getFrameTimes() const { return frameTimes; }
 
 protected:
     void configure() override;

@@ -39,6 +39,10 @@ void VulkCanvasWindow::configure()
 
 bool VulkCanvasWindow::beginDrawing(bool /*wasResized*/)
 {
+    frameTimes.startFrame();
+    canvasBackend->waitForNextFrame(); // the surface does it too, but then it can't be measured
+    frameTimes.finish(FrameTimes::GpuWait);
+
     // Do this even if there is no frame to draw to, because the app draws either way
     canvas->beginFrame(width(), height());
 
@@ -51,11 +55,15 @@ bool VulkCanvasWindow::beginDrawing(bool /*wasResized*/)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         return false;
     }
+    frameTimes.finish(FrameTimes::ScreenWait);
     return true;
 }
 
 void VulkCanvasWindow::endDrawing(bool /*isClosing*/)
 {
+    frameTimes.finish(FrameTimes::Program);
     canvas->endFrame();
+    frameTimes.finish(FrameTimes::Engine);
     surface->present();
+    frameTimes.finish(FrameTimes::Present);
 }

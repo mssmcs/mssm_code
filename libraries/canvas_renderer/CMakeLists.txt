@@ -10,6 +10,8 @@ add_library(${NAME} STATIC
     canvasmeshloader.h
     canvasmeshloader.cpp
     canvasrenderer3d.cpp
+    frametimes.h
+    frametimes.cpp
 )
 
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

@@ -40,3 +40,20 @@ cmake --build benchmarks\build\release
 The console says which graphics card both benchmarks use. If the computer has several, you can choose one by a part of its name, such as `set MSSM_GPU=AMD` before you run them. That works for every program that uses Vulkan or WebGPU. Only compare results from the same card.
 
 If OBS Studio is installed, it adds itself to every Vulkan program. `set DISABLE_VULKAN_OBS_CAPTURE=1` stops that.
+
+## frame_pacing
+
+For when programs sometimes run slower than the screen. It draws a simple 3D scene with Vulkan. Leave it running for a few minutes, and then close its window. It prints a line every 10 seconds, and compares the late frames with the others at the end. All times are medians, in milliseconds.
+
+| Column | Meaning |
+|--------|---------|
+| `program` | The program's own work for a frame |
+| `waiting` | Waiting for the graphics card and the screen |
+| `drawing` | How long the graphics card worked on a frame. This is a part of `waiting`. |
+| `late` | How many frames missed at least one refresh of the screen |
+
+- If `drawing` is much longer in the late frames, the graphics card is slow then. It could be saving power, or drawing something for another program.
+- If only `waiting` is longer, the card was done in time, but Windows, the driver or a program such as OBS showed the frame later. With an NVIDIA card, try **Vulkan/OpenGL present method: Prefer native** in the NVIDIA Control Panel, under **Manage 3D settings**.
+- If `program` is longer, something else used the processor.
+
+`set MSSM_VSYNC=0` before you run a program that uses Vulkan or WebGPU makes it run as fast as it can, without waiting for the screen. That is only for measuring. It uses a lot of power, and the picture can have a visible line in it where two frames meet.

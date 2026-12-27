@@ -290,8 +290,10 @@ struct VulkCanvasBackend::Flight {
     VkDescriptorSet settingsSet{};  // tells the shaders about settings, bones and the shadow map
     const ShadowMap* shadowMap{};   // the one that the set has
     std::vector<std::shared_ptr<void>> garbage; // freed when the frame is done
+    VulkHandle<VkQueryPool> times;  // when drawing started and ended, if that is measured
+    bool hasTimes{false};
 
-    explicit Flight(VulkCommandPool& commandPool) : commands{commandPool}, isDone{commandPool.device()}, targetIsFree{commandPool.device()}
+    explicit Flight(VulkCommandPool& commandPool) : commands{commandPool}, isDone{commandPool.device()}, targetIsFree{commandPool.device()}, times{commandPool.device()}
     {
         auto& device = commandPool.device();
         VkFenceCreateInfo fenceInfo{};
@@ -356,6 +358,39 @@ VulkCanvasBackend::VulkCanvasBackend(VulkDevice& device, VkFormat targetFormat, 
 
     white = createTexture(1, 1, TextureFormat::RGBA, TextureFilter::Sharp);
     updateTexture(white, {0, 0, 1, 1}, &WHITE, sizeof(Color));
+}
+
+void VulkCanvasBackend::measureDrawing()
+{
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(device, &properties);
+    if (nsPerTick > 0 || !properties.limits.timestampComputeAndGraphics) {
+        return;
+    }
+    for (auto& flight : flights) {
+        VkQueryPoolCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+        info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        info.queryCount = 2;
+        VkQueryPool pool{};
+        check(device.fn.vkCreateQueryPool(device, &info, nullptr, &pool), "vkCreateQueryPool");
+        flight->times.setHandle(pool);
+    }
+    nsPerTick = properties.limits.timestampPeriod;
+}
+
+// Only after the flight is done
+void VulkCanvasBackend::readDrawingTime(Flight& flight)
+{
+    if (!flight.hasTimes) {
+        return;
+    }
+    flight.hasTimes = false;
+    uint64_t ticks[2]{};
+    check(device.fn.vkGetQueryPoolResults(device, flight.times, 0, 2, sizeof(ticks), ticks, sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT), "vkGetQueryPoolResults");
+    if (ticks[1] > ticks[0]) { // the clock can start over
+        drawingMs = static_cast<double>(ticks[1] - ticks[0]) * nsPerTick / 1e6;
+    }
 }
 
 VulkCanvasBackend::~VulkCanvasBackend()
@@ -1240,6 +1275,7 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
 
     waitForNextFrame();
     auto& flight = *flights[nextFlight];
+    readDrawingTime(flight);
     flight.garbage.clear();
     if (flight.uploads.buffer && flight.uploads.buffer->sizeBytes() > MaxKeptUploadSize) {
         flight.uploads.buffer.reset();
@@ -1258,6 +1294,11 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     flight.garbage.swap(unused);
 
     flight.commands.begin(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+    const bool isMeasured = nsPerTick > 0;
+    if (isMeasured) {
+        device.fn.vkCmdResetQueryPool(flight.commands, flight.times, 0, 2);
+        device.fn.vkCmdWriteTimestamp(flight.commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, flight.times, 0);
+    }
     copyUploads(flight.commands, flight);
     if (has3d) {
         makeSmallerCopies(flight.commands, frame);
@@ -1273,6 +1314,10 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
         drawShapes(drawing);
         device.fn.vkCmdEndRenderPass(flight.commands);
     }
+    if (isMeasured) {
+        device.fn.vkCmdWriteTimestamp(flight.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, flight.times, 1);
+        flight.hasTimes = true;
+    }
     flight.commands.end();
 
     VkFence fence = flight.isDone;
@@ -1282,7 +1327,8 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = flight.commands.ptr();
     const VkSemaphore isFree = flight.targetIsFree;
-    const VkPipelineStageFlags waitingStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    // Only drawing has to wait, but then the measured time would have some of the waiting in it
+    const VkPipelineStageFlags waitingStage = isMeasured ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     if (hasTarget && targetIsDrawn) {
         submit.waitSemaphoreCount = 1;
         submit.pWaitSemaphores = &isFree;
