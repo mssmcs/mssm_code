@@ -61,7 +61,11 @@ CanvasDraw3d* CanvasRenderer::startDraw3d(const mat4x4& model)
     draw.draws2dBefore = static_cast<uint32_t>(frame.draws.size());
     draw.clip = visible;
     mat4x4_dup(draw.model, model);
-    calcViewProjection(draw.viewProjection);
+    if (viewChanged) {
+        calcViewProjection(viewProjection);
+        viewChanged = false;
+    }
+    mat4x4_dup(draw.viewProjection, viewProjection);
     draw.cameraPosition = Vec3f{camera.camera};
     draw.lightPosition = lightPosition;
     draw.lightColor = lightColor;
@@ -127,6 +131,7 @@ void CanvasRenderer::resetModelMatrix()
 void CanvasRenderer::setCameraParams(const CameraParams& params)
 {
     camera = params;
+    viewChanged = true;
     settingsChanged3d = true;
 }
 
@@ -137,6 +142,7 @@ void CanvasRenderer::setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double n
     camera.up = up;
     camera.near = near;
     camera.far = far;
+    viewChanged = true;
     settingsChanged3d = true;
 }
 
@@ -163,7 +169,9 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         if (auto* texture = canvasMesh->getTexture()) {
             draw->texture = texture->textureIndex();
         }
-        meshesInUse.push_back(mesh.internal);
+        if (meshesInUse.empty() || meshesInUse.back() != mesh.internal) {
+            meshesInUse.push_back(mesh.internal);
+        }
     }
 }
 

@@ -1,0 +1,86 @@
+#include "vulkcanvassurface.h"
+
+#include <utility>
+
+VulkCanvasSurface::VulkCanvasSurface(VulkDevice& device, VkSurfaceKHR surface, uint32_t width, uint32_t height)
+    : device{device}, surface{surface}
+{
+    configure(width, height);
+}
+
+VulkCanvasSurface::~VulkCanvasSurface()
+{
+    device.waitForIdle();
+}
+
+void VulkCanvasSurface::configure(uint32_t newWidth, uint32_t newHeight)
+{
+    device.waitForIdle();
+    pictures.clear();
+    swapChain.reset(); // a window can only have one
+    swapChain = std::make_unique<VulkSwapChain>(device, surface, VkExtent2D{newWidth, newHeight}, false);
+    width = newWidth;
+    height = newHeight;
+    isOutdated = false;
+    if (!swapChain->hasSwapChain()) {
+        return; // minimized
+    }
+
+    for (auto& view : swapChain->createImageViews()) {
+        VkSemaphoreCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        VkSemaphore semaphore{};
+        debugVkCall("vkCreateSemaphore", device.fn.vkCreateSemaphore(device, &info, nullptr, &semaphore));
+        pictures.push_back({view, VulkHandle<VkSemaphore>{device, semaphore}});
+    }
+}
+
+bool VulkCanvasSurface::beginFrame(VulkCanvasBackend& backend, uint32_t newWidth, uint32_t newHeight)
+{
+    backend.setTarget(VK_NULL_HANDLE, 0, 0);
+    if (newWidth == 0 || newHeight == 0) {
+        return false;
+    }
+    if (isOutdated || newWidth != width || newHeight != height || !swapChain->hasSwapChain()) {
+        configure(newWidth, newHeight);
+    }
+
+    // The window can change after it was configured, so try again once
+    for (int tries = 0; tries < 2; tries++) {
+        if (!swapChain->hasSwapChain()) {
+            return false;
+        }
+        VkResult result = device.fn.vkAcquireNextImageKHR(device, *swapChain, UINT64_MAX, backend.waitForNextFrame(), VK_NULL_HANDLE, &current);
+        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
+            isOutdated = result == VK_SUBOPTIMAL_KHR; // still works for this frame
+            auto extent = swapChain->getImageExtent();
+            backend.setTarget(pictures[current].view, extent.width, extent.height, pictures[current].isDrawn);
+            return true;
+        }
+        if (result != VK_ERROR_OUT_OF_DATE_KHR) {
+            debugVkCall("vkAcquireNextImageKHR", result); // throws
+        }
+        configure(newWidth, newHeight);
+    }
+    return false;
+}
+
+void VulkCanvasSurface::present()
+{
+    const VkSemaphore isDrawn = pictures[current].isDrawn;
+    const VkSwapchainKHR handle = *swapChain;
+    VkPresentInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &isDrawn;
+    info.swapchainCount = 1;
+    info.pSwapchains = &handle;
+    info.pImageIndices = &current;
+    VkResult result = device.fn.vkQueuePresentKHR(device.getPresentationQueue(), &info);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
+        isOutdated = true; // the next frame makes a new swap chain
+    }
+    else {
+        debugVkCall("vkQueuePresentKHR", result); // throws if it failed
+    }
+}

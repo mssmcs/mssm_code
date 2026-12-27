@@ -54,20 +54,26 @@ void check(VkResult result, const char* what)
 struct FrameBuffer {
     std::unique_ptr<VulkRawBuffer> buffer;
 
-    // Only call this when the GPU isn't using it. Returns whether there is a new buffer.
-    bool write(VulkDevice& device, VkBufferUsageFlags usage, const void* data, VkDeviceSize numBytes)
+    // Only call these when the GPU isn't using it. They return whether there is a new buffer.
+    bool reserve(VulkDevice& device, VkBufferUsageFlags usage, VkDeviceSize numBytes)
     {
-        if (numBytes == 0) {
-            return false;
-        }
         bool mustGrow = !buffer || buffer->sizeBytes() < numBytes;
         if (mustGrow) {
             // Leave room to grow, so this doesn't happen every frame
             buffer.reset();
             buffer = std::make_unique<VulkRawBuffer>(device, std::max<VkDeviceSize>(numBytes * 2, 20000), usage);
         }
-        std::memcpy(buffer->mapRaw<std::byte>(), data, numBytes);
         return mustGrow;
+    }
+
+    bool write(VulkDevice& device, VkBufferUsageFlags usage, const void* data, VkDeviceSize numBytes)
+    {
+        if (numBytes == 0) {
+            return false;
+        }
+        bool isNew = reserve(device, usage, numBytes);
+        std::memcpy(buffer->mapRaw<std::byte>(), data, numBytes);
+        return isNew;
     }
 };
 
@@ -241,6 +247,7 @@ struct VulkCanvasBackend::MeshUpload {
 struct VulkCanvasBackend::Flight {
     VulkCommandBuffer commands;
     VulkHandle<VkFence> isDone;
+    VulkHandle<VkSemaphore> targetIsFree; // only for a window
     FrameBuffer vertices;
     FrameBuffer uploads;
     FrameBuffer vertices3d;
@@ -249,7 +256,7 @@ struct VulkCanvasBackend::Flight {
     VkDescriptorSet settingsSet{};  // tells the shaders about settings and bones
     std::vector<std::shared_ptr<void>> garbage; // freed when the frame is done
 
-    explicit Flight(VulkCommandPool& commandPool) : commands{commandPool}, isDone{commandPool.device()}
+    explicit Flight(VulkCommandPool& commandPool) : commands{commandPool}, isDone{commandPool.device()}, targetIsFree{commandPool.device()}
     {
         auto& device = commandPool.device();
         VkFenceCreateInfo fenceInfo{};
@@ -258,6 +265,12 @@ struct VulkCanvasBackend::Flight {
         VkFence fence{};
         check(device.fn.vkCreateFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence");
         isDone.setHandle(fence);
+
+        VkSemaphoreCreateInfo semaphoreInfo{};
+        semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        VkSemaphore semaphore{};
+        check(device.fn.vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore), "vkCreateSemaphore");
+        targetIsFree.setHandle(semaphore);
     }
 };
 
@@ -267,7 +280,10 @@ struct VulkCanvasBackend::Drawing {
     const CanvasFrame& frame;
     Flight& flight;
     VkPipeline pipeline{};
+    CanvasRect clip;       // empty until the first shape
     bool isReadyFor2d{false};
+    Mesh* mesh{};          // whose vertices and indices are in use
+    Texture* texture3d{};
 };
 
 struct VulkCanvasBackend::PipelineSettings {
@@ -572,11 +588,20 @@ void VulkCanvasBackend::prepare3d()
     createPipeline(linePipeline, lines);
 }
 
-void VulkCanvasBackend::setTarget(VkImageView view, uint32_t width, uint32_t height)
+void VulkCanvasBackend::setTarget(VkImageView view, uint32_t width, uint32_t height, VkSemaphore isDrawn)
 {
     target = view;
     targetWidth = width;
     targetHeight = height;
+    targetIsDrawn = isDrawn;
+}
+
+VkSemaphore VulkCanvasBackend::waitForNextFrame()
+{
+    auto& flight = *flights[nextFlight];
+    VkFence fence = flight.isDone;
+    check(device.fn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    return flight.targetIsFree;
 }
 
 TextureId VulkCanvasBackend::createTexture(int width, int height, TextureFormat format, TextureFilter filter)
@@ -742,10 +767,12 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
 {
     flight.vertices3d.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.vertices3d.data(), frame.vertices3d.size() * sizeof(Vertex3dUV));
 
-    std::vector<Settings3d> settings(frame.draws3d.size());
-    for (size_t i = 0; i < settings.size(); i++) {
+    size_t numDraws = frame.draws3d.size();
+    bool hasNewSettings = flight.settings.reserve(device, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, numDraws * sizeof(Settings3d));
+    auto* settings = flight.settings.buffer->mapRaw<Settings3d>();
+    for (size_t i = 0; i < numDraws; i++) {
         auto& draw = frame.draws3d[i];
-        auto& s = settings[i];
+        Settings3d s{};
         mat4x4_dup(s.viewProjection, draw.viewProjection);
         mat4x4_dup(s.model, draw.model);
         auto copy = [](float (&to)[3], const Vec3f& from) {
@@ -759,13 +786,13 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         s.glows = draw.glows ? 1.0f : 0.0f;
         draw.tint.setRealArrayRGBA(s.tint);
         s.firstBone = draw.firstBone;
+        std::memcpy(&settings[i], &s, SettingsSize); // the rest of it is empty
     }
 
     // The set always has a bone buffer, so without bones it needs one that isn't used
     const BoneMatrix noBone{};
     auto bones = frame.bones.empty() ? std::span{&noBone, 1} : std::span{frame.bones};
     bool hasNewBones = flight.bones.write(device, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bones.data(), bones.size_bytes());
-    bool hasNewSettings = flight.settings.write(device, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, settings.data(), settings.size() * sizeof(Settings3d));
     if (hasNewBones || hasNewSettings) {
         const VkDescriptorBufferInfo settingsInfo{*flight.settings.buffer, 0, SettingsSize};
         const VkDescriptorBufferInfo bonesInfo{*flight.bones.buffer, 0, VK_WHOLE_SIZE};
@@ -823,6 +850,10 @@ void VulkCanvasBackend::setPipelineAndClip(Drawing& drawing, VkPipeline pipeline
         device.fn.vkCmdBindPipeline(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         drawing.pipeline = pipeline;
     }
+    if (clip == drawing.clip) {
+        return;
+    }
+    drawing.clip = clip;
     auto rect = toPixels(clip, drawing.frame, targetWidth, targetHeight);
     const VkRect2D scissor{{rect.x, rect.y}, {static_cast<uint32_t>(rect.width), static_cast<uint32_t>(rect.height)}};
     device.fn.vkCmdSetScissor(drawing.commands, 0, 1, &scissor);
@@ -842,6 +873,8 @@ void VulkCanvasBackend::draw2d(Drawing& drawing, const CanvasDraw& draw)
         const VkDeviceSize offset = 0;
         device.fn.vkCmdBindVertexBuffers(drawing.commands, 0, 1, &vertices, &offset);
         drawing.isReadyFor2d = true;
+        drawing.mesh = nullptr;
+        drawing.texture3d = nullptr;
     }
     device.fn.vkCmdBindDescriptorSets(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout2d, 0, 1, &texture.set, 0, nullptr);
     device.fn.vkCmdDraw(drawing.commands, draw.vertexCount, 1, draw.firstVertex, 0);
@@ -856,15 +889,24 @@ void VulkCanvasBackend::draw3d(Drawing& drawing, size_t index)
     drawing.isReadyFor2d = false;
     setPipelineAndClip(drawing, draw.isLines ? linePipeline : mesh && mesh->hasBones ? skinnedPipeline : trianglePipeline, draw.clip);
 
-    const VkDescriptorSet sets[] = {texture.repeatingSet, drawing.flight.settingsSet};
+    // Many shapes in a row often have the same texture and mesh
+    if (&texture != drawing.texture3d) {
+        device.fn.vkCmdBindDescriptorSets(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 0, 1, &texture.repeatingSet, 0, nullptr);
+        drawing.texture3d = &texture;
+    }
     const auto settingsOffset = static_cast<uint32_t>(index * sizeof(Settings3d));
-    device.fn.vkCmdBindDescriptorSets(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 0, 2, sets, 1, &settingsOffset);
+    device.fn.vkCmdBindDescriptorSets(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 1, 1, &drawing.flight.settingsSet, 1, &settingsOffset);
 
-    const VkBuffer vertices = mesh ? mesh->vertices : *drawing.flight.vertices3d.buffer;
-    const VkDeviceSize offset = 0;
-    device.fn.vkCmdBindVertexBuffers(drawing.commands, 0, 1, &vertices, &offset);
+    if (!mesh || mesh != drawing.mesh) {
+        const VkBuffer vertices = mesh ? mesh->vertices : *drawing.flight.vertices3d.buffer;
+        const VkDeviceSize offset = 0;
+        device.fn.vkCmdBindVertexBuffers(drawing.commands, 0, 1, &vertices, &offset);
+        if (mesh) {
+            device.fn.vkCmdBindIndexBuffer(drawing.commands, mesh->indices, 0, VK_INDEX_TYPE_UINT32);
+        }
+        drawing.mesh = mesh;
+    }
     if (mesh) {
-        device.fn.vkCmdBindIndexBuffer(drawing.commands, mesh->indices, 0, VK_INDEX_TYPE_UINT32);
         device.fn.vkCmdDrawIndexed(drawing.commands, mesh->indexCount, 1, 0, 0, 0);
     }
     else {
@@ -897,9 +939,8 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     // Otherwise a program that keeps changing one would use more and more memory.
     bool hasTarget = target && targetWidth > 0 && targetHeight > 0;
 
+    waitForNextFrame();
     auto& flight = *flights[nextFlight];
-    VkFence fence = flight.isDone;
-    check(device.fn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     flight.garbage.clear();
     if (flight.uploads.buffer && flight.uploads.buffer->sizeBytes() > MaxKeptUploadSize) {
         flight.uploads.buffer.reset();
@@ -928,11 +969,21 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     }
     flight.commands.end();
 
+    VkFence fence = flight.isDone;
     check(device.fn.vkResetFences(device, 1, &fence), "vkResetFences");
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = flight.commands.ptr();
+    const VkSemaphore isFree = flight.targetIsFree;
+    const VkPipelineStageFlags waitingStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    if (hasTarget && targetIsDrawn) {
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &isFree;
+        submit.pWaitDstStageMask = &waitingStage;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &targetIsDrawn;
+    }
     check(device.fn.vkQueueSubmit(device.getGraphicsQueue(), 1, &submit, fence), "vkQueueSubmit");
 
     nextFlight = (nextFlight + 1) % NumFlights;

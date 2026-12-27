@@ -58,6 +58,8 @@ public:
 
     void waitForIdle() { fn.vkDeviceWaitIdle(logicalDevice);}
 
+    const char* getName() const { return deviceProperties.deviceName; } // the graphics card
+
     VkDeviceSize minUBOffsetAlign() { return deviceProperties.limits.minUniformBufferOffsetAlignment; }
 
     template <typename F, typename... Args>

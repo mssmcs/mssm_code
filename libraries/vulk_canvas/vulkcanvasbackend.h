@@ -45,6 +45,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VkImageView target{};
     uint32_t targetWidth{0};
     uint32_t targetHeight{0};
+    VkSemaphore targetIsDrawn{};
 
     VulkCommandPool commandPool;
 
@@ -96,7 +97,15 @@ public:
     ~VulkCanvasBackend() override;
 
     // Where to draw the next frames. Without a target (nullptr), nothing is drawn.
-    void setTarget(VkImageView view, uint32_t width, uint32_t height);
+    //
+    // A window's picture is only used for one frame. It can still be on the screen when the frame
+    // starts, so drawing waits for the semaphore from waitForNextFrame. isDrawn is signaled when
+    // the picture can be shown.
+    void setTarget(VkImageView view, uint32_t width, uint32_t height, VkSemaphore isDrawn = VK_NULL_HANDLE);
+
+    // Waits until the GPU is done with the frame before the last one. Returns the semaphore to
+    // signal when the window's next picture is free.
+    VkSemaphore waitForNextFrame();
 
     // Implement CanvasBackend
     mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format, mssm::TextureFilter filter) override;

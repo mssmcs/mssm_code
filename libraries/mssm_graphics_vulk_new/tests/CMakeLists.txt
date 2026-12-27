@@ -1,0 +1,15 @@
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../mssm_graphics/tests/GraphicsWindowTest.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../vulk_canvas/tests/VulkanTestShaders.cmake")
+
+find_program(GLSLANGVALIDATOR_EXE "glslangValidator")
+if(NOT GLSLANGVALIDATOR_EXE)
+    message(STATUS "glslangValidator was not found, so there are no tests for mssm_graphics_vulk_new")
+    return()
+endif()
+
+mssm_add_graphics_window_test(new_vulkan_window_tests mssm_graphics_vulk_new)
+if(NOT TARGET new_vulkan_window_tests)
+    return()
+endif()
+target_compile_definitions(new_vulkan_window_tests PRIVATE TEST_VULKAN)
+mssm_add_vulkan_test_shaders(new_vulkan_window_tests)

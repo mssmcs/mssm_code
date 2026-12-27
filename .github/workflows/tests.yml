@@ -101,7 +101,7 @@ jobs:
           cmake -S tests -B tests/build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-          "-DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg${{ runner.os != 'macOS' && ';mssm_graphics_vulk;mssm_graphics_webgpu' || '' }}${{ runner.os == 'Windows' && env.WINDOWS_LIBRARIES || '' }}"
+          "-DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg${{ runner.os != 'macOS' && ';mssm_graphics_vulk;mssm_graphics_vulk_new;mssm_graphics_webgpu' || '' }}${{ runner.os == 'Windows' && env.WINDOWS_LIBRARIES || '' }}"
           -DCMAKE_C_FLAGS=${{ matrix.cflags || '-Werror=implicit-function-declaration' }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
@@ -111,3 +111,18 @@ jobs:
 
       - name: Test
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ctest --test-dir tests/build/ci --output-on-failure --no-tests=error
+
+      # The benchmarks have code that is only for Windows. This only checks that they
+      # compile. The Vulkan ones are left out where glslangValidator isn't installed.
+      - name: Configure the benchmarks
+        if: runner.os != 'macOS'
+        run: >
+          cmake -S benchmarks -B benchmarks/build/ci -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+
+      - name: Build the benchmarks
+        if: runner.os != 'macOS'
+        run: cmake --build benchmarks/build/ci --target all -- -k 0
