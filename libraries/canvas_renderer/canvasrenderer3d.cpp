@@ -51,6 +51,51 @@ void CanvasRenderer::calcViewProjection(mat4x4& result) const
     mat4x4_mul(result, squeezed, view);
 }
 
+void CanvasRenderer::updateViewProjection()
+{
+    if (viewChanged) {
+        calcViewProjection(viewProjection);
+        viewChanged = false;
+    }
+}
+
+bool CanvasRenderer::canSee(const MeshBox& box, const mat4x4& model)
+{
+    updateViewProjection();
+    mat4x4 toScreen;
+    mat4x4_mul(toScreen, viewProjection, model);
+
+    // The part of the screen that shows, from -1 to 1. It's 1 larger on each side, because the
+    // back end rounds it to whole pixels.
+    CanvasRect visible = intersect(clip, viewport);
+    float left = 2.0f * (visible.x - 1) / frame.width - 1;
+    float right = 2.0f * (visible.x + visible.width + 1) / frame.width - 1;
+    float top = 1 - 2.0f * (visible.y - 1) / frame.height;
+    float bottom = 1 - 2.0f * (visible.y + visible.height + 1) / frame.height;
+
+    // A point x, y, z, w on the screen is on the inner side of an edge if these add up to 0 or
+    // more, after multiplying. For example, x / w >= left is the same as x - left * w >= 0.
+    const vec4 edges[] = {
+        {1, 0, 0, -left}, {-1, 0, 0, right}, {0, 1, 0, -bottom}, {0, -1, 0, top}, {0, 0, 1, 0}, {0, 0, -1, 1},
+    };
+    for (auto& edge : edges) {
+        // How far inside the box's center is, and how much farther its farthest corner is
+        float center = vec4_mul_inner(edge, toScreen[3]);
+        float farther = 0;
+        const float centers[] = {box.center.x, box.center.y, box.center.z};
+        const float halfSizes[] = {box.halfSize.x, box.halfSize.y, box.halfSize.z};
+        for (int i = 0; i < 3; i++) {
+            float perUnit = vec4_mul_inner(edge, toScreen[i]);
+            center += perUnit * centers[i];
+            farther += std::abs(perUnit) * halfSizes[i];
+        }
+        if (center + farther < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 CanvasDraw3d* CanvasRenderer::startDraw3d(const mat4x4& model)
 {
     CanvasRect visible = intersect(clip, viewport);
@@ -61,10 +106,7 @@ CanvasDraw3d* CanvasRenderer::startDraw3d(const mat4x4& model)
     draw.draws2dBefore = static_cast<uint32_t>(frame.draws.size());
     draw.clip = visible;
     mat4x4_dup(draw.model, model);
-    if (viewChanged) {
-        calcViewProjection(viewProjection);
-        viewChanged = false;
-    }
+    updateViewProjection();
     mat4x4_dup(draw.viewProjection, viewProjection);
     draw.cameraPosition = Vec3f{camera.camera};
     draw.lightPosition = lightPosition;
@@ -160,6 +202,9 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         throw std::logic_error("This mesh was made for a different graphics back end");
     }
     checkBones(mesh, look);
+    if (canvasMesh->getBoneCount() == 0 && !canSee(canvasMesh->getBox(), model)) {
+        return;
+    }
     if (auto* draw = startDraw3d(model)) {
         draw->mesh = canvasMesh->id();
         draw->tint = look.tint;
