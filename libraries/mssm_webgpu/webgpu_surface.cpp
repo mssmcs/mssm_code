@@ -1,7 +1,10 @@
 #include "webgpu_surface.h"
 
+#include <algorithm>
+#include <cstdlib>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 
 namespace mssm {
 
@@ -30,12 +33,32 @@ WGPUTextureFormat chooseFormat(WGPUSurface surface, WGPUAdapter adapter)
     return chosen;
 }
 
+// Waits for the monitor, unless MSSM_VSYNC is 0. That is for measuring how fast a program could be.
+WGPUPresentMode choosePresentMode(WGPUSurface surface, WGPUAdapter adapter)
+{
+    const char* vsync = std::getenv("MSSM_VSYNC");
+    WGPUSurfaceCapabilities capabilities{};
+    if (!vsync || std::string_view(vsync) != "0" || wgpuSurfaceGetCapabilities(surface, adapter, &capabilities) != WGPUStatus_Success) {
+        return WGPUPresentMode_Fifo;
+    }
+    std::span modes(capabilities.presentModes, capabilities.presentModeCount);
+    WGPUPresentMode chosen = WGPUPresentMode_Fifo;
+    for (auto wanted : {WGPUPresentMode_Mailbox, WGPUPresentMode_Immediate}) {
+        if (std::ranges::find(modes, wanted) != modes.end()) {
+            chosen = wanted; // the last one is the best
+        }
+    }
+    wgpuSurfaceCapabilitiesFreeMembers(capabilities);
+    return chosen;
+}
+
 } // namespace
 
 WebGpuSurface::WebGpuSurface(WebGpuContext& context, WebGpuSurfaceHandle surface)
     : context{context}, surface{std::move(surface)}
 {
     format = chooseFormat(this->surface.get(), context.getAdapter());
+    presentMode = choosePresentMode(this->surface.get(), context.getAdapter());
 }
 
 void WebGpuSurface::configure(uint32_t newWidth, uint32_t newHeight)
@@ -47,7 +70,7 @@ void WebGpuSurface::configure(uint32_t newWidth, uint32_t newHeight)
     config.width = newWidth;
     config.height = newHeight;
     config.alphaMode = WGPUCompositeAlphaMode_Auto;
-    config.presentMode = WGPUPresentMode_Fifo;
+    config.presentMode = presentMode;
     wgpuSurfaceConfigure(surface.get(), &config);
 
     width = newWidth;

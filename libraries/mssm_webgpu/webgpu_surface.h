@@ -16,6 +16,7 @@ private:
     WebGpuContext&      context;
     WebGpuSurfaceHandle surface;
     WGPUTextureFormat   format{WGPUTextureFormat_Undefined};
+    WGPUPresentMode     presentMode{WGPUPresentMode_Fifo};
     uint32_t            width{0};
     uint32_t            height{0};
     WebGpuTexture       frameTexture;

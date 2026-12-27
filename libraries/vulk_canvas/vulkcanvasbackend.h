@@ -96,6 +96,9 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     std::array<std::unique_ptr<Flight>, NumFlights> flights;
     size_t nextFlight{0};
 
+    double nsPerTick{0}; // of the graphics card's clock, or 0 if drawing isn't measured
+    double drawingMs{0};
+
 public:
     // targetLayout: what the target is used for after drawing, such as
     // VK_IMAGE_LAYOUT_PRESENT_SRC_KHR for a window
@@ -112,6 +115,14 @@ public:
     // Waits until the GPU is done with the frame before the last one. Returns the semaphore to
     // signal when the window's next picture is free.
     VkSemaphore waitForNextFrame();
+
+    // Measures how long the graphics card draws each frame, without its waiting. That is only for
+    // finding out what is slow, because the card then does all of its work after waiting for the
+    // window's picture. Does nothing if the card can't measure it.
+    void measureDrawing();
+
+    // Of the last frame that is known to be done, or 0
+    double getDrawingMs() const { return drawingMs; }
 
     // Implement CanvasBackend
     mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format, mssm::TextureFilter filter) override;
@@ -147,6 +158,7 @@ private:
     void draw2d(Drawing& drawing, const mssm::CanvasDraw& draw);
     void prepare2d(Drawing& drawing, VkBuffer vertices);
     void draw3d(Drawing& drawing, size_t index);
+    void readDrawingTime(Flight& flight);
     void setPipelineAndClip(Drawing& drawing, VkPipeline pipeline, const mssm::CanvasRect& clip);
 };
 

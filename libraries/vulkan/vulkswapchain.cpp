@@ -2,8 +2,10 @@
 #include "vulkdevice.h"
 #include "vulkutil.h"
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 
 VulkSwapChain::VulkSwapChain(VulkDevice &device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent)
     : VulkHandle<VkSwapchainKHR>(device) //, window(window)
@@ -72,10 +74,7 @@ VkSwapchainKHR VulkSwapChain::createSwapchain(VulkDevice &device,
     createInfo.preTransform = supportDetails.capabilities.currentTransform;
     createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
 
-    // Waits for the monitor, like the other back ends. Mailbox would run the draw loop as fast as
-    // it can, so anything that moves a fixed distance per frame would go much too fast. Every
-    // driver supports FIFO.
-    createInfo.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    createInfo.presentMode = supportDetails.choosePresentMode();
 
     createInfo.clipped = VK_TRUE;
 
@@ -176,4 +175,22 @@ int VulkSwapChain::SwapChainSupportDetails::chooseImageCount()
         imageCount = capabilities.maxImageCount;
     }
     return imageCount;
+}
+
+VkPresentModeKHR VulkSwapChain::SwapChainSupportDetails::choosePresentMode()
+{
+    // For measuring how fast a program could be without waiting for the monitor
+    const char* vsync = std::getenv("MSSM_VSYNC");
+    if (vsync && std::string_view(vsync) == "0") {
+        for (VkPresentModeKHR wanted : {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR}) {
+            if (std::ranges::find(presentModes, wanted) != presentModes.end()) {
+                return wanted;
+            }
+        }
+    }
+
+    // Waits for the monitor, like the other back ends. Mailbox would run the draw loop as fast as
+    // it can, so anything that moves a fixed distance per frame would go much too fast. Every
+    // driver supports FIFO.
+    return VK_PRESENT_MODE_FIFO_KHR;
 }

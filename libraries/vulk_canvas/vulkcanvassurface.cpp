@@ -3,8 +3,13 @@
 #include <utility>
 
 VulkCanvasSurface::VulkCanvasSurface(VulkDevice& device, VkSurfaceKHR surface, uint32_t width, uint32_t height)
-    : device{device}, surface{surface}
+    : device{device}, surface{surface}, isFree{device}
 {
+    VkFenceCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    VkFence fence{};
+    debugVkCall("vkCreateFence", device.fn.vkCreateFence(device, &info, nullptr, &fence));
+    isFree.setHandle(fence);
     configure(width, height);
 }
 
@@ -50,8 +55,9 @@ bool VulkCanvasSurface::beginFrame(VulkCanvasBackend& backend, uint32_t newWidth
         if (!swapChain->hasSwapChain()) {
             return false;
         }
-        VkResult result = device.fn.vkAcquireNextImageKHR(device, *swapChain, UINT64_MAX, backend.waitForNextFrame(), VK_NULL_HANDLE, &current);
+        VkResult result = device.fn.vkAcquireNextImageKHR(device, *swapChain, UINT64_MAX, backend.waitForNextFrame(), isFree, &current);
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
+            waitUntilFree();
             isOutdated = result == VK_SUBOPTIMAL_KHR; // still works for this frame
             auto extent = swapChain->getImageExtent();
             backend.setTarget(pictures[current].view, extent.width, extent.height, pictures[current].isDrawn);
@@ -63,6 +69,17 @@ bool VulkCanvasSurface::beginFrame(VulkCanvasBackend& backend, uint32_t newWidth
         configure(newWidth, newHeight);
     }
     return false;
+}
+
+// vkAcquireNextImageKHR can return before the screen is done with the picture. The graphics card
+// could wait for that by itself, but some Windows drivers show the pictures through DXGI, and then
+// frames come at uneven times. wgpu waits here for the same reason:
+// https://github.com/gfx-rs/wgpu/issues/8310
+void VulkCanvasSurface::waitUntilFree()
+{
+    const VkFence fence = isFree;
+    debugVkCall("vkWaitForFences", device.fn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+    debugVkCall("vkResetFences", device.fn.vkResetFences(device, 1, &fence));
 }
 
 void VulkCanvasSurface::present()

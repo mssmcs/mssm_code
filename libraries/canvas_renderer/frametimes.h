@@ -14,9 +14,8 @@ class FrameTimes
 public:
     // In the order in which they happen
     enum Part {
-        GpuWait,    // until the graphics card is done with an earlier frame. It often waits for the
-                    // screen itself, so this can be long even if there is little to draw.
-        ScreenWait, // until the window has a free picture
+        GpuWait,    // until the graphics card is done with an earlier frame
+        ScreenWait, // until the screen is done with the window's next picture
         Program,    // the program's own code, with its calls to the canvas
         Engine,     // from the canvas to the graphics card
         Present,    // showing the frame. Some drivers wait for the screen here.

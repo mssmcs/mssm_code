@@ -22,6 +22,7 @@ class VulkCanvasSurface
 
     VulkDevice& device;
     const VkSurfaceKHR surface;
+    VulkHandle<VkFence> isFree; // the picture that beginFrame got
     std::unique_ptr<VulkSwapChain> swapChain;
     std::vector<Picture> pictures;
     uint32_t current{0};
@@ -45,6 +46,7 @@ public:
 
 private:
     void configure(uint32_t newWidth, uint32_t newHeight);
+    void waitUntilFree();
 };
 
 #endif // VULKCANVASSURFACE_H
