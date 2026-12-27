@@ -280,3 +280,59 @@ TEST_F(CanvasBackend3dTest, WorksWithMoreShapesAndAnotherSizeInALaterFrame)
     finish(2);
     EXPECT_EQ(numDrawn(), 400);
 }
+
+TEST_F(CanvasBackend3dTest, CameraAndViewportChangeWhatIsDrawnAfterThem)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(0, 0, 10, 0, RED)};
+    canvas->drawMesh(mesh, model); // 50 to 60 right, 20 to 30 down
+    canvas->setCameraParams({30, 0, 10}, {30, 0, 0}, {0, 1, 0}, 1, 100);
+    canvas->drawMesh(mesh, model); // 20 to 30 right
+    canvas->setViewport(50, 0, 50, 60);
+    canvas->drawMesh(mesh, model); // 60 to 65 right
+    finish();
+    EXPECT_GT(at(55, 25).r, 100);
+    EXPECT_GT(at(25, 25).r, 100);
+    EXPECT_GT(at(62, 25).r, 100);
+    EXPECT_EQ(numDrawn(), 100 + 100 + 50);
+}
+
+TEST_F(CanvasBackend3dTest, MixesMeshesTexturesAndOtherShapes)
+{
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    Image green{images, 1, 1, GREEN};
+    StaticMesh plain{loader, square(0, 0, 10, 0, WHITE)};
+    StaticMesh textured{loader, square(0, 0, 10, 0, WHITE), green};
+
+    // From left to right, each one after a different kind of shape
+    auto drawAt = [&](const StaticMesh& mesh, float x) {
+        mat4x4_translate(model, x, 0, 0);
+        canvas->drawMesh(mesh, model);
+    };
+    drawAt(textured, -50);
+    canvas->rect({10, 20}, 10, 10, TRANSPARENT, BLUE);
+    drawAt(textured, -30);
+    drawSquare(-20, 0, 10, 0, RED);
+    drawAt(textured, -10);
+    drawAt(plain, 0);
+    drawAt(plain, 10);
+    canvas->rect({70, 20}, 10, 10, TRANSPARENT, BLUE);
+    drawAt(plain, 30);
+    finish();
+
+    auto isOnly = [&](int x, bool r, bool g, bool b) {
+        Color c = at(x, 25);
+        return (c.r > 0) == r && (c.g > 0) == g && (c.b > 0) == b;
+    };
+    for (int x : {5, 25, 45}) {
+        EXPECT_TRUE(isOnly(x, false, true, false)) << x;
+    }
+    EXPECT_TRUE(isOnly(35, true, false, false));
+    for (int x : {55, 65, 85}) {
+        EXPECT_TRUE(isOnly(x, true, true, true)) << x;
+    }
+    EXPECT_TRUE(isOnly(15, false, false, true));
+    EXPECT_TRUE(isOnly(75, false, false, true));
+    EXPECT_EQ(numDrawn(), 900);
+}

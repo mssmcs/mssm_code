@@ -134,25 +134,32 @@ bool CanvasRenderer::startTriangles(TextureId texture)
     return true;
 }
 
-void CanvasRenderer::addVertex(Vec2d pos, Color c, Vec2d uv)
+CanvasVertex CanvasRenderer::makeVertex(Vec2d pos, Color c, Vec2d uv) const
 {
     if (viewport != fullCanvas()) {
         pos.x = viewport.x + pos.x * viewport.width / frame.width;
         pos.y = viewport.y + pos.y * viewport.height / frame.height;
     }
-    frame.vertices.push_back({static_cast<float>(pos.x), static_cast<float>(pos.y),
-                              static_cast<float>(uv.x), static_cast<float>(uv.y), c});
+    return {static_cast<float>(pos.x), static_cast<float>(pos.y),
+            static_cast<float>(uv.x), static_cast<float>(uv.y), c};
+}
+
+void CanvasRenderer::addVertex(Vec2d pos, Color c, Vec2d uv)
+{
+    frame.vertices.push_back(makeVertex(pos, c, uv));
     frame.draws.back().vertexCount++;
+}
+
+void CanvasRenderer::addQuad(const CanvasVertex& a, const CanvasVertex& b, const CanvasVertex& c, const CanvasVertex& d)
+{
+    // All at once, which is faster than one at a time
+    frame.vertices.insert(frame.vertices.end(), {a, b, c, a, c, d});
+    frame.draws.back().vertexCount += 6;
 }
 
 void CanvasRenderer::addQuad(Vec2d a, Vec2d b, Vec2d c, Vec2d d, Color color)
 {
-    addVertex(a, color);
-    addVertex(b, color);
-    addVertex(c, color);
-    addVertex(a, color);
-    addVertex(c, color);
-    addVertex(d, color);
+    addQuad(makeVertex(a, color), makeVertex(b, color), makeVertex(c, color), makeVertex(d, color));
 }
 
 void CanvasRenderer::fillPolygon(std::span<const Vec2d> points, Color c)
@@ -193,6 +200,16 @@ void CanvasRenderer::fillPolygon(std::span<const Vec2d> points, Color c)
     }
 }
 
+void CanvasRenderer::strokeLine(Vec2d start, Vec2d end, Color c)
+{
+    // Lines include the pixels at both of their ends
+    Vec2d forward = (end - start).unit() * HalfLine;
+    Vec2d side{-forward.y, forward.x};
+    start = start - forward;
+    end = end + forward;
+    addQuad(start + side, end + side, end - side, start - side, c);
+}
+
 void CanvasRenderer::strokePath(std::span<const Vec2d> points, bool closed, Color c)
 {
     if (c.a == 0) {
@@ -202,6 +219,10 @@ void CanvasRenderer::strokePath(std::span<const Vec2d> points, bool closed, Colo
     if (path.empty() || !startTriangles(NoTexture)) {
         return;
     }
+    if (path.size() == 2) {
+        strokeLine(path[0], path[1], c);
+        return;
+    }
     if (path.size() == 1) {
         // Everything is at one place: draw a dot
         Vec2d p = path[0];
@@ -209,7 +230,6 @@ void CanvasRenderer::strokePath(std::span<const Vec2d> points, bool closed, Colo
                 p + Vec2d{HalfLine, HalfLine}, p + Vec2d{-HalfLine, HalfLine}, c);
         return;
     }
-    closed = closed && path.size() > 2;
 
     size_t numSegments = closed ? path.size() : path.size() - 1;
 
@@ -269,8 +289,14 @@ std::vector<Vec2d> CanvasRenderer::arcPoints(Vec2d center, double w, double h, d
 
 void CanvasRenderer::line(Vec2d p1, Vec2d p2, Color c)
 {
-    const Vec2d ends[] = {p1 + PixelCenter, p2 + PixelCenter};
-    strokePath(ends, false, c);
+    Vec2d start = p1 + PixelCenter;
+    Vec2d end = p2 + PixelCenter;
+    if (start.x == end.x && start.y == end.y) {
+        strokePath({&start, 1}, false, c);
+    }
+    else if (c.a > 0 && startTriangles(NoTexture)) {
+        strokeLine(start, end, c); // doesn't need any memory of its own, unlike a path
+    }
 }
 
 void CanvasRenderer::ellipse(Vec2d center, double w, double h, Color c, Color f)
@@ -406,26 +432,23 @@ void CanvasRenderer::drawImage(Vec2d center, double angle, double w, double h, c
     if (!img.img || !startTriangles(img.textureIndex())) {
         return;
     }
-    imagesInUse.push_back(img.img);
+    if (imagesInUse.empty() || imagesInUse.back() != img.img) {
+        imagesInUse.push_back(img.img);
+    }
 
     Color color{255, 255, 255, static_cast<int>(std::lround(std::clamp(alpha, 0.0, 1.0) * 255))};
-    double cosA = std::cos(angle);
-    double sinA = std::sin(angle);
+    double cosA = angle == 0 ? 1 : std::cos(angle); // most images aren't rotated
+    double sinA = angle == 0 ? 0 : std::sin(angle);
 
     // sideX and sideY are 0 or 1
     auto corner = [&](int sideX, int sideY) {
         Vec2d offset{(sideX - 0.5) * w, (sideY - 0.5) * h};
         Vec2d rotated{offset.x * cosA - offset.y * sinA, offset.x * sinA + offset.y * cosA};
         Vec2d uv{(src.x + sideX * srcw) / img.width(), (src.y + sideY * srch) / img.height()};
-        addVertex(center + rotated, color, uv);
+        return makeVertex(center + rotated, color, uv);
     };
 
-    corner(0, 0);
-    corner(1, 0);
-    corner(1, 1);
-    corner(0, 0);
-    corner(1, 1);
-    corner(0, 1);
+    addQuad(corner(0, 0), corner(1, 0), corner(1, 1), corner(0, 1));
 }
 
 void CanvasRenderer::image(Vec2d pos, const Image& img, double alpha)
@@ -520,12 +543,14 @@ void CanvasRenderer::resetClip()
 void CanvasRenderer::setViewport(int x, int y, int w, int h)
 {
     viewport = {x, y, w, h};
+    viewChanged = true;
     settingsChanged3d = true;
 }
 
 void CanvasRenderer::resetViewport()
 {
     viewport = fullCanvas();
+    viewChanged = true;
     settingsChanged3d = true;
 }
 

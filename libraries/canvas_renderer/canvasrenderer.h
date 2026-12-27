@@ -51,16 +51,23 @@ private:
     // Whether something changed since the last 3D draw, so new shapes can't join it
     bool settingsChanged3d{true};
 
+    // Only calculated again when it is needed after the camera or viewport changed
+    mat4x4 viewProjection;
+    bool   viewChanged{true};
+
     CanvasRect fullCanvas() const { return {0, 0, frame.width, frame.height}; }
 
     // Call startTriangles, then addVertex three times per triangle.
     // startTriangles returns false if everything is clipped, so there is nothing to add.
     bool startTriangles(TextureId texture);
+    CanvasVertex makeVertex(Vec2d pos, Color c, Vec2d uv = {0, 0}) const;
     void addVertex(Vec2d pos, Color c, Vec2d uv = {0, 0});
+    void addQuad(const CanvasVertex& a, const CanvasVertex& b, const CanvasVertex& c, const CanvasVertex& d);
     void addQuad(Vec2d a, Vec2d b, Vec2d c, Vec2d d, Color color);
 
     void fillPolygon(std::span<const Vec2d> points, Color c);
     void strokePath(std::span<const Vec2d> points, bool closed, Color c);
+    void strokeLine(Vec2d start, Vec2d end, Color c); // a path with two points
 
     // Points along an ellipse. Angles are in radians and go counterclockwise.
     static std::vector<Vec2d> arcPoints(Vec2d center, double w, double h, double a, double alen);
