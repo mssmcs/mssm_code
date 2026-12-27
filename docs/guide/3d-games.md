@@ -155,6 +155,22 @@ int main()
 
 **The boxes that stop things don't turn.** `crate.box()` stays straight even if the crate is turned, so don't turn walls by a little.
 
+## Shadows
+
+To turn on shadows in the program above, add this line after `g.setLightParams`:
+
+```cpp
+g.setShadowDistance(40);
+```
+
+![The same game with shadows under the player, the crates and the coins](images/shadows3d.png)
+
+The number is how far from the camera there are shadows. Smaller numbers make them sharper, so use one that is just large enough for what the player looks at.
+
+- **Put the light above or beside everything,** like a sun. A light in the middle, like the one in `solar_system`, only makes shadows on one side.
+- **Set the camera and the light before you draw.** If you change one of them in the middle of a frame, what you draw after that has no shadows.
+- **Some things don't make shadows:** glowing ones, see-through ones and lines.
+
 ## Use a model from a file
 
 Models can be glTF files (`.glb` or `.gltf`) or OBJ files. To try the knight from the `gem_hunt` example, type this in the `mssm_code` folder:
