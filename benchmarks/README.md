@@ -26,17 +26,17 @@ To see what optimizing the libraries does in a Debug build, compare with `-DMSSM
 
 Hold the space bar when it's done to see a picture with one of each kind of thing.
 
-## vulkan_benchmark_old and vulkan_benchmark_new
+## vulkan_benchmark
 
-The same program with Vulkan. The old one uses `mssm_graphics_vulk`, like programs do now. The new one uses `mssm_graphics_vulk_new`, which is going to replace it. They are only built if you have the Vulkan SDK.
+The same program with `mssm_graphics_vulk`. It's only built if you have the Vulkan SDK.
 
-Compare them in a Release build. In Debug, Vulkan's validation layers check every command, and that takes much longer than the drawing:
+Measure it in a Release build. In Debug, Vulkan's validation layers check every command, and that takes much longer than the drawing:
 
 ```bat
 cmake -S benchmarks -B benchmarks\build\release -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build benchmarks\build\release
 ```
 
-The console says which graphics card they use. Both use the same one. If the computer has several, you can choose one by a part of its name, such as `set MSSM_GPU=AMD` before you run them. That works for every program that uses Vulkan.
+The console says which graphics card both benchmarks use. If the computer has several, you can choose one by a part of its name, such as `set MSSM_GPU=AMD` before you run them. That works for every program that uses Vulkan or WebGPU. Only compare results from the same card.
 
 If OBS Studio is installed, it adds itself to every Vulkan program. `set DISABLE_VULKAN_OBS_CAPTURE=1` stops that.

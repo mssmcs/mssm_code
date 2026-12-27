@@ -51,9 +51,24 @@ VulkDevice::~VulkDevice()
 }
 
 
+// The lowest is the best
+static int gpuRank(VkPhysicalDevice device)
+{
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(device, &properties);
+    switch (properties.deviceType) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   return 0; // a separate card, which is usually much faster
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 1; // built into the processor
+    default:                                     return 2; // such as one that is only software
+    }
+}
+
 VkPhysicalDevice VulkDevice::chooosePhysicalDevice(VkInstance instance, VkSurfaceKHR surface, const std::vector<const char*> requiredExtensions)
 {
     auto devices = getVulkArray<VkInstance, VkPhysicalDevice>(instance, vkEnumeratePhysicalDevices);
+
+    // Two of the same type stay in the system's order
+    std::ranges::stable_sort(devices, {}, gpuRank);
 
     // On a computer with several graphics cards, this chooses one by a part of its name
     const char* wanted = std::getenv("MSSM_GPU");

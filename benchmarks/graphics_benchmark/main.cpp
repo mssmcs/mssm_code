@@ -1,6 +1,6 @@
 // Draws a lot of each kind of thing, and shows how long a frame takes. See ../README.md.
 //
-// The Vulkan benchmarks use this file too.
+// vulkan_benchmark uses this file too.
 
 #include "graphics3d.h"
 #include "modelshapes.h"

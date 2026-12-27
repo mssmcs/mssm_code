@@ -143,8 +143,8 @@ public:
     void setViewport(int x, int y, int w, int h) override;
     void resetViewport() override;
 
-    // Canvas3d interface. Unlike the Vulkan back end, a change to the camera or light affects
-    // what is drawn after it, even in the same frame.
+    // Canvas3d interface. A change to the camera or light affects what is drawn after it, even
+    // in the same frame.
     void line3d(Vec3d p1, Vec3d p2, Color c) override;
     void polygon3d(const std::vector<Vec3d>& points, Color border, Color fill) override; // flat and convex
     void setModelMatrix(mat4x4& model) override; // for lines, polygons and triangle writers

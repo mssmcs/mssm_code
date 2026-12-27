@@ -141,7 +141,7 @@ On Windows, each package target can produce `ZIP` and `NSIS` outputs.
 
 An app gets the files in its own `assets` folder, and the files in the `assets` folder of every library it uses. That's where the fonts (`libraries/fonts/assets/fonts`) and the Vulkan shaders (`libraries/vulk_canvas/assets/vulkan`) come from.
 
-- **To use your own version of a file**, put it in the app's `assets` folder with the same path and name, such as `assets/vulkan/textured3d.frag.glsl`. The app still gets the other files from the library. CMake's output says which files are used instead of a library's.
+- **To use your own version of a file**, put it in the app's `assets` folder with the same path and name, such as `assets/vulkan/canvas3d.frag.glsl`. The app still gets the other files from the library. CMake's output says which files are used instead of a library's.
 - **To give a library assets**, put them in `libraries/<lib>/assets`, and run CMake again if that folder is new. If two libraries have a file with the same path and name, an app gets the one from the library that comes first, so use a subfolder.
 - Files ending in `.glsl` in `assets/vulkan` are compiled for apps that use Vulkan.
 
@@ -439,16 +439,18 @@ Optional library override while scaffolding:
 Graphics backend options:
 
 - `mssm_graphics_nanovg`: existing OpenGL/NanoVG path
-- `mssm_graphics_vulk`: existing Vulkan path
+- `mssm_graphics_vulk`: Vulkan path, on Windows and Linux
 - `mssm_graphics_webgpu`: WebGPU path, still being built, via `libraries/mssm_webgpu` + `libraries/wgpu_native`
 
-New back ends share their drawing code through `libraries/canvas_renderer`. It turns shapes, text, images and meshes into triangles, so a back end only implements the few methods in `canvasbackend.h`. NanoVG and Vulkan don't use it. `VulkCanvasBackend` in `libraries/vulk_canvas` does that for Vulkan, but only the tests use it so far.
+New back ends share their drawing code through `libraries/canvas_renderer`. It turns shapes, text, images and meshes into triangles, so a back end only implements the few methods in `canvasbackend.h`. Vulkan (`VulkCanvasBackend` in `libraries/vulk_canvas`) and WebGPU use it, so they draw the same. NanoVG doesn't.
+
+Vulkan and WebGPU use a separate graphics card if the computer has one, instead of the one built into the processor. The console says which. To choose another one, set `MSSM_GPU` to a part of its name before you run the app from the same command prompt, such as `set MSSM_GPU=AMD`.
 
 Notes for `mssm_graphics_webgpu`:
 
 - `Graphics` draws shapes, text and images on Windows, Linux and Mac. `Graphics3d` can also draw 3D meshes.
 - To switch a 2D app from NanoVG, replace `mssm_graphics_nanovg` with `mssm_graphics_webgpu` in its `set(LIBRARIES ...)`.
-- To switch a 3D app from Vulkan, replace `mssm_graphics_vulk` with `mssm_graphics_webgpu` and remove `vulk_canvas`. Images and in-between colors look darker than with Vulkan, which draws them too pale.
+- To switch a 3D app from Vulkan, replace `mssm_graphics_vulk` with `mssm_graphics_webgpu` and remove `vulk_canvas`. It looks the same.
 - It downloads a ready-built [wgpu-native](https://github.com/gfx-rs/wgpu-native) for the system being built, and checks its SHA256. The version is pinned in `libraries/wgpu_native/CMakeLists.txt`.
 - On Windows, the build copies `wgpu_native.dll` next to the app's executable.
 

@@ -13,8 +13,7 @@
 #include "vulkcommandbuffers.h"
 #include "vulkdevice.h"
 
-// Draws a CanvasRenderer's frames with Vulkan. Only the tests use it so far.
-// VulkCanvas is what programs use.
+// Draws a CanvasRenderer's frames with Vulkan. This is what mssm_graphics_vulk uses.
 class VulkCanvasBackend : public mssm::CanvasBackend
 {
     struct Image;

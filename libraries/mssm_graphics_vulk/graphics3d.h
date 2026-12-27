@@ -1,48 +1,17 @@
 #ifndef GRAPHICS3D_H
 #define GRAPHICS3D_H
 
-#include "canvas3d.h"
-#include "graphicsbase.h"
-#include "vulkbackendwindow.h"
+#include "sharedgraphics.h"
+#include "vulkcanvaswindow.h"
 
 namespace mssm {
 
-class Graphics3d
-    : public mssm::GraphicsBase<VulkBackendWindow, mssm::Canvas3d>,
-      public mssm::Canvas3dWrapper,
-      public MeshLoader,
-      public mssm::ImageLoader
+class Graphics3d : public SharedGraphics3d<VulkCanvasWindow, Canvas3d, Canvas3dWrapper>
 {
-private:
-    MeshLoader* m_meshLoader;
-    mssm::ImageLoader* m_imageLoader;
 public:
     Graphics3d(std::string title, int width, int height);
-    virtual ~Graphics3d() {}
-
-    // ImageLoader interface
-public:
-    std::shared_ptr<ImageInternal> loadImg(std::string filename, bool cachePixels, ImageStyle style) override;
-    std::shared_ptr<ImageInternal> createImg(int width,
-                                             int height,
-                                             Color c,
-                                             bool cachePixels) override;
-    std::shared_ptr<ImageInternal> initImg(int width,
-                                           int height,
-                                           Color *pixels,
-                                           bool cachePixels) override;
-    void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) override;
-
-    // MeshLoader interface
-public:
-    std::shared_ptr<StaticMeshInternal> createMesh(
-        const TriangularMesh<Vertex3dUV>& triMesh) override;
-    std::shared_ptr<StaticMeshInternal> createMesh(
-        const TriangularMesh<Vertex3dUV>& triMesh, const Image &texture) override;
-    std::shared_ptr<StaticMeshInternal> createMesh(
-        const TriangularMesh<SkinnedVertex>& triMesh, const Image &texture) override;
-    std::shared_ptr<StaticMeshInternal> loadMesh(const std::string &filepath) override;
 };
-}
+
+} // namespace mssm
 
 #endif // GRAPHICS3D_H

@@ -19,10 +19,15 @@ private:
     WebGpuAdapter  adapter;
     WebGpuDevice   device;
     WebGpuQueue    queue;
+
+    WebGpuAdapter requestAdapter(WGPUSurface surface);
+    WebGpuAdapter findAdapter(const std::string& name, WGPUSurface surface);
 public:
     WebGpuContext();
 
-    // Picks a GPU that can draw to the surface, or any GPU if there is no surface
+    // Picks a GPU that can draw to the surface, or any GPU if there is no surface. It prefers a
+    // separate graphics card to one that is built into the processor. The environment variable
+    // MSSM_GPU can choose one by a part of its name, as with Vulkan.
     void connect(WGPUSurface surface = nullptr);
 
     // The GPU's name and the graphics API in use, such as "GeForce RTX 3060 (D3D12)"
