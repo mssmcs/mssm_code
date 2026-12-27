@@ -2,6 +2,7 @@
 #define CANVASBACKEND_H
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -104,6 +105,21 @@ struct CanvasFrame {
     std::vector<BoneMatrix>   bones;
     std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
 };
+
+// A rectangle of the canvas (such as a clip rectangle) in a target's pixels. A target on a high
+// resolution screen has more pixels than the canvas.
+inline CanvasRect toPixels(const CanvasRect& rect, const CanvasFrame& frame, uint32_t targetWidth, uint32_t targetHeight)
+{
+    // Pixels per canvas unit
+    double scaleX = static_cast<double>(targetWidth) / frame.width;
+    double scaleY = static_cast<double>(targetHeight) / frame.height;
+
+    auto left = static_cast<int>(std::lround(rect.x * scaleX));
+    auto top = static_cast<int>(std::lround(rect.y * scaleY));
+    auto right = static_cast<int>(std::lround((rect.x + rect.width) * scaleX));
+    auto bottom = static_cast<int>(std::lround((rect.y + rect.height) * scaleY));
+    return {left, top, right - left, bottom - top};
+}
 
 // What a graphics back end (WebGPU, Metal, ...) implements to get a full Canvas2d and Canvas3d.
 // CanvasRenderer does the rest.

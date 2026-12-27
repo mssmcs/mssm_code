@@ -1,7 +1,6 @@
 #include "webgpu_canvas_backend.h"
 
 #include <algorithm>
-#include <cmath>
 #include <concepts>
 #include <cstddef>
 #include <span>
@@ -609,24 +608,11 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
     }
 }
 
-WebGpuCanvasBackend::PixelRect WebGpuCanvasBackend::toPixels(const CanvasRect& rect, const CanvasFrame& frame) const
-{
-    // Pixels per canvas unit
-    double scaleX = static_cast<double>(targetWidth) / frame.width;
-    double scaleY = static_cast<double>(targetHeight) / frame.height;
-
-    auto left = static_cast<uint32_t>(std::lround(rect.x * scaleX));
-    auto top = static_cast<uint32_t>(std::lround(rect.y * scaleY));
-    auto right = static_cast<uint32_t>(std::lround((rect.x + rect.width) * scaleX));
-    auto bottom = static_cast<uint32_t>(std::lround((rect.y + rect.height) * scaleY));
-    return {left, top, right - left, bottom - top};
-}
-
 void WebGpuCanvasBackend::draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw)
 {
     auto& pipelines = frame.draws3d.empty() ? pipelines2d : pipelines2dWithDepth;
     auto& texture = textures.at(draw.texture == NoTexture ? white : draw.texture);
-    auto clip = toPixels(draw.clip, frame);
+    auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
 
     wgpuRenderPassEncoderSetPipeline(pass, texture.format == TextureFormat::Alpha ? pipelines.alpha.get() : pipelines.color.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, frameBindGroup.get(), 0, nullptr);
@@ -640,7 +626,7 @@ void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& 
 {
     auto& draw = frame.draws3d[index];
     auto& texture = textures.at(draw.texture == NoTexture ? white : draw.texture);
-    auto clip = toPixels(draw.clip, frame);
+    auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
     auto settingsOffset = static_cast<uint32_t>(index * sizeof(Settings3d));
 
     const Mesh* mesh = draw.mesh == NoMesh ? nullptr : &meshes.at(draw.mesh);

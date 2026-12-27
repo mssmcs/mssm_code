@@ -1,4 +1,5 @@
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../mssm_graphics/tests/GraphicsWindowTest.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../vulk_canvas/tests/VulkanTestShaders.cmake")
 
 find_program(GLSLANGVALIDATOR_EXE "glslangValidator")
 if(NOT GLSLANGVALIDATOR_EXE)
@@ -11,13 +12,4 @@ if(NOT TARGET vulkan_window_tests)
     return()
 endif()
 target_compile_definitions(vulkan_window_tests PRIVATE TEST_VULKAN)
-
-file(GLOB shaders CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../../vulk_canvas/assets/vulkan/*.glsl")
-set(folder "$<TARGET_FILE_DIR:vulkan_window_tests>/assets/vulkan")
-add_custom_command(TARGET vulkan_window_tests POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${folder}" VERBATIM)
-foreach(shader IN LISTS shaders)
-    get_filename_component(name "${shader}" NAME)
-    add_custom_command(TARGET vulkan_window_tests POST_BUILD
-        COMMAND "${GLSLANGVALIDATOR_EXE}" --target-env vulkan1.1 -V "${shader}" -o "${folder}/${name}.spv" VERBATIM)
-endforeach()
+mssm_add_vulkan_test_shaders(vulkan_window_tests)
