@@ -2,6 +2,7 @@
 #include <cassert>
 #include <iostream>
 #include <ostream>
+#include <stdexcept>
 #include <vector>
 #include <cstring>
 

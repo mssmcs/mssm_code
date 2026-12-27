@@ -3,6 +3,7 @@
 #include "vulkutil.h"
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 VulkSwapChain::VulkSwapChain(VulkDevice &device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent)
     : VulkHandle<VkSwapchainKHR>(device) //, window(window)
