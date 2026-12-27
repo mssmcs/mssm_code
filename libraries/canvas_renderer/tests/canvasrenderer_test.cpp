@@ -2,6 +2,7 @@
 #include "paths.h"
 #include "softwarebackend.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <numbers>
@@ -213,6 +214,47 @@ TEST_F(CanvasRendererTest, EllipseHasTheRightArea)
     EXPECT_EQ(backend.at(20, 15), RED);
     EXPECT_EQ(backend.at(6, 15), RED);
     EXPECT_EQ(backend.at(6, 6), BLACK);
+}
+
+TEST_F(CanvasRendererTest, NeighboringEllipsesShareOneDrawInOrderWithOtherShapes)
+{
+    canvas->ellipse({10, 10}, 10, 6, RED, BLUE);
+    canvas->ellipse({20, 10}, -8, -8, RED); // a negative size is the same as a positive one
+    canvas->rect({0, 0}, 40, 5, TRANSPARENT, GREEN);
+    canvas->ellipse({10, 5}, 6, 6, TRANSPARENT, WHITE);
+    canvas->pushClip(0, 0, 10, 30, false);
+    canvas->ellipse({10, 20}, 6, 6, TRANSPARENT, WHITE);
+    canvas->ellipse({10, 20}, 6, 6, TRANSPARENT, TRANSPARENT);
+    canvas->endFrame();
+
+    auto& draws = backend.frame.draws;
+    ASSERT_EQ(draws.size(), 4u);
+    EXPECT_EQ(draws[0].ellipseCount, 2u);
+    EXPECT_EQ(draws[0].vertexCount, 0u);
+    EXPECT_EQ(draws[1].ellipseCount, 0u);
+    EXPECT_EQ(draws[1].vertexCount, 6u);
+    EXPECT_EQ(draws[2].firstEllipse, 2u);
+    EXPECT_EQ(draws[2].ellipseCount, 1u);
+    EXPECT_EQ(draws[3].ellipseCount, 1u);
+    auto& mirrored = backend.frame.ellipses.at(1);
+    EXPECT_EQ(mirrored.radiusX, 4);
+    EXPECT_EQ(mirrored.radiusY, 4);
+    EXPECT_EQ(backend.at(10, 3), WHITE);
+    EXPECT_EQ(backend.at(10, 20), BLACK);
+    EXPECT_EQ(backend.at(9, 20), WHITE);
+}
+
+TEST_F(CanvasRendererTest, TinyAndSqueezedEllipsesAreTriangles)
+{
+    canvas->ellipse({10.5, 10.5}, 1, 1, RED);
+    canvas->ellipse({10.5, 20.5}, 20, 0, RED);
+    canvas->setViewport(20, 0, 20, 30);
+    canvas->ellipse({20, 15}, 20, 20, TRANSPARENT, BLUE);
+    canvas->endFrame();
+    EXPECT_TRUE(backend.frame.ellipses.empty());
+    EXPECT_EQ(backend.at(10, 10), RED);
+    EXPECT_EQ(backend.at(5, 20), RED);
+    EXPECT_NEAR(std::count(backend.pixels.begin(), backend.pixels.end(), BLUE), Pi * 5 * 10, 8);
 }
 
 TEST_F(CanvasRendererTest, AnglesGoCounterclockwiseFromTheRight)

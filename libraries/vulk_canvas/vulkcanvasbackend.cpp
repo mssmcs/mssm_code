@@ -249,6 +249,7 @@ struct VulkCanvasBackend::Flight {
     VulkHandle<VkFence> isDone;
     VulkHandle<VkSemaphore> targetIsFree; // only for a window
     FrameBuffer vertices;
+    FrameBuffer ellipses;
     FrameBuffer uploads;
     FrameBuffer vertices3d;
     FrameBuffer settings;           // a Settings3d for each 3D draw
@@ -282,6 +283,7 @@ struct VulkCanvasBackend::Drawing {
     VkPipeline pipeline{};
     CanvasRect clip;       // empty until the first shape
     bool isReadyFor2d{false};
+    VkBuffer vertices2d{}; // the triangles' or ellipses' buffer, if it is in use
     Mesh* mesh{};          // whose vertices and indices are in use
     Texture* texture3d{};
 };
@@ -295,6 +297,7 @@ struct VulkCanvasBackend::PipelineSettings {
     std::vector<VkVertexInputAttributeDescription> attributes;
     bool is3d{false};
     bool isLines{false};
+    bool isInstanced{false}; // the attributes are for each instance, not for each vertex
 };
 
 VulkCanvasBackend::VulkCanvasBackend(VulkDevice& device, VkFormat targetFormat, VkImageLayout targetLayout)
@@ -434,7 +437,7 @@ void VulkCanvasBackend::createPipeline(VulkHandle<VkPipeline>& pipeline, const P
     shaders.addVertStage(settings.vertexShader);
     shaders.addFragStage(settings.fragmentShader);
 
-    const VkVertexInputBindingDescription binding{0, settings.vertexSize, VK_VERTEX_INPUT_RATE_VERTEX};
+    const VkVertexInputBindingDescription binding{0, settings.vertexSize, settings.isInstanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
     VkPipelineVertexInputStateCreateInfo vertices{};
     vertices.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vertices.vertexBindingDescriptionCount = 1;
@@ -525,6 +528,16 @@ void VulkCanvasBackend::createPass(Pass& pass, bool hasDepth)
     createPipeline(pass.color2d, settings);
     settings.fragmentShader = "canvas2dalpha.frag.glsl.spv";
     createPipeline(pass.alpha2d, settings);
+
+    settings.vertexShader = "canvas2dellipse.vert.glsl.spv";
+    settings.fragmentShader = "canvas2dellipse.frag.glsl.spv";
+    settings.vertexSize = sizeof(CanvasEllipse);
+    settings.attributes = {{0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasEllipse, x)},
+                           {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasEllipse, radiusX)},
+                           {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(CanvasEllipse, border)},
+                           {3, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(CanvasEllipse, fill)}};
+    settings.isInstanced = true;
+    createPipeline(pass.ellipse2d, settings);
 }
 
 void VulkCanvasBackend::prepare3d()
@@ -859,23 +872,37 @@ void VulkCanvasBackend::setPipelineAndClip(Drawing& drawing, VkPipeline pipeline
     device.fn.vkCmdSetScissor(drawing.commands, 0, 1, &scissor);
 }
 
-void VulkCanvasBackend::draw2d(Drawing& drawing, const CanvasDraw& draw)
+void VulkCanvasBackend::prepare2d(Drawing& drawing, VkBuffer vertices)
 {
-    auto& texture = *textures.at(draw.texture == NoTexture ? white : draw.texture);
-    auto& pass = drawing.frame.draws3d.empty() ? passWithoutDepth : passWithDepth;
-
-    setPipelineAndClip(drawing, texture.format == TextureFormat::Alpha ? pass.alpha2d : pass.color2d, draw.clip);
     if (!drawing.isReadyFor2d) {
         // These stay the same until the next 3D shape
         const PushConstants2d constants{static_cast<float>(drawing.frame.width), static_cast<float>(drawing.frame.height)};
         device.fn.vkCmdPushConstants(drawing.commands, layout2d, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants), &constants);
-        const VkBuffer vertices = *drawing.flight.vertices.buffer;
-        const VkDeviceSize offset = 0;
-        device.fn.vkCmdBindVertexBuffers(drawing.commands, 0, 1, &vertices, &offset);
         drawing.isReadyFor2d = true;
+        drawing.vertices2d = VK_NULL_HANDLE;
         drawing.mesh = nullptr;
         drawing.texture3d = nullptr;
     }
+    if (vertices != drawing.vertices2d) {
+        const VkDeviceSize offset = 0;
+        device.fn.vkCmdBindVertexBuffers(drawing.commands, 0, 1, &vertices, &offset);
+        drawing.vertices2d = vertices;
+    }
+}
+
+void VulkCanvasBackend::draw2d(Drawing& drawing, const CanvasDraw& draw)
+{
+    auto& pass = drawing.frame.draws3d.empty() ? passWithoutDepth : passWithDepth;
+    if (draw.ellipseCount > 0) {
+        setPipelineAndClip(drawing, pass.ellipse2d, draw.clip);
+        prepare2d(drawing, *drawing.flight.ellipses.buffer);
+        device.fn.vkCmdDraw(drawing.commands, 6, draw.ellipseCount, 0, draw.firstEllipse);
+        return;
+    }
+
+    auto& texture = *textures.at(draw.texture == NoTexture ? white : draw.texture);
+    setPipelineAndClip(drawing, texture.format == TextureFormat::Alpha ? pass.alpha2d : pass.color2d, draw.clip);
+    prepare2d(drawing, *drawing.flight.vertices.buffer);
     device.fn.vkCmdBindDescriptorSets(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout2d, 0, 1, &texture.set, 0, nullptr);
     device.fn.vkCmdDraw(drawing.commands, draw.vertexCount, 1, draw.firstVertex, 0);
 }
@@ -962,6 +989,7 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     copyUploads(flight.commands, flight);
     if (hasTarget) {
         flight.vertices.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
+        flight.ellipses.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.ellipses.data(), frame.ellipses.size() * sizeof(CanvasEllipse));
         flight.garbage.push_back(beginRenderPass(flight.commands, frame));
         Drawing drawing{flight.commands, frame, flight};
         drawShapes(drawing);

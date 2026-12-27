@@ -37,6 +37,7 @@ private:
     struct Pipelines2d {
         WebGpuPipeline color; // for plain colors and RGBA textures
         WebGpuPipeline alpha; // for Alpha textures
+        WebGpuPipeline ellipse;
     };
 
     WebGpuContext&    context;
@@ -54,6 +55,7 @@ private:
     WebGpuBindGroup  frameBindGroup;
 
     FrameBuffer      vertexBuffer;
+    FrameBuffer      ellipseBuffer;
 
     // These are made when the first 3D frame needs them
     Pipelines2d      pipelines2dWithDepth;

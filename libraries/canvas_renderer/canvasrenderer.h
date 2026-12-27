@@ -57,8 +57,10 @@ private:
 
     CanvasRect fullCanvas() const { return {0, 0, frame.width, frame.height}; }
 
-    // Call startTriangles, then addVertex three times per triangle.
-    // startTriangles returns false if everything is clipped, so there is nothing to add.
+    // Joins the last draw if it can. Returns false if everything is clipped, so there is nothing to add.
+    bool startDraw(TextureId texture, bool isEllipses);
+
+    // Call startTriangles, then addVertex three times per triangle. It returns the same as startDraw.
     bool startTriangles(TextureId texture);
     CanvasVertex makeVertex(Vec2d pos, Color c, Vec2d uv = {0, 0}) const;
     void addVertex(Vec2d pos, Color c, Vec2d uv = {0, 0});

@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <numbers>
 #include <stdexcept>
 #include <vector>
 
@@ -36,6 +38,104 @@ TEST_F(CanvasBackendTest, SmoothsSlantedEdges)
     EXPECT_EQ(at(15, 15), WHITE);
     EXPECT_GT(at(30, 29).r, 30);
     EXPECT_LT(at(30, 29).r, 225);
+}
+
+// How much of the picture has this color, where 1 is a whole pixel
+static double coverage(const std::vector<Color>& pixels, uint8_t Color::*channel)
+{
+    double sum = 0;
+    for (auto& c : pixels) {
+        sum += (c.*channel) / 255.0;
+    }
+    return sum;
+}
+
+TEST_F(CanvasBackendTest, EllipsesHaveTheRightSizeWithSmoothEdges)
+{
+    constexpr double pi = std::numbers::pi;
+    canvas->ellipse({30, 30}, 40, 20, TRANSPARENT, RED);
+    canvas->ellipse({75, 30}, 20, 20, GREEN);
+    finish();
+    EXPECT_NEAR(coverage(pixels, &Color::r), pi * 20 * 10, 3);
+    EXPECT_NEAR(coverage(pixels, &Color::g), 2 * pi * 10, 1.5); // the border is 1 pixel wide
+    EXPECT_EQ(at(30, 30), RED);
+    EXPECT_EQ(at(11, 30), RED);
+    EXPECT_EQ(at(30, 21), RED);
+    EXPECT_EQ(at(8, 30), BLACK);
+    EXPECT_EQ(at(12, 22), BLACK);
+    EXPECT_EQ(at(75, 30), BLACK);
+    EXPECT_NEAR(at(64, 30).g, 128, 4); // half of the border is on each side of the edge
+    EXPECT_NEAR(at(65, 30).g, 128, 4);
+    int numSmooth = static_cast<int>(std::count_if(pixels.begin(), pixels.end(), [](auto& c) { return c.r > 20 && c.r < 235; }));
+    EXPECT_GT(numSmooth, 30);
+}
+
+TEST_F(CanvasBackendTest, EllipseCenteredOnAPixelIsFilled)
+{
+    canvas->ellipse({20.5, 20.5}, 11, 7, TRANSPARENT, RED);
+    canvas->ellipse({50.5, 20.5}, 9, 9, RED);
+    finish();
+    EXPECT_EQ(at(20, 20), RED);
+    EXPECT_EQ(at(50, 20), BLACK);
+}
+
+TEST_F(CanvasBackendTest, EllipseBlendsItsBorderOverItsFill)
+{
+    canvas->rect({0, 0}, 100, 60, TRANSPARENT, BLUE);
+    canvas->ellipse({30.5, 30.5}, 20, 20, Color(255, 0, 0, 128), Color(0, 255, 0, 128));
+    finish();
+    EXPECT_NEAR(at(30, 30).g, 128, 1);
+    EXPECT_NEAR(at(30, 30).b, 127, 1);
+    // The edge is in the middle of this pixel, so all of it is border, and half of it is fill
+    EXPECT_NEAR(at(40, 30).r, 128, 2);
+    EXPECT_NEAR(at(40, 30).g, 32, 2);
+    EXPECT_NEAR(at(40, 30).b, 95, 2);
+    EXPECT_EQ(at(50, 30), BLUE);
+}
+
+TEST_F(CanvasBackendTest, KeepsEllipsesInOrderAndClipsThem)
+{
+    canvas->ellipse({20, 20}, 30, 30, TRANSPARENT, RED);
+    canvas->rect({10, 15}, 20, 10, TRANSPARENT, GREEN);
+    canvas->ellipse({20, 20}, 6, 6, TRANSPARENT, BLUE);
+    canvas->pushClip(60, 0, 10, 60, false);
+    canvas->ellipse({60, 20}, 30, 30, TRANSPARENT, WHITE);
+    canvas->popClip();
+    canvas->text({80, 40}, 30, "I", RED);
+    finish();
+    EXPECT_EQ(at(20, 10), RED);
+    EXPECT_EQ(at(12, 20), GREEN);
+    EXPECT_EQ(at(20, 20), BLUE);
+    EXPECT_EQ(at(58, 20), BLACK);
+    EXPECT_EQ(at(62, 20), WHITE);
+    EXPECT_EQ(at(71, 20), BLACK);
+    EXPECT_GT(std::count(pixels.begin() + 25 * 100, pixels.end(), RED), 10);
+}
+
+TEST_F(CanvasBackendTest, EllipsesScaleUpForHighResolutionScreens)
+{
+    canvas->ellipse({30, 30}, 20, 20, RED);
+    finish(2);
+    // The radius and the border are twice as many pixels
+    EXPECT_NEAR(coverage(pixels, &Color::r), 2 * std::numbers::pi * 20 * 2, 4);
+    EXPECT_GT(at(39, 60).r, 235);
+    EXPECT_GT(at(40, 60).r, 235);
+    EXPECT_LT(at(37, 60).r, 20);
+    EXPECT_LT(at(42, 60).r, 20);
+}
+
+TEST_F(CanvasBackendTest, DrawsMoreEllipsesInLaterFrames)
+{
+    for (int count : {3, 4000, 2}) {
+        canvas->beginFrame(100, 60);
+        for (int i = 0; i < count; i++) {
+            canvas->ellipse({5 + i % 3 * 30, 10}, 8, 8, TRANSPARENT, WHITE);
+        }
+        finish();
+        for (int i = 0; i < 3; i++) {
+            EXPECT_EQ(at(5 + i * 30, 10), i < count ? WHITE : BLACK);
+        }
+    }
 }
 
 TEST_F(CanvasBackendTest, BlendsAndClips)

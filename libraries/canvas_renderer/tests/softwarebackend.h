@@ -10,7 +10,7 @@
 
 // A back end that draws to memory without a GPU, so tests can look at the pixels.
 // It only remembers what there is to draw in 3D.
-// It is simple and slow. It draws a pixel if the pixel's center is inside a triangle.
+// It is simple and slow. It draws a pixel if the pixel's center is inside a triangle or ellipse.
 class SoftwareBackend : public mssm::CanvasBackend
 {
 public:
@@ -86,6 +86,9 @@ public:
             for (uint32_t i = 0; i < draw.vertexCount; i += 3) {
                 drawTriangle(&frame.vertices[draw.firstVertex + i], draw.clip, texture);
             }
+            for (uint32_t i = 0; i < draw.ellipseCount; i++) {
+                drawEllipse(frame.ellipses[draw.firstEllipse + i], draw.clip);
+            }
         }
     }
 
@@ -132,6 +135,23 @@ private:
                                    (wa * a.v + wb * b.v + wc * c.v) / total);
                 }
                 blend(pixels[y * frame.width + x], color);
+            }
+        }
+    }
+
+    void drawEllipse(const mssm::CanvasEllipse& e, const mssm::CanvasRect& clip)
+    {
+        for (int y = clip.y; y < clip.y + clip.height; y++) {
+            for (int x = clip.x; x < clip.x + clip.width; x++) {
+                auto isInside = [&](double extra) {
+                    return std::hypot((x + 0.5 - e.x) / (e.radiusX + extra), (y + 0.5 - e.y) / (e.radiusY + extra)) < 1;
+                };
+                if (isInside(0)) {
+                    blend(pixels[y * frame.width + x], e.fill);
+                }
+                if (isInside(0.5) && !isInside(-0.5)) {
+                    blend(pixels[y * frame.width + x], e.border);
+                }
             }
         }
     }
