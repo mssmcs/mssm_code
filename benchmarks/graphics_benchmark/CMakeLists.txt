@@ -9,7 +9,7 @@ set(PROJECT_VERSION 0.0.1.0)
 set(PROJECT_COMPANY_NAME "My Company")
 set(PROJECT_COMPANY_NAMESPACE "com.mycompany")  # Reverse domain name notation
 
-set(LIBRARIES mssm_graphics_webgpu game3d) # mssm_graphics_vulk works too
+set(LIBRARIES mssm_graphics_webgpu game3d)
 
 # -----------  call ProjectInit.cmake before project()  ----------------
 include(${CMAKE_SOURCE_DIR}/../libraries/cmake/ProjectInit.cmake)

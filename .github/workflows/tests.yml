@@ -101,7 +101,7 @@ jobs:
           cmake -S tests -B tests/build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
-          "-DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg${{ runner.os != 'macOS' && ';mssm_graphics_vulk;mssm_graphics_webgpu' || '' }}${{ runner.os == 'Windows' && env.WINDOWS_LIBRARIES || '' }}"
+          "-DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg${{ runner.os != 'macOS' && ';mssm_graphics_vulk;mssm_graphics_vulk_new;mssm_graphics_webgpu' || '' }}${{ runner.os == 'Windows' && env.WINDOWS_LIBRARIES || '' }}"
           -DCMAKE_C_FLAGS=${{ matrix.cflags || '-Werror=implicit-function-declaration' }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}

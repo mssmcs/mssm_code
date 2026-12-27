@@ -254,6 +254,21 @@ TEST_F(GraphicsWindowTest, WindowClosesAndImagesCanOutliveIt)
     EXPECT_TRUE(shows(g, 20, 20, GREEN));
 }
 
+TEST_F(GraphicsWindowTest, DrawsEverywhereAfterResizing)
+{
+    Graphics g("test", 200, 200);
+    auto& window = dynamic_cast<CoreWindowGLFW&>(*g.getWindow());
+    for (int size : {300, 150, 250}) {
+        glfwSetWindowSize((window.*&WindowAccess::getWindow)(), size, size);
+        for (int i = 0; i < 1000 && (g.width() != size || i < 3); i++) {
+            ASSERT_TRUE(g.draw());
+            g.rect({0, 0}, g.width(), g.height(), GREEN, GREEN);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        EXPECT_TRUE(shows(g, size - 5, size - 5, GREEN));
+    }
+}
+
 #ifdef TEST_VULKAN
 
 TEST_F(GraphicsWindowTest, AllPointsShowWhenTheyNeedMoreRoom)

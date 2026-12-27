@@ -1,4 +1,6 @@
 // Draws a lot of each kind of thing, and shows how long a frame takes. See ../README.md.
+//
+// The Vulkan benchmarks use this file too.
 
 #include "graphics3d.h"
 #include "modelshapes.h"
@@ -73,7 +75,46 @@ struct Scene {
     function<void()> draw;
 };
 
-int main()
+// One of each kind of thing, to see if two graphics libraries draw the same
+void drawPicture(Graphics3d& g, const Image& checkers, const StaticMesh& box, const StaticMesh& texturedBox)
+{
+    g.text({20, 40}, 30, "The quick brown fox", WHITE);
+    g.text({20, 65}, 14, "jumps over the lazy dog. 0123456789", YELLOW);
+
+    g.rect({20, 90}, 100, 60, WHITE, Color(0, 80, 160));
+    g.ellipse({190, 120}, 100, 60, RED, Color(80, 0, 0));
+    g.ellipse({270, 120}, 12, 12, GREEN);
+    g.arc({320, 120}, 60, 60, 0.5, 4, YELLOW);
+    g.polygon({{380, 150}, {410, 90}, {440, 150}, {410, 130}}, WHITE, PURPLE);
+    g.polyline({{460, 150}, {480, 90}, {500, 150}, {520, 90}}, GREEN);
+    for (int i = 0; i < 10; i++) {
+        g.line({550, 90}, {550 + 7.0 * i, 150}, WHITE);
+        g.point({650 + 10.0 * i, 120}, WHITE);
+    }
+
+    g.image({20, 180}, checkers);
+    g.image({50, 180}, 60, 60, checkers);
+    g.imageC({160, 210}, 0.5, 60, 60, checkers);
+    g.image({210, 180}, 60, 60, checkers, 0.4);
+    g.rect({300, 180}, 60, 60, TRANSPARENT, RED);
+    g.rect({330, 210}, 60, 60, TRANSPARENT, Color(0, 0, 255, 128));
+
+    g.setCameraParams({0, 6, 24}, {0, 0, 0}, {0, 1, 0}, 0.1, 200);
+    g.setLightParams({20, 30, 40}, WHITE);
+    mat4x4 matrix;
+    mat4x4 turned;
+    for (int i = 0; i < 4; i++) {
+        mat4x4_translate(matrix, 6.0f * i - 9, -4, 0);
+        mat4x4_rotate_Y(turned, matrix, 0.4f + 0.3f * i);
+        g.drawMesh(i % 2 ? texturedBox : box, turned);
+    }
+    for (int i = -10; i <= 10; i += 2) {
+        g.line3d({static_cast<double>(i), -6, -5}, {static_cast<double>(i), -6, 5}, GREY);
+    }
+}
+
+// With "picture" on the command line, it only shows the picture
+int main(int argc, char** argv)
 {
     Graphics3d g("Graphics benchmark", 800, 600);
 
@@ -82,6 +123,16 @@ int main()
         images.emplace_back(g, 8, 8, Color(10 * i, 255 - 10 * i, 99));
     }
     StaticMesh box(g, boxTriangles({0.8, 0.8, 0.8}, WHITE));
+
+    Image checkers(g, 16, 16, WHITE, true);
+    for (int y = 0; y < 16; y++) {
+        for (int x = 0; x < 16; x++) {
+            checkers.setPixel(x, y, (x / 4 + y / 4) % 2 ? ORANGE : BLUE);
+        }
+    }
+    checkers.updatePixels();
+    StaticMesh bigBox(g, boxTriangles({3, 3, 3}, WHITE));
+    StaticMesh texturedBox(g, boxTriangles({3, 3, 3}, WHITE), checkers);
 
     g.setCameraParams({0, 0, 60}, {0, 0, 0}, {0, 1, 0}, 0.1, 2000);
     g.setLightParams({50, 50, 100}, WHITE);
@@ -128,8 +179,15 @@ int main()
     double         lastCpu = 0;
     double         lastWall = 0;
 
+    bool onlyPicture = argc > 1 && string(argv[1]) == "picture";
+
     while (g.draw()) {
+        if (onlyPicture || (scene == scenes.size() && g.isKeyPressed(Key::Space))) {
+            drawPicture(g, checkers, bigBox, texturedBox);
+            continue;
+        }
         if (scene == scenes.size()) {
+            g.text({40, 580}, 16, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
                 double y = 60 + 30.0 * i;

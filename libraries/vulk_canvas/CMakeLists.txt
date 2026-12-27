@@ -8,6 +8,8 @@ add_library(${NAME} STATIC
     vulkcanvas.h
     vulkcanvasbackend.cpp
     vulkcanvasbackend.h
+    vulkcanvassurface.cpp
+    vulkcanvassurface.h
     triwriter.cpp
     triwriter.h
     vertexattrvulk.h

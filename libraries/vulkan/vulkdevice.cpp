@@ -1,6 +1,7 @@
 #include "vulkdevice.h"
 #include "vulkutil.h"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -8,6 +9,7 @@
 #include <ostream>
 #include <set>
 #include <stdexcept>
+#include <string>
 #include <vector>
 #include "vk_enum_string_helper.h"
 #include <vulkinstance.h>
@@ -24,7 +26,7 @@ VulkDevice::VulkDevice(VkInstance instance, VkSurfaceKHR surface, const std::vec
 
     try {
         vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
-
+        std::cerr << "Vulkan is using " << getName() << std::endl;
 
         QueueIndices indices = findQueueFamilies(physicalDevice, surface);
 
@@ -53,12 +55,25 @@ VkPhysicalDevice VulkDevice::chooosePhysicalDevice(VkInstance instance, VkSurfac
 {
     auto devices = getVulkArray<VkInstance, VkPhysicalDevice>(instance, vkEnumeratePhysicalDevices);
 
+    // On a computer with several graphics cards, this chooses one by a part of its name
+    const char* wanted = std::getenv("MSSM_GPU");
+
+    std::string names;
     for (const auto& device : devices) {
         if (isDeviceSuitable(device, surface, requiredExtensions)) {
-            return device;
+            VkPhysicalDeviceProperties properties;
+            vkGetPhysicalDeviceProperties(device, &properties);
+            std::string name = properties.deviceName;
+            if (!wanted || name.find(wanted) != std::string::npos) {
+                return device;
+            }
+            names += "\n  " + name;
         }
     }
 
+    if (!names.empty()) {
+        throw std::runtime_error("MSSM_GPU is set to \"" + std::string(wanted) + "\", but the graphics cards are:" + names);
+    }
     throw std::runtime_error("failed to find a suitable GPU!");
 }
 

@@ -241,6 +241,7 @@ struct VulkCanvasBackend::MeshUpload {
 struct VulkCanvasBackend::Flight {
     VulkCommandBuffer commands;
     VulkHandle<VkFence> isDone;
+    VulkHandle<VkSemaphore> targetIsFree; // only for a window
     FrameBuffer vertices;
     FrameBuffer uploads;
     FrameBuffer vertices3d;
@@ -249,7 +250,7 @@ struct VulkCanvasBackend::Flight {
     VkDescriptorSet settingsSet{};  // tells the shaders about settings and bones
     std::vector<std::shared_ptr<void>> garbage; // freed when the frame is done
 
-    explicit Flight(VulkCommandPool& commandPool) : commands{commandPool}, isDone{commandPool.device()}
+    explicit Flight(VulkCommandPool& commandPool) : commands{commandPool}, isDone{commandPool.device()}, targetIsFree{commandPool.device()}
     {
         auto& device = commandPool.device();
         VkFenceCreateInfo fenceInfo{};
@@ -258,6 +259,12 @@ struct VulkCanvasBackend::Flight {
         VkFence fence{};
         check(device.fn.vkCreateFence(device, &fenceInfo, nullptr, &fence), "vkCreateFence");
         isDone.setHandle(fence);
+
+        VkSemaphoreCreateInfo semaphoreInfo{};
+        semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        VkSemaphore semaphore{};
+        check(device.fn.vkCreateSemaphore(device, &semaphoreInfo, nullptr, &semaphore), "vkCreateSemaphore");
+        targetIsFree.setHandle(semaphore);
     }
 };
 
@@ -572,11 +579,20 @@ void VulkCanvasBackend::prepare3d()
     createPipeline(linePipeline, lines);
 }
 
-void VulkCanvasBackend::setTarget(VkImageView view, uint32_t width, uint32_t height)
+void VulkCanvasBackend::setTarget(VkImageView view, uint32_t width, uint32_t height, VkSemaphore isDrawn)
 {
     target = view;
     targetWidth = width;
     targetHeight = height;
+    targetIsDrawn = isDrawn;
+}
+
+VkSemaphore VulkCanvasBackend::waitForNextFrame()
+{
+    auto& flight = *flights[nextFlight];
+    VkFence fence = flight.isDone;
+    check(device.fn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    return flight.targetIsFree;
 }
 
 TextureId VulkCanvasBackend::createTexture(int width, int height, TextureFormat format, TextureFilter filter)
@@ -897,9 +913,8 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     // Otherwise a program that keeps changing one would use more and more memory.
     bool hasTarget = target && targetWidth > 0 && targetHeight > 0;
 
+    waitForNextFrame();
     auto& flight = *flights[nextFlight];
-    VkFence fence = flight.isDone;
-    check(device.fn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     flight.garbage.clear();
     if (flight.uploads.buffer && flight.uploads.buffer->sizeBytes() > MaxKeptUploadSize) {
         flight.uploads.buffer.reset();
@@ -928,11 +943,21 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     }
     flight.commands.end();
 
+    VkFence fence = flight.isDone;
     check(device.fn.vkResetFences(device, 1, &fence), "vkResetFences");
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = flight.commands.ptr();
+    const VkSemaphore isFree = flight.targetIsFree;
+    const VkPipelineStageFlags waitingStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    if (hasTarget && targetIsDrawn) {
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &isFree;
+        submit.pWaitDstStageMask = &waitingStage;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &targetIsDrawn;
+    }
     check(device.fn.vkQueueSubmit(device.getGraphicsQueue(), 1, &submit, fence), "vkQueueSubmit");
 
     nextFlight = (nextFlight + 1) % NumFlights;
