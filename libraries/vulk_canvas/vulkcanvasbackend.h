@@ -18,6 +18,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
 {
     struct Image;
     struct Texture;
+    struct ShadowMap;
     struct Mesh;
     struct TextureUpload;
     struct MeshUpload;
@@ -65,6 +66,11 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkPipeline> trianglePipeline;
     VulkHandle<VkPipeline> skinnedPipeline; // for meshes with bones
     VulkHandle<VkPipeline> linePipeline;
+    VulkHandle<VkRenderPass> shadowPass;
+    VulkHandle<VkPipeline> casterPipeline; // for what casts shadows
+    VulkHandle<VkPipeline> skinnedCasterPipeline;
+    VulkHandle<VkSampler> shadowSampler;
+    std::shared_ptr<ShadowMap> shadowMap;
 
     std::unique_ptr<TextureSets> textureSets;
 
@@ -121,6 +127,8 @@ private:
     void createSetLayout(VulkHandle<VkDescriptorSetLayout>& layout, const std::vector<VkDescriptorSetLayoutBinding>& bindings);
     void createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize);
     void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth);
+    void createShadowPass();
+    void createShadowSampler();
     void createPipeline(VulkHandle<VkPipeline>& pipeline, const PipelineSettings& settings);
     void createPass(Pass& pass, bool hasDepth);
     void prepare3d();
@@ -134,6 +142,7 @@ private:
     void makeSmallerCopies(VkCommandBuffer commands, const mssm::CanvasFrame& frame); // of textures that changed
     void upload3d(Flight& flight, const mssm::CanvasFrame& frame);
     std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
+    void drawShadowMap(Flight& flight, const mssm::CanvasFrame& frame);
     void drawShapes(Drawing& drawing);
     void draw2d(Drawing& drawing, const mssm::CanvasDraw& draw);
     void prepare2d(Drawing& drawing, VkBuffer vertices);

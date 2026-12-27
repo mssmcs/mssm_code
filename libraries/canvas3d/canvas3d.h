@@ -75,6 +75,15 @@ public:
     virtual void setCameraParams(const CameraParams& params) = 0;
     virtual void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) = 0;
     virtual void setLightParams(Vec3d pos, Color color) = 0;
+
+    // Turns on shadows, up to this far from the camera. 0 turns them off, as they are at first.
+    // They're sharper with a smaller distance. The light should be outside of the scene, like a
+    // sun, because a light only casts shadows to one side.
+    //
+    // Solid models cast shadows. See-through ones, glowing ones and lines don't. If the camera or
+    // light changes during a frame, only the shapes that are drawn with the first ones have shadows.
+    virtual void setShadowDistance(double distance) = 0;
+
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
     virtual std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) = 0;
@@ -152,6 +161,7 @@ public:
     void setCameraParams(const mssm::CameraParams& params) override { canvas->setCameraParams(params);}
     void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) override { canvas->setCameraParams(eye, target, up, near, far); }
     void setLightParams(Vec3d pos, Color color) override { canvas->setLightParams(pos, color); }
+    void setShadowDistance(double distance) override { canvas->setShadowDistance(distance); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
 

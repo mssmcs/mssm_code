@@ -179,6 +179,7 @@ public:
     void setCameraParams(const mssm::CameraParams& params) override;
     void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) override;
     void setLightParams(Vec3d pos, mssm::Color color) override;
+    void setShadowDistance(double /*distance*/) override {} // only VulkCanvasBackend has shadows
 
 protected:
 

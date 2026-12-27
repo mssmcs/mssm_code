@@ -106,6 +106,7 @@ struct CanvasDraw3d {
 
     TextureId  texture{NoTexture}; // repeats outside of 0 to 1
     CanvasRect clip;               // always inside the canvas, and never empty
+    bool       hasShadows{false};  // whether CanvasFrame::shadows fall on it
 
     uint32_t   firstInstance{0}; // index into CanvasFrame::instances
     uint32_t   instanceCount{0}; // at least 1, even without a mesh. Draw them in order.
@@ -120,6 +121,31 @@ struct CanvasDraw3d {
     Color      lightColor;
 };
 
+// Something that keeps light from what is behind it: copies of one mesh, or a run of triangles
+struct CanvasCaster {
+    MeshId   mesh{NoMesh};
+    uint32_t firstVertex{0}; // without a mesh: index into CanvasFrame::vertices3d
+    uint32_t vertexCount{0};
+    uint32_t firstInstance{0}; // index into CanvasFrame::instances
+    uint32_t instanceCount{0};
+};
+
+// How many pixels wide and high the shadow map is: a picture of how far the light gets
+constexpr int ShadowMapSize = 2048;
+
+// A back end first draws the casters' depth into a shadow map as the light sees them, both their
+// front and their back. A point is in the shadow if the map has something nearer there.
+struct CanvasShadows {
+    float distance{0}; // from the camera. There are no shadows after that. 0 for no shadows at all.
+
+    // From the world's coordinates to the shadow map, like CanvasDraw3d::viewProjection. But the
+    // depths go from 1 (near) to 0 (far), because small numbers are the most precise ones.
+    mat4x4 lightView;
+    float  pixelSize{0}; // how large the map's pixels are at a distance of 1 from the light
+
+    std::vector<CanvasCaster> casters;
+};
+
 // Everything there is to draw in one frame
 struct CanvasFrame {
     int   width{0};
@@ -130,8 +156,9 @@ struct CanvasFrame {
     std::vector<CanvasDraw>   draws; // in order, from back to front
     std::vector<Vertex3dUV>   vertices3d;
     std::vector<BoneMatrix>   bones;
-    std::vector<CanvasInstance> instances; // of draws3d
+    std::vector<CanvasInstance> instances; // of draws3d and shadows.casters
     std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
+    CanvasShadows shadows;
 };
 
 // A rectangle of the canvas (such as a clip rectangle) in a target's pixels. A target on a high

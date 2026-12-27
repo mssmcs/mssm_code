@@ -6,8 +6,11 @@
 layout(set = 1, binding = 0) uniform Settings {
     mat4 viewProjection;
     vec3 cameraPosition;
+    float shadowDistance; // 0 if no shadows fall on the shapes
     vec3 lightPosition;
+    float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
+    mat4 lightView; // from the world to the shadow map
 } settings;
 
 // The matrices of every mesh in the frame

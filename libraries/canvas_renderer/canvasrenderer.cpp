@@ -107,7 +107,14 @@ void CanvasRenderer::beginFrame(int width, int height)
     frame.bones.clear();
     frame.instances.clear();
     frame.draws3d.clear();
-    lastDraws.clear();
+    for (auto& last : lastDraws) {
+        last.clear();
+    }
+    drawsCast.clear();
+    frame.shadows.distance = 0;
+    frame.shadows.casters.clear();
+    hiddenCasters.clear();
+    hiddenCasterOf.clear();
     instanceDraws.clear();
     instancesAreSorted = true;
     firstOpenDraw3d = 0;
@@ -122,6 +129,7 @@ void CanvasRenderer::beginFrame(int width, int height)
 void CanvasRenderer::endFrame()
 {
     sortInstances();
+    collectCasters();
     backend.draw(frame);
     imagesInUse.clear();
     meshesInUse.clear();
