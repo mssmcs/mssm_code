@@ -8,9 +8,14 @@ layout(set = 0, binding = 0) uniform sampler2D image;
 layout(set = 1, binding = 0) uniform Settings {
     mat4 viewProjection;
     vec3 cameraPosition;
+    float shadowDistance; // 0 if no shadows fall on the shapes
     vec3 lightPosition;
+    float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
+    mat4 lightView; // from the world to the shadow map
 } settings;
+
+layout(set = 1, binding = 2) uniform sampler2DShadow shadowMap;
 
 layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
@@ -25,6 +30,41 @@ vec3 direction(vec3 v) {
     return v / max(length(v), 1e-15);
 }
 
+// How much of the light reaches a point, from 0 to 1. The WebGPU shader does the same.
+float lightAt(vec3 position, vec3 normal, vec3 toLight) {
+    if (settings.shadowDistance <= 0.0) {
+        return 1.0;
+    }
+    // The lookups are up to 3 of the map's pixels away, where the surface itself can be nearer to
+    // the light. So this uses a point far enough above the surface that it can't be in its shadow.
+    float pixelSize = settings.shadowPixelSize * (settings.lightView * vec4(position, 1.0)).w;
+    vec3 forward = vec3(settings.lightView[0].w, settings.lightView[1].w, settings.lightView[2].w); // where the map looks
+    float slope = length(cross(normal, forward));
+    vec3 above = position + pixelSize * (3.0 * slope * normal + 0.5 * toLight);
+
+    vec4 inLight = settings.lightView * vec4(above, 1.0);
+    vec3 place = inLight.xyz / inLight.w;
+    float toEdge = 1.0 - max(abs(place.x), abs(place.y));
+    if (inLight.w <= 0.0 || toEdge <= 0.0 || place.z <= 0.0) {
+        return 1.0; // the map doesn't have it
+    }
+
+    // The average of 9 lookups makes the edges soft
+    vec2 uv = vec2(0.5 + 0.5 * place.x, 0.5 - 0.5 * place.y);
+    vec2 pixel = 1.0 / vec2(textureSize(shadowMap, 0));
+    float sum = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            sum += textureLod(shadowMap, vec3(uv + vec2(x, y) * pixel, place.z), 0.0);
+        }
+    }
+
+    // Shadows fade out where they end
+    float farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
+    float strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0) * clamp(toEdge * 20.0, 0.0, 1.0);
+    return mix(1.0, sum / 9.0, strength);
+}
+
 void main() {
     vec4 color = fragColor * texture(image, fragUv);
     vec3 normal = direction(worldNormal);
@@ -36,6 +76,10 @@ void main() {
     float facing = max(dot(normal, toLight), 0.0);
     float diffuse = 0.7 * facing;
     float shine = facing > 0.0 ? pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0) : 0.0;
-    vec3 light = mix(settings.lightColor * (ambient + diffuse + shine), vec3(1.0), glows);
+    float direct = diffuse + shine;
+    if (direct > 0.0 && glows == 0.0) {
+        direct *= lightAt(worldPosition, normal, toLight);
+    }
+    vec3 light = mix(settings.lightColor * (ambient + direct), vec3(1.0), glows);
     outColor = vec4(color.rgb * light, color.a);
 }

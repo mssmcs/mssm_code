@@ -26,6 +26,54 @@ void perspective(mat4x4& m, double fov, double aspect, double near, double far)
     mat4x4_dup(m, result);
 }
 
+// The part of a view that counts, from -1 to 1
+struct ViewEdges {
+    float left{-1};
+    float right{1};
+    float top{1};
+    float bottom{-1};
+};
+
+// Whether any of the box could be in the view. It can also be true for a box just outside.
+bool isInView(const MeshBox& box, const mat4x4& model, const mat4x4& viewProjection, const ViewEdges& view)
+{
+    mat4x4 toScreen;
+    mat4x4_mul(toScreen, viewProjection, model);
+
+    // A point x, y, z, w on the screen is on the inner side of an edge if these add up to 0 or
+    // more, after multiplying. For example, x / w >= left is the same as x - left * w >= 0.
+    const vec4 edges[] = {
+        {1, 0, 0, -view.left}, {-1, 0, 0, view.right}, {0, 1, 0, -view.bottom}, {0, -1, 0, view.top}, {0, 0, 1, 0}, {0, 0, -1, 1},
+    };
+    for (auto& edge : edges) {
+        // How far inside the box's center is, and how much farther its farthest corner is
+        float center = vec4_mul_inner(edge, toScreen[3]);
+        float farther = 0;
+        const float centers[] = {box.center.x, box.center.y, box.center.z};
+        const float halfSizes[] = {box.halfSize.x, box.halfSize.y, box.halfSize.z};
+        for (int i = 0; i < 3; i++) {
+            float perUnit = vec4_mul_inner(edge, toScreen[i]);
+            center += perUnit * centers[i];
+            farther += std::abs(perUnit) * halfSizes[i];
+        }
+        if (center + farther < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isSame(const Vec3d& a, const Vec3d& b)
+{
+    return a.x == b.x && a.y == b.y && a.z == b.z;
+}
+
+bool isSame(const CameraParams& a, const CameraParams& b)
+{
+    return isSame(a.camera, b.camera) && isSame(a.target, b.target) && isSame(a.up, b.up) && a.fov == b.fov
+           && a.near == b.near && a.far == b.far;
+}
+
 } // namespace
 
 void CanvasRenderer::calcViewProjection(mat4x4& result) const
@@ -63,47 +111,126 @@ void CanvasRenderer::updateViewProjection()
 bool CanvasRenderer::canSee(const MeshBox& box, const mat4x4& model)
 {
     updateViewProjection();
-    mat4x4 toScreen;
-    mat4x4_mul(toScreen, viewProjection, model);
-
-    // The part of the screen that shows, from -1 to 1. It's 1 larger on each side, because the
-    // back end rounds it to whole pixels.
+    // The part of the screen that shows. It's 1 larger on each side, because the back end rounds
+    // it to whole pixels.
     CanvasRect visible = intersect(clip, viewport);
-    float left = 2.0f * (visible.x - 1) / frame.width - 1;
-    float right = 2.0f * (visible.x + visible.width + 1) / frame.width - 1;
-    float top = 1 - 2.0f * (visible.y - 1) / frame.height;
-    float bottom = 1 - 2.0f * (visible.y + visible.height + 1) / frame.height;
+    return isInView(box, model, viewProjection,
+                    {.left = 2.0f * (visible.x - 1) / frame.width - 1,
+                     .right = 2.0f * (visible.x + visible.width + 1) / frame.width - 1,
+                     .top = 1 - 2.0f * (visible.y - 1) / frame.height,
+                     .bottom = 1 - 2.0f * (visible.y + visible.height + 1) / frame.height});
+}
 
-    // A point x, y, z, w on the screen is on the inner side of an edge if these add up to 0 or
-    // more, after multiplying. For example, x / w >= left is the same as x - left * w >= 0.
-    const vec4 edges[] = {
-        {1, 0, 0, -left}, {-1, 0, 0, right}, {0, 1, 0, -bottom}, {0, -1, 0, top}, {0, 0, 1, 0}, {0, 0, -1, 1},
-    };
-    for (auto& edge : edges) {
-        // How far inside the box's center is, and how much farther its farthest corner is
-        float center = vec4_mul_inner(edge, toScreen[3]);
-        float farther = 0;
-        const float centers[] = {box.center.x, box.center.y, box.center.z};
-        const float halfSizes[] = {box.halfSize.x, box.halfSize.y, box.halfSize.z};
-        for (int i = 0; i < 3; i++) {
-            float perUnit = vec4_mul_inner(edge, toScreen[i]);
-            center += perUnit * centers[i];
-            farther += std::abs(perUnit) * halfSizes[i];
+// ----------------------------------------------------------------- shadows
+
+void CanvasRenderer::setShadowDistance(double distance)
+{
+    shadowDistance = distance;
+    sharedSettingsChanged3d();
+}
+
+bool CanvasRenderer::updateShadows()
+{
+    if (shadowsChanged) {
+        shadowsChanged = false;
+        if (shadowDistance <= 0) {
+            hasShadows = false;
         }
-        if (center + farther < 0) {
-            return false;
+        else if (frame.shadows.distance > 0) {
+            hasShadows = isSame(camera, shadowCamera) && lightPosition.x == shadowLight.x
+                         && lightPosition.y == shadowLight.y && lightPosition.z == shadowLight.z;
+        }
+        else {
+            hasShadows = startShadows();
         }
     }
+    return hasShadows;
+}
+
+bool CanvasRenderer::startShadows()
+{
+    // The part with shadows is a cone from the camera to the corners of the screen, with a round
+    // end. This is the smallest ball around it.
+    double upward = std::tan(camera.fov / 2);
+    double angle = std::atan(std::hypot(upward, upward * frame.width / frame.height));
+    bool isWide = angle > M_PI / 4;
+    double radius = shadowDistance * (isWide ? std::sin(angle) : 0.5 / std::cos(angle));
+    Vec3d center = camera.camera + camera.ForwardDir() * (isWide ? shadowDistance * std::cos(angle) : radius);
+
+    // Every change to the light's view moves the edges of the shadows a little. So the ball only
+    // moves in larger steps, and is large enough to have everything in it until the next one.
+    double step = radius / 8;
+    radius += step * std::sqrt(3) / 2;
+    center = {std::round(center.x / step) * step, std::round(center.y / step) * step, std::round(center.z / step) * step};
+
+    // The light sees all of the ball if it's far enough away. Otherwise it sees as much as it can
+    // without making the shadows much less sharp.
+    constexpr double MaxSlope = 2.5;
+    Vec3d light{lightPosition.x, lightPosition.y, lightPosition.z};
+    double distance = (center - light).magnitude();
+    if (!(distance > radius * 1e-6)) {
+        return false; // it has no direction
+    }
+    double slope = distance > radius ? std::min(MaxSlope, radius / std::sqrt(distance * distance - radius * radius)) : MaxSlope;
+    double far = distance + radius;
+    double near = far / 1000;
+
+    Vec3d forward = (center - light) / distance;
+    const vec3 eye = {static_cast<float>(light.x), static_cast<float>(light.y), static_cast<float>(light.z)};
+    const vec3 target = {static_cast<float>(center.x), static_cast<float>(center.y), static_cast<float>(center.z)};
+    const vec3 up = {std::abs(forward.y) > 0.9 ? 1.0f : 0.0f, std::abs(forward.y) > 0.9 ? 0.0f : 1.0f, 0}; // any other direction
+    mat4x4 view;
+    mat4x4_look_at(view, eye, target, up);
+    const mat4x4 projection = {
+        {static_cast<float>(1 / slope), 0, 0, 0},
+        {0, static_cast<float>(1 / slope), 0, 0},
+        {0, 0, static_cast<float>(near / (far - near)), -1},
+        {0, 0, static_cast<float>(near * far / (far - near)), 0},
+    };
+    mat4x4_mul(frame.shadows.lightView, projection, view);
+    frame.shadows.pixelSize = static_cast<float>(2 * slope / ShadowMapSize);
+    frame.shadows.distance = static_cast<float>(shadowDistance);
+    shadowCamera = camera;
+    shadowLight = lightPosition;
     return true;
 }
 
-CanvasDraw3d* CanvasRenderer::startDraw3d()
+void CanvasRenderer::addHiddenCaster(const StaticMesh& mesh, MeshId id, const CanvasInstance& instance)
+{
+    auto [found, isNew] = hiddenCasterOf.try_emplace(id, hiddenCasters.size());
+    if (isNew) {
+        hiddenCasters.push_back({id, {}});
+        meshesInUse.push_back(mesh.internal);
+    }
+    hiddenCasters[found->second].instances.push_back(instance);
+}
+
+void CanvasRenderer::collectCasters()
+{
+    auto& casters = frame.shadows.casters;
+    for (size_t i = 0; i < frame.draws3d.size(); i++) {
+        if (drawsCast[i]) {
+            auto& draw = frame.draws3d[i];
+            casters.push_back({draw.mesh, draw.firstVertex, draw.vertexCount, draw.firstInstance, draw.instanceCount});
+        }
+    }
+    for (auto& hidden : hiddenCasters) {
+        casters.push_back({hidden.mesh, 0, 0, static_cast<uint32_t>(frame.instances.size()), static_cast<uint32_t>(hidden.instances.size())});
+        frame.instances.insert(frame.instances.end(), hidden.instances.begin(), hidden.instances.end());
+    }
+}
+
+// ------------------------------------------------------------------- draws
+
+CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow)
 {
     CanvasRect visible = intersect(clip, viewport);
     if (visible.width <= 0 || visible.height <= 0) {
         return nullptr;
     }
+    drawsCast.push_back(castsShadow);
     auto& draw = frame.draws3d.emplace_back();
+    draw.hasShadows = updateShadows();
     draw.draws2dBefore = static_cast<uint32_t>(frame.draws.size());
     draw.clip = visible;
     updateViewProjection();
@@ -147,17 +274,21 @@ void CanvasRenderer::sortInstances()
 void CanvasRenderer::sharedSettingsChanged3d()
 {
     settingsChanged3d = true;
+    shadowsChanged = true;
     firstWithSettings3d = frame.draws3d.size();
 }
 
 void CanvasRenderer::addVertices3d(std::span<const Vertex3dUV> vertices, bool isLines)
 {
+    bool isOpaque = std::ranges::none_of(vertices, [](auto& vertex) { return vertex.color.w < 1; });
+    bool castsShadow = isOpaque && !isLines && updateShadows();
+
     // Join the last draw if it can be the same one, which is much faster for many small shapes
     CanvasDraw3d* draw = frame.draws3d.empty() ? nullptr : &frame.draws3d.back();
     bool canJoin = draw && !settingsChanged3d && draw->mesh == NoMesh && draw->isLines == isLines
-                   && draw->draws2dBefore == frame.draws.size();
+                   && draw->draws2dBefore == frame.draws.size() && drawsCast.back() == castsShadow;
     if (!canJoin) {
-        draw = startDraw3d();
+        draw = startDraw3d(castsShadow);
         if (!draw) {
             return;
         }
@@ -170,7 +301,7 @@ void CanvasRenderer::addVertices3d(std::span<const Vertex3dUV> vertices, bool is
     }
     frame.vertices3d.insert(frame.vertices3d.end(), vertices.begin(), vertices.end());
     draw->vertexCount += static_cast<uint32_t>(vertices.size());
-    if (std::ranges::any_of(vertices, [](auto& vertex) { return vertex.color.w < 1; })) {
+    if (!isOpaque) {
         firstOpenDraw3d = frame.draws3d.size();
     }
 }
@@ -244,20 +375,30 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         throw std::logic_error("This mesh was made for a different graphics back end");
     }
     checkBones(mesh, look);
+    CanvasInstance instance;
+    mat4x4_dup(instance.model, model);
+    instance.tint = look.tint;
+    instance.glows = look.glows ? 1.0f : 0.0f;
+
+    bool isOpaque = look.tint.a == 255 && canvasMesh->isOpaque();
+    bool castsShadow = isOpaque && !look.glows && updateShadows();
     if (canvasMesh->getBoneCount() == 0 && !canSee(canvasMesh->getBox(), model)) {
+        if (castsShadow && isInView(canvasMesh->getBox(), model, frame.shadows.lightView, {})) {
+            addHiddenCaster(mesh, canvasMesh->id(), instance);
+        }
         return;
     }
 
     // Every copy can join the last draw. An opaque one can also join an earlier draw, unless
     // it would have to pass a see-through shape.
-    bool isOpaque = look.tint.a == 255 && canvasMesh->isOpaque();
-    auto last = lastDraws.find(canvasMesh->id());
-    size_t index = last == lastDraws.end() ? frame.draws3d.size() : last->second;
+    auto& lastDrawOf = lastDraws[castsShadow ? 1 : 0];
+    auto last = lastDrawOf.find(canvasMesh->id());
+    size_t index = last == lastDrawOf.end() ? frame.draws3d.size() : last->second;
     bool canJoin = index < frame.draws3d.size() && index >= firstWithSettings3d
                    && frame.draws3d[index].draws2dBefore == frame.draws.size()
                    && (index + 1 == frame.draws3d.size() || (isOpaque && index >= firstOpenDraw3d));
     if (!canJoin) {
-        auto* draw = startDraw3d();
+        auto* draw = startDraw3d(castsShadow);
         if (!draw) {
             return;
         }
@@ -267,13 +408,9 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         }
         meshesInUse.push_back(mesh.internal);
         index = frame.draws3d.size() - 1;
-        lastDraws[canvasMesh->id()] = static_cast<uint32_t>(index);
+        lastDrawOf[canvasMesh->id()] = static_cast<uint32_t>(index);
     }
 
-    CanvasInstance instance;
-    mat4x4_dup(instance.model, model);
-    instance.tint = look.tint;
-    instance.glows = look.glows ? 1.0f : 0.0f;
     instance.firstBone = static_cast<uint32_t>(frame.bones.size());
     frame.bones.insert(frame.bones.end(), look.bones.begin(), look.bones.end());
     addInstance(index, instance);

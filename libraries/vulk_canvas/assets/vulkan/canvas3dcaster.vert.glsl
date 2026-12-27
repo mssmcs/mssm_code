@@ -1,0 +1,24 @@
+#version 450
+
+// For VulkCanvasBackend: draws what the light sees into the shadow map. That only needs the depth.
+// canvas3dskinnedcaster does the same for meshes with bones.
+
+// The same as Settings3d in vulkcanvasbackend.cpp
+layout(set = 1, binding = 0) uniform Settings {
+    mat4 viewProjection;
+    vec3 cameraPosition;
+    float shadowDistance; // 0 if no shadows fall on the shapes
+    vec3 lightPosition;
+    float shadowPixelSize; // at a distance of 1 from the light
+    vec3 lightColor;
+    mat4 lightView; // from the world to the shadow map
+} settings;
+
+layout(location = 0) in vec3 position;
+layout(location = 6) in mat4 instanceModel; // the same as in CanvasInstance in canvasbackend.h
+
+void main() {
+    // The matrix has y going up, and Vulkan has it going down
+    gl_Position = settings.lightView * instanceModel * vec4(position, 1.0);
+    gl_Position.y = -gl_Position.y;
+}

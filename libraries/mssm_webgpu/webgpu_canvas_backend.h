@@ -67,6 +67,14 @@ private:
     WebGpuPipeline   linePipeline;
     WebGpuPipeline   skinnedPipeline; // for meshes with bones
     WebGpuPipeline   copyPipeline;    // makes the smaller copies of textures
+    WebGpuBindLayout casterLayout;    // the same as settingsLayout, without the shadow map
+    WebGpuPipeline   casterPipeline;  // for what casts shadows
+    WebGpuPipeline   skinnedCasterPipeline;
+    WebGpuBindGroup  casterBindGroup;
+    WebGpuSampler    shadowSampler;
+    WebGpuTexture    shadowMap;
+    WebGpuTextureView shadowMapView;
+    uint32_t         shadowMapSize{0};
     WebGpuBindGroup  settingsBindGroup;
     FrameBuffer      settingsBuffer;
     FrameBuffer      boneBuffer;
@@ -102,6 +110,8 @@ private:
     Pipelines2d createPipelines2d(bool hasDepth);
     void prepare3d();
     void createCopyPipeline();
+    void createShadowMap(uint32_t size); // a square
+    WebGpuPipeline createCasterPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction);
 
     void createSamples();
     void createDepth();
@@ -110,6 +120,7 @@ private:
     void upload3d(const CanvasFrame& frame);
     void makeSmallerCopies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of textures that changed
 
+    void drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame);
     void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame);
     void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw);
     void draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index);

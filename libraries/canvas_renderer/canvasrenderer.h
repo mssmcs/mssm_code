@@ -54,9 +54,24 @@ private:
     // Whether something changed since the last 3D draw, so new shapes can't join it
     bool settingsChanged3d{true};
 
+    // The shadows are for the camera and light of the first shape that has them
+    struct HiddenCaster { // what isn't in view, but its shadow can be
+        MeshId mesh;
+        std::vector<CanvasInstance> instances;
+    };
+    double       shadowDistance{0};
+    CameraParams shadowCamera;
+    Vec3f        shadowLight;
+    bool         shadowsChanged{true}; // whether to check again if new shapes have shadows
+    bool         hasShadows{false};    // whether they do
+    std::vector<HiddenCaster> hiddenCasters;
+    std::unordered_map<MeshId, size_t> hiddenCasterOf; // index into hiddenCasters
+
     // Copies of a mesh join its last draw, even if other shapes came after that. Depth decides
-    // what is in front, so the order only matters for see-through shapes.
-    std::unordered_map<MeshId, uint32_t> lastDraws;     // index into CanvasFrame::draws3d
+    // what is in front, so the order only matters for see-through shapes. Those that cast a
+    // shadow and those that don't have different draws.
+    std::unordered_map<MeshId, uint32_t> lastDraws[2];  // index into CanvasFrame::draws3d
+    std::vector<bool>           drawsCast;              // whether each draw casts a shadow
     std::vector<uint32_t>       instanceDraws;          // which draw each instance belongs to
     std::vector<CanvasInstance> sortedInstances;        // only kept to use its memory again
     bool                        instancesAreSorted{true};
@@ -87,7 +102,7 @@ private:
     static std::vector<Vec2d> arcPoints(Vec2d center, double w, double h, double a, double alen);
 
     // Returns null if everything is clipped, so there is nothing to draw
-    CanvasDraw3d* startDraw3d();
+    CanvasDraw3d* startDraw3d(bool castsShadow);
     void addInstance(size_t drawIndex, const CanvasInstance& instance);
     void sortInstances(); // puts those of each draw together
     void sharedSettingsChanged3d(); // those that all copies in a draw have in common
@@ -97,6 +112,11 @@ private:
 
     // Whether any of the box could show. It can also be true for a box just outside.
     bool canSee(const MeshBox& box, const mat4x4& model);
+
+    bool updateShadows();       // returns whether new shapes have shadows
+    bool startShadows();        // for the current camera and light. Returns false if there can't be any.
+    void collectCasters();      // at the end of the frame
+    void addHiddenCaster(const StaticMesh& mesh, MeshId id, const CanvasInstance& instance);
 
     class TriangleWriter;
 
@@ -173,9 +193,10 @@ public:
     void setCameraParams(const CameraParams& params) override;
     void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) override;
     void setLightParams(Vec3d pos, Color color) override;
+    void setShadowDistance(double distance) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
-    // if the mesh is completely out of view, unless it has bones.
+    // if the mesh and its shadow are completely out of view, unless it has bones.
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override;
 
     // Draws when finish() is called. It must not outlive the canvas.

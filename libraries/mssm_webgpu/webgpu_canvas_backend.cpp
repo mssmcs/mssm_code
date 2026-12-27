@@ -97,12 +97,17 @@ const char* const ShaderCode3d = R"(
 struct Settings {
     viewProjection: mat4x4f,
     cameraPosition: vec3f,
+    shadowDistance: f32, // 0 if no shadows fall on the shapes
     lightPosition: vec3f,
+    shadowPixelSize: f32, // at a distance of 1 from the light
     lightColor: vec3f,
+    lightView: mat4x4f, // from the world to the shadow map
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var<storage, read> bones: array<mat4x4f>; // of every mesh in the frame
+@group(0) @binding(2) var shadowMap: texture_depth_2d;
+@group(0) @binding(3) var shadowSampler: sampler_comparison;
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var textureSampler: sampler;
 
@@ -163,12 +168,62 @@ fn vertexMain(input: VertexInput, instance: Instance) -> Vertex {
 }
 
 // For a mesh that bends. Each vertex has a matrix made from the bones that it belongs to.
-@vertex
-fn skinnedVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> Vertex {
+fn bentMatrix(instance: Instance, boneNumbers: vec4u, weights: vec4f) -> mat4x4f {
     let first = instance.firstBone;
     let bent = weights.x * bones[first + boneNumbers.x] + weights.y * bones[first + boneNumbers.y]
              + weights.z * bones[first + boneNumbers.z] + weights.w * bones[first + boneNumbers.w];
-    return transform(input, instance, modelMatrix(instance) * bent);
+    return modelMatrix(instance) * bent;
+}
+
+@vertex
+fn skinnedVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> Vertex {
+    return transform(input, instance, bentMatrix(instance, boneNumbers, weights));
+}
+
+// These draw what the light sees. They only need the depth.
+@vertex
+fn shadowVertexMain(input: VertexInput, instance: Instance) -> @builtin(position) vec4f {
+    return settings.lightView * modelMatrix(instance) * vec4f(input.position, 1.0);
+}
+
+@vertex
+fn skinnedShadowVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> @builtin(position) vec4f {
+    return settings.lightView * bentMatrix(instance, boneNumbers, weights) * vec4f(input.position, 1.0);
+}
+
+// How much of the light reaches a point, from 0 to 1. The Vulkan shader does the same.
+fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
+    if (settings.shadowDistance <= 0.0) {
+        return 1.0;
+    }
+    // The lookups are up to 3 of the map's pixels away, where the surface itself can be nearer to
+    // the light. So this uses a point far enough above the surface that it can't be in its shadow.
+    let pixelSize = settings.shadowPixelSize * (settings.lightView * vec4f(position, 1.0)).w;
+    let forward = vec3f(settings.lightView[0].w, settings.lightView[1].w, settings.lightView[2].w); // where the map looks
+    let slope = length(cross(normal, forward));
+    let above = position + pixelSize * (3.0 * slope * normal + 0.5 * toLight);
+
+    let inLight = settings.lightView * vec4f(above, 1.0);
+    let place = inLight.xyz / inLight.w;
+    let toEdge = 1.0 - max(abs(place.x), abs(place.y));
+    if (inLight.w <= 0.0 || toEdge <= 0.0 || place.z <= 0.0) {
+        return 1.0; // the map doesn't have it
+    }
+
+    // The average of 9 lookups makes the edges soft
+    let uv = vec2f(0.5 + 0.5 * place.x, 0.5 - 0.5 * place.y);
+    let pixel = 1.0 / vec2f(textureDimensions(shadowMap));
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(f32(x), f32(y)) * pixel, place.z);
+        }
+    }
+
+    // Shadows fade out where they end
+    let farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
+    let strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0) * clamp(toEdge * 20.0, 0.0, 1.0);
+    return mix(1.0, sum / 9.0, strength);
 }
 
 @fragment
@@ -183,7 +238,11 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let facing = max(dot(normal, toLight), 0.0);
     let diffuse = 0.7 * facing;
     let shine = select(0.0, pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0), facing > 0.0);
-    let light = mix(settings.lightColor * (ambient + diffuse + shine), vec3f(1.0), vertex.glows);
+    var direct = diffuse + shine;
+    if (direct > 0.0 && vertex.glows == 0.0) {
+        direct *= lightAt(vertex.worldPosition, normal, toLight);
+    }
+    let light = mix(settings.lightColor * (ambient + direct), vec3f(1.0), vertex.glows);
     return vec4f(color.rgb * light, color.a);
 }
 
@@ -227,15 +286,18 @@ fn copyMain(vertex: Vertex) -> @location(0) vec4f {
 // Keeps floors sharp that are seen from a low angle. More than this hardly looks better.
 constexpr uint16_t MaxAnisotropy = 8;
 
-// The same as Settings in the shader. WebGPU puts each vec3f at a multiple of 16 bytes, and
-// each draw's settings at a multiple of 256.
+// The same as Settings in the shader. WebGPU puts each vec3f and matrix at a multiple of 16
+// bytes, and each draw's settings at a multiple of 256.
 struct alignas(256) Settings3d {
     mat4x4 viewProjection;
     alignas(16) float cameraPosition[3];
+    float shadowDistance;
     alignas(16) float lightPosition[3];
+    float shadowPixelSize;
     alignas(16) float lightColor[3];
+    alignas(16) mat4x4 lightView;
 };
-constexpr uint64_t SettingsSize = offsetof(Settings3d, lightColor) + 16;
+constexpr uint64_t SettingsSize = offsetof(Settings3d, lightView) + sizeof(mat4x4);
 
 WGPUStringView view(const char* text)
 {
@@ -438,7 +500,7 @@ void WebGpuCanvasBackend::prepare3d()
 
     pipelines2dWithDepth = createPipelines2d(true);
 
-    WGPUBindGroupLayoutEntry entries[2]{};
+    WGPUBindGroupLayoutEntry entries[4]{};
     entries[0].binding = 0;
     entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
     entries[0].buffer.type = WGPUBufferBindingType_Uniform;
@@ -448,10 +510,31 @@ void WebGpuCanvasBackend::prepare3d()
     entries[1].visibility = WGPUShaderStage_Vertex;
     entries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
     entries[1].buffer.minBindingSize = sizeof(BoneMatrix);
+    entries[2].binding = 2;
+    entries[2].visibility = WGPUShaderStage_Fragment;
+    entries[2].texture.sampleType = WGPUTextureSampleType_Depth;
+    entries[2].texture.viewDimension = WGPUTextureViewDimension_2D;
+    entries[3].binding = 3;
+    entries[3].visibility = WGPUShaderStage_Fragment;
+    entries[3].sampler.type = WGPUSamplerBindingType_Comparison;
     WGPUBindGroupLayoutDescriptor layoutDesc{};
-    layoutDesc.entryCount = 2;
+    layoutDesc.entryCount = 4;
     layoutDesc.entries = entries;
     settingsLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
+    layoutDesc.entryCount = 2; // the shadow map can't be read while it's drawn
+    casterLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
+
+    WGPUSamplerDescriptor samplerDesc{};
+    samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+    samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+    samplerDesc.addressModeW = WGPUAddressMode_ClampToEdge;
+    samplerDesc.magFilter = WGPUFilterMode_Linear;
+    samplerDesc.minFilter = WGPUFilterMode_Linear;
+    samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Nearest;
+    samplerDesc.maxAnisotropy = 1;
+    samplerDesc.compare = WGPUCompareFunction_GreaterEqual; // nearer is larger
+    shadowSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
+    createShadowMap(1); // most programs don't need more
 
     const WGPUBindGroupLayout layouts[] = {settingsLayout.get(), textureLayout.get()};
     WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
@@ -521,6 +604,56 @@ void WebGpuCanvasBackend::prepare3d()
     trianglePipeline = createPipeline(buffers, shader.get(), layout.get(), "vertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
     skinnedPipeline = createPipeline(skinnedBuffers, shader.get(), layout.get(), "skinnedVertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
     createCopyPipeline();
+    casterPipeline = createCasterPipeline(buffers, shader.get(), "shadowVertexMain");
+    skinnedCasterPipeline = createCasterPipeline(skinnedBuffers, shader.get(), "skinnedShadowVertexMain");
+}
+
+void WebGpuCanvasBackend::createShadowMap(uint32_t size)
+{
+    // A new one is 0 everywhere, which is as far away as possible
+    WGPUTextureDescriptor descriptor{};
+    descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {size, size, 1};
+    descriptor.format = DepthFormat;
+    descriptor.mipLevelCount = 1;
+    descriptor.sampleCount = 1;
+    shadowMap.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
+    shadowMapView.reset(wgpuTextureCreateView(shadowMap.get(), nullptr));
+    shadowMapSize = size;
+}
+
+WebGpuPipeline WebGpuCanvasBackend::createCasterPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction)
+{
+    const WGPUBindGroupLayout settings = casterLayout.get();
+    WGPUPipelineLayoutDescriptor layoutDesc{};
+    layoutDesc.bindGroupLayoutCount = 1;
+    layoutDesc.bindGroupLayouts = &settings;
+    WebGpuPipelineLayout layout{wgpuDeviceCreatePipelineLayout(context.getDevice(), &layoutDesc)};
+
+    WGPUDepthStencilState depthState{};
+    depthState.format = DepthFormat;
+    depthState.depthWriteEnabled = WGPUOptionalBool_True;
+    depthState.depthCompare = WGPUCompareFunction_Greater; // nearer is larger
+    depthState.stencilFront = {WGPUCompareFunction_Always, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep};
+    depthState.stencilBack = depthState.stencilFront;
+
+    WGPURenderPipelineDescriptor descriptor{};
+    descriptor.layout = layout.get();
+    descriptor.vertex.module = shader;
+    descriptor.vertex.entryPoint = view(vertexFunction);
+    descriptor.vertex.bufferCount = buffers.size();
+    descriptor.vertex.buffers = buffers.data();
+    descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    descriptor.primitive.cullMode = WGPUCullMode_None; // the back of a shape blocks light too
+    descriptor.depthStencil = &depthState;
+    descriptor.multisample.count = 1;
+    descriptor.multisample.mask = 0xFFFFFFFF;
+    WebGpuPipeline pipeline{wgpuDeviceCreateRenderPipeline(context.getDevice(), &descriptor)};
+    if (!pipeline) {
+        throw std::runtime_error("WebGPU: could not set up shadows");
+    }
+    return pipeline;
 }
 
 void WebGpuCanvasBackend::createCopyPipeline()
@@ -739,10 +872,22 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
     upload(vertexBuffer3d, WGPUBufferUsage_Vertex, frame.vertices3d.data(), frame.vertices3d.size() * sizeof(Vertex3dUV));
     upload(instanceBuffer, WGPUBufferUsage_Vertex, frame.instances.data(), frame.instances.size() * sizeof(CanvasInstance));
 
+    auto& shadows = frame.shadows;
+    bool hasShadows = shadows.distance > 0;
+    bool hasNewShadowMap = hasShadows && shadowMapSize != ShadowMapSize;
+    if (hasNewShadowMap) {
+        createShadowMap(ShadowMapSize);
+    }
+
     std::vector<Settings3d> settings(frame.draws3d.size());
     for (size_t i = 0; i < settings.size(); i++) {
         auto& draw = frame.draws3d[i];
         auto& s = settings[i];
+        if (hasShadows) { // also without draw.hasShadows, because the shadow map uses the first settings
+            mat4x4_dup(s.lightView, shadows.lightView);
+            s.shadowPixelSize = shadows.pixelSize;
+            s.shadowDistance = draw.hasShadows ? shadows.distance : 0;
+        }
         mat4x4_dup(s.viewProjection, draw.viewProjection);
         auto copy = [](float (&to)[3], const Vec3f& from) {
             to[0] = from.x;
@@ -759,19 +904,26 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
     auto bones = frame.bones.empty() ? std::span{&unused, 1} : std::span{frame.bones};
     bool hasNewBones = upload(boneBuffer, WGPUBufferUsage_Storage, bones.data(), bones.size_bytes());
     bool hasNewSettings = upload(settingsBuffer, WGPUBufferUsage_Uniform, settings.data(), settings.size() * sizeof(Settings3d));
-    if (hasNewBones || hasNewSettings) {
-        WGPUBindGroupEntry entries[2]{};
+    if (hasNewBones || hasNewSettings || hasNewShadowMap) {
+        WGPUBindGroupEntry entries[4]{};
         entries[0].binding = 0;
         entries[0].buffer = settingsBuffer.buffer.get();
         entries[0].size = SettingsSize;
         entries[1].binding = 1;
         entries[1].buffer = boneBuffer.buffer.get();
         entries[1].size = WGPU_WHOLE_SIZE;
+        entries[2].binding = 2;
+        entries[2].textureView = shadowMapView.get();
+        entries[3].binding = 3;
+        entries[3].sampler = shadowSampler.get();
         WGPUBindGroupDescriptor descriptor{};
         descriptor.layout = settingsLayout.get();
-        descriptor.entryCount = 2;
+        descriptor.entryCount = 4;
         descriptor.entries = entries;
         settingsBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
+        descriptor.layout = casterLayout.get();
+        descriptor.entryCount = 2;
+        casterBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
     }
 }
 
@@ -820,6 +972,36 @@ void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& 
         wgpuRenderPassEncoderSetIndexBuffer(pass, mesh->indices.get(), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
         wgpuRenderPassEncoderDrawIndexed(pass, mesh->indexCount, draw.instanceCount, 0, 0, draw.firstInstance);
     }
+}
+
+void WebGpuCanvasBackend::drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame)
+{
+    WGPURenderPassDepthStencilAttachment depthAttachment{};
+    depthAttachment.view = shadowMapView.get();
+    depthAttachment.depthLoadOp = WGPULoadOp_Clear;
+    depthAttachment.depthStoreOp = WGPUStoreOp_Store;
+    depthAttachment.depthClearValue = 0.0f; // far
+    WGPURenderPassDescriptor descriptor{};
+    descriptor.depthStencilAttachment = &depthAttachment;
+    WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder, &descriptor)};
+
+    const uint32_t firstSettings = 0; // all of them have the same view from the light
+    wgpuRenderPassEncoderSetBindGroup(pass.get(), 0, casterBindGroup.get(), 1, &firstSettings);
+    wgpuRenderPassEncoderSetVertexBuffer(pass.get(), 1, instanceBuffer.buffer.get(), 0, frame.instances.size() * sizeof(CanvasInstance));
+    for (auto& caster : frame.shadows.casters) {
+        const Mesh* mesh = caster.mesh == NoMesh ? nullptr : &meshes.at(caster.mesh);
+        wgpuRenderPassEncoderSetPipeline(pass.get(), mesh && mesh->hasBones ? skinnedCasterPipeline.get() : casterPipeline.get());
+        if (!mesh) {
+            wgpuRenderPassEncoderSetVertexBuffer(pass.get(), 0, vertexBuffer3d.buffer.get(), 0, frame.vertices3d.size() * sizeof(Vertex3dUV));
+            wgpuRenderPassEncoderDraw(pass.get(), caster.vertexCount, caster.instanceCount, caster.firstVertex, caster.firstInstance);
+        }
+        else {
+            wgpuRenderPassEncoderSetVertexBuffer(pass.get(), 0, mesh->vertices.get(), 0, WGPU_WHOLE_SIZE);
+            wgpuRenderPassEncoderSetIndexBuffer(pass.get(), mesh->indices.get(), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+            wgpuRenderPassEncoderDrawIndexed(pass.get(), mesh->indexCount, caster.instanceCount, 0, 0, caster.firstInstance);
+        }
+    }
+    wgpuRenderPassEncoderEnd(pass.get());
 }
 
 // Only 3D uses them, so a program that keeps changing an image in 2D doesn't wait for this
@@ -909,6 +1091,9 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     WebGpuCommandEncoder encoder{wgpuDeviceCreateCommandEncoder(context.getDevice(), nullptr)};
     if (has3d) {
         makeSmallerCopies(encoder.get(), frame);
+        if (frame.shadows.distance > 0) {
+            drawShadowMap(encoder.get(), frame);
+        }
     }
 
     WGPURenderPassColorAttachment color{};

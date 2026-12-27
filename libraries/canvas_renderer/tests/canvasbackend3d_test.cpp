@@ -1,6 +1,9 @@
 #include <cmath>
+#include <functional>
 #include <gtest/gtest.h>
 #include <random>
+#include <span>
+#include <utility>
 #include <vector>
 
 #include "canvasbackendtest.h"
@@ -478,4 +481,223 @@ TEST_F(CanvasBackend3dTest, EllipsesGoOnTopOfEarlierAndUnderLater3d)
     EXPECT_EQ(at(61, 21).b, 0);
     EXPECT_EQ(at(65, 25), GREEN);
     EXPECT_EQ(at(2, 2), WHITE);
+}
+
+// ----------------------------------------------------------------- shadows
+
+// The light comes from the left. It moves the shadow of a small square in front of a wall to the
+// right, where it's from 5 to 15 right of the middle and from 5 below it to 5 above.
+class CanvasBackendShadowTest : public CanvasBackend3dTest
+{
+protected:
+    void SetUp() override
+    {
+        CanvasBackend3dTest::SetUp();
+        if (!IsSkipped()) {
+            canvas->setLightParams({-40, 0, 20}, WHITE);
+            canvas->setShadowDistance(60);
+        }
+    }
+
+    void drawWall() { drawSquare(-50, -50, 100, 0, WHITE); }
+
+    // How bright the wall is where the shadow should be
+    int inShadow() const { return at(61, 30).r; }
+
+    void expectShadow()
+    {
+        EXPECT_NEAR(inShadow(), 25, 1); // 0.1
+        EXPECT_NEAR(at(61, 27).r, 25, 1);
+        EXPECT_NEAR(at(61, 33).r, 25, 1);
+        for (auto [x, y] : {std::pair{40, 30}, {69, 30}, {61, 22}, {61, 38}}) {
+            EXPECT_GT(at(x, y).r, 60) << x << ", " << y;
+        }
+    }
+
+    std::vector<Color> pictureWith(double shadowDistance, const std::function<void()>& drawShapes)
+    {
+        canvas->beginFrame(100, 60);
+        canvas->setShadowDistance(shadowDistance);
+        drawShapes();
+        finish();
+        return pixels;
+    }
+};
+
+TEST_F(CanvasBackendShadowTest, TrianglesAndMeshesCastShadowsInAnyOrder)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-4, -4, 8, 4, RED)};
+    StaticMesh wall{loader, square(-50, -50, 100, 0, WHITE)};
+    drawSquare(-4, -4, 8, 4, RED);
+    drawWall();
+    finish();
+    expectShadow();
+    EXPECT_GT(at(50, 30).r, 60); // no shadow on itself
+
+    canvas->beginFrame(100, 60);
+    canvas->drawMesh(wall, model);
+    canvas->drawMesh(mesh, model);
+    finish();
+    expectShadow();
+    EXPECT_GT(at(50, 30).r, 60);
+}
+
+TEST_F(CanvasBackendShadowTest, LightFromAboveMakesThemLower)
+{
+    canvas->setLightParams({0, 40, 20}, WHITE);
+    drawWall();
+    drawSquare(-4, -4, 8, 4, RED);
+    finish();
+    EXPECT_NEAR(at(50, 41).r, 25, 1);
+    EXPECT_GT(at(50, 19).r, 60);
+    EXPECT_GT(at(39, 30).r, 60);
+    EXPECT_GT(at(61, 30).r, 60);
+}
+
+TEST_F(CanvasBackendShadowTest, OnlyIfTheProgramTurnsThemOn)
+{
+    auto drawShapes = [&] {
+        drawWall();
+        drawSquare(-4, -4, 8, 4, RED);
+    };
+    pictureWith(0, drawShapes);
+    EXPECT_GT(inShadow(), 60);
+    pictureWith(60, drawShapes);
+    EXPECT_NEAR(inShadow(), 25, 1);
+    pictureWith(0, drawShapes);
+    EXPECT_GT(inShadow(), 60);
+}
+
+TEST_F(CanvasBackendShadowTest, TheBackOfAShapeBlocksLightToo)
+{
+    auto away = square(-4, -4, 8, 4, RED);
+    std::swap(away.indices[1], away.indices[2]);
+    std::swap(away.indices[4], away.indices[5]);
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, away};
+    drawWall();
+    canvas->drawMesh(mesh, model);
+    finish();
+    EXPECT_GT(at(50, 30).b, 60); // the camera doesn't see it
+    expectShadow();
+}
+
+TEST_F(CanvasBackendShadowTest, OnlySolidShapesWithoutGlowCastShadows)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-4, -4, 8, 4, RED)};
+    for (auto& look : {MeshLook{.tint = Color(255, 255, 255, 200)}, MeshLook{.glows = true}}) {
+        canvas->beginFrame(100, 60);
+        drawWall();
+        canvas->drawMesh(mesh, model, look);
+        finish();
+        EXPECT_GT(inShadow(), 60);
+    }
+    canvas->beginFrame(100, 60);
+    drawWall();
+    drawSquare(-4, -4, 8, 4, Color(255, 0, 0, 200));
+    canvas->line3d({0, -4, 4}, {0, 4, 4}, RED);
+    finish();
+    EXPECT_GT(inShadow(), 60);
+}
+
+TEST_F(CanvasBackendShadowTest, NoShadowFallsOnGlowingShapes)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh wall{loader, square(-50, -50, 100, 0, WHITE)};
+    canvas->drawMesh(wall, model, {.glows = true});
+    drawSquare(-4, -4, 8, 4, RED);
+    finish();
+    EXPECT_EQ(inShadow(), 255);
+}
+
+TEST_F(CanvasBackendShadowTest, ShapesOutOfViewCastShadows)
+{
+    // It is behind the camera, but between the light and the wall
+    canvas->setLightParams({0, 0, 40}, WHITE);
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-4, -4, 8, 20, RED)}; // its shadow is twice as large
+    drawWall();
+    canvas->drawMesh(mesh, model);
+    finish();
+    EXPECT_NEAR(at(50, 30).r, 25, 1);
+    EXPECT_NEAR(at(56, 24).r, 25, 1);
+    EXPECT_GT(at(60, 30).r, 100);
+    EXPECT_GT(at(50, 20).r, 100);
+}
+
+TEST_F(CanvasBackendShadowTest, BentMeshesCastTheirOwnShadows)
+{
+    TriangularMesh<SkinnedVertex> bent;
+    auto flat = square(-4, -4, 8, 4, RED);
+    for (auto& corner : flat.vertices) {
+        bent.vertices.push_back({corner, {0, 0, 0, 0}, {1, 0, 0, 0}});
+    }
+    bent.indices = flat.indices;
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, bent, Image{images, 1, 1, WHITE}};
+
+    // The first copy moves out of the way
+    BoneMatrix stays{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    BoneMatrix away = stays;
+    away[12] = -30;
+    drawWall();
+    canvas->drawMesh(mesh, model, {.bones = std::span{&away, 1}});
+    canvas->drawMesh(mesh, model, {.bones = std::span{&stays, 1}});
+    finish();
+    expectShadow();
+}
+
+TEST_F(CanvasBackendShadowTest, ShadowsEndAtTheirDistance)
+{
+    auto drawShapes = [&] {
+        drawWall();
+        drawSquare(-4, -4, 8, 4, RED);
+    };
+    pictureWith(0, drawShapes);
+    int lit = inShadow();
+    pictureWith(14, drawShapes); // the shadow is 15 from the camera
+    EXPECT_EQ(inShadow(), lit);
+    pictureWith(15.7, drawShapes);
+    EXPECT_GT(inShadow(), 30);
+    EXPECT_LT(inShadow(), lit - 5);
+}
+
+// The map isn't as fine as the picture, so a surface could end up with stripes from its own shadow
+TEST_F(CanvasBackendShadowTest, SurfacesDontShadeThemselves)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-30, -30, 60, 0, WHITE)};
+    std::mt19937 random{1};
+    std::uniform_real_distribution<float> angle{-1.4f, 1.4f};
+    std::uniform_real_distribution<double> place{-60, 60};
+    for (int i = 0; i < 100; i++) {
+        mat4x4 turned;
+        mat4x4_rotate_X(turned, model, angle(random));
+        mat4x4_rotate_Y(turned, turned, angle(random));
+        Vec3d light{place(random), place(random), 70 + place(random)};
+        auto drawShapes = [&] {
+            canvas->setLightParams(light, WHITE);
+            canvas->drawMesh(mesh, turned);
+        };
+        auto without = pictureWith(0, drawShapes);
+        auto with = pictureWith(100, drawShapes);
+        int numDarker = 0;
+        for (size_t p = 0; p < with.size(); p++) {
+            numDarker += with[p].r + 2 < without[p].r;
+        }
+        EXPECT_EQ(numDarker, 0) << "picture " << i;
+    }
+}
+
+TEST_F(CanvasBackendShadowTest, OnlyTheFirstCameraAndLightHaveShadows)
+{
+    drawWall();
+    drawSquare(-4, -4, 8, 4, RED);
+    canvas->setLightParams({-40, 0, 21}, WHITE);
+    drawSquare(5, -10, 20, 0.1, WHITE); // on the wall where the shadow is
+    finish();
+    EXPECT_GT(inShadow(), 60);
 }

@@ -187,7 +187,9 @@ int main(int argc, char** argv)
         {"5,000 boxes behind the camera", [&] { drawBoxes(200); }},
         {"20,000 boxes", [&] { drawManyBoxes(box, box); }},
         {"20,000 boxes, 2 kinds mixed", [&] { drawManyBoxes(box, smallBox); }},
+        {"20,000 boxes with shadows", [&] { g.setShadowDistance(150); drawManyBoxes(box, box); g.setShadowDistance(0); }},
         {"1,000 detailed balls all around", drawBalls},
+        {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
     };
 
     string build = BUILD_NAME;
