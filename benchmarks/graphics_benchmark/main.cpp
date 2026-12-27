@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <functional>
 #include <iostream>
@@ -151,6 +152,27 @@ int main(int argc, char** argv)
         }
     };
 
+    StaticMesh smallBox(g, boxTriangles({0.4, 0.4, 0.4}, YELLOW));
+    auto drawManyBoxes = [&](const StaticMesh& even, const StaticMesh& odd) {
+        for (int i = 0; i < 20000; i++) {
+            mat4x4 matrix;
+            mat4x4_translate(matrix, static_cast<float>(i % 100 - 50), static_cast<float>(i / 100 % 50 - 25), -10.0f * (i / 5000));
+            g.drawMesh(i % 2 ? odd : even, matrix);
+        }
+    };
+
+    // The camera is in the middle of them, so most are out of view. Each has 4,096 triangles.
+    StaticMesh ball(g, sphereTriangles(2, GREEN));
+    auto drawBalls = [&] {
+        for (int i = 0; i < 1000; i++) {
+            double angle = i * 0.1;
+            double distance = 10 + i * 0.1;
+            mat4x4 matrix;
+            mat4x4_translate(matrix, static_cast<float>(distance * sin(angle)), static_cast<float>(i % 5 * 6 - 12), static_cast<float>(60 + distance * cos(angle)));
+            g.drawMesh(ball, matrix);
+        }
+    };
+
     vector<Scene> scenes{
         {"nothing", [] {}},
         {"10,000 images, 1 picture", [&] { for (int i = 0; i < 10000; i++) { g.image(place(i), images[0]); } }},
@@ -163,6 +185,9 @@ int main(int argc, char** argv)
         {"500 texts of 20 letters", [&] { for (int i = 0; i < 500; i++) { g.text(place(i), 12, "The quick brown fox!", WHITE); } }},
         {"5,000 boxes in 3D", [&] { drawBoxes(0); }},
         {"5,000 boxes behind the camera", [&] { drawBoxes(200); }},
+        {"20,000 boxes", [&] { drawManyBoxes(box, box); }},
+        {"20,000 boxes, 2 kinds mixed", [&] { drawManyBoxes(box, smallBox); }},
+        {"1,000 detailed balls all around", drawBalls},
     };
 
     string build = BUILD_NAME;

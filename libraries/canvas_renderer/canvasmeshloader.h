@@ -10,6 +10,12 @@
 
 namespace mssm {
 
+// The smallest box around a mesh's vertices, with its sides along x, y and z
+struct MeshBox {
+    Vec3f center;
+    Vec3f halfSize;
+};
+
 class CanvasMesh : public StaticMeshInternal {
 private:
     std::weak_ptr<CanvasBackend> weakBackend;
@@ -17,6 +23,7 @@ private:
     uint32_t                     indexCount;
     uint32_t                     boneCount;
     std::optional<Image>         texture;
+    MeshBox                      box;
 
 public:
     template <typename TVertex>
@@ -27,6 +34,7 @@ public:
     CanvasMesh& operator=(const CanvasMesh&) = delete;
 
     MeshId       id() const { return mesh; }
+    const MeshBox& getBox() const { return box; } // bones can move vertices out of it
     uint32_t     getIndexCount() const override { return indexCount; }
     uint32_t     getBoneCount() const override { return boneCount; }
     MeshType     getMeshType() const override

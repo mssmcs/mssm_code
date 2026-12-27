@@ -64,6 +64,7 @@ TEST_F(Object3dTest, DrawsAtItsPlaceTurnedAndScaled)
     object.scale = 2;
     object.turnLeft(pi / 2);
     object.tint = RED;
+    canvas->setCameraParams({10, 20, 40}, {10, 20, 30}, {0, 1, 0}, 1, 100); // so it's in view
     object.draw(*canvas);
     auto& draw = finish().at(0);
     expectNear(inWorld(draw, 0, 0, 0), {10, 20, 30});

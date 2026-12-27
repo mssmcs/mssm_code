@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <optional>
+#include <random>
 #include <stdexcept>
 
 #include "canvasimageloader.h"
@@ -38,6 +39,13 @@ protected:
     {
         canvas->endFrame();
         return backend.frame.draws3d;
+    }
+
+    bool isDrawn(const StaticMesh& mesh, const mat4x4& model)
+    {
+        canvas->beginFrame(200, 100);
+        canvas->drawMesh(mesh, model);
+        return !finish().empty();
     }
 
     static TriangularMesh<Vertex3dUV> triangle()
@@ -249,13 +257,137 @@ TEST_F(CanvasRenderer3dTest, EachDrawHasItsOwnBones)
     bones.pop_back();
     EXPECT_THROW(canvas->drawMesh(mesh, model, {.bones = bones}), std::logic_error);
 
+    // This one isn't in view without its bones, but they could move it there
+    mat4x4 outside;
+    mat4x4_translate(outside, 500, 0, 0);
+    bones.emplace_back();
+    canvas->drawMesh(mesh, outside, {.bones = bones});
+
     auto& draws = finish();
-    ASSERT_EQ(draws.size(), 2u);
+    ASSERT_EQ(draws.size(), 3u);
     EXPECT_EQ(backend.frame.bones.at(draws[0].firstBone + 1)[12], 7);
     EXPECT_EQ(backend.frame.bones.at(draws[1].firstBone + 1)[12], 8);
     canvas->beginFrame(200, 100);
     canvas->endFrame();
     EXPECT_TRUE(backend.frame.bones.empty());
+}
+
+// The triangle goes from 0, 0 to 5 right and 5 up
+TEST_F(CanvasRenderer3dTest, SkipsMeshesOutsideOfTheView)
+{
+    StaticMesh mesh{loader, triangle()};
+    auto isDrawnAt = [&](float x, float y, float z) {
+        mat4x4 model;
+        mat4x4_translate(model, x, y, z);
+        return isDrawn(mesh, model);
+    };
+    EXPECT_TRUE(isDrawnAt(0, 0, 0));
+    EXPECT_TRUE(isDrawnAt(-24.9f, 0, 0));
+    EXPECT_FALSE(isDrawnAt(-25.5f, 0, 0));
+    EXPECT_TRUE(isDrawnAt(19.9f, 0, 0));
+    EXPECT_FALSE(isDrawnAt(20.5f, 0, 0));
+    EXPECT_TRUE(isDrawnAt(0, 9.9f, 0));
+    EXPECT_FALSE(isDrawnAt(0, 10.5f, 0));
+    EXPECT_TRUE(isDrawnAt(0, -14.9f, 0));
+    EXPECT_FALSE(isDrawnAt(0, -15.5f, 0));
+    EXPECT_TRUE(isDrawnAt(0, 0, 8.9f)); // the nearest that shows is at 9, and the farthest at -90
+    EXPECT_FALSE(isDrawnAt(0, 0, 9.1f));
+    EXPECT_TRUE(isDrawnAt(0, 0, -89.9f));
+    EXPECT_FALSE(isDrawnAt(0, 0, -90.1f));
+    EXPECT_FALSE(isDrawnAt(0, 0, 30)); // behind the camera
+}
+
+TEST_F(CanvasRenderer3dTest, DrawsAMeshAroundTheCamera)
+{
+    auto room = triangle();
+    room.vertices[0].pos = {-500, -500, -500};
+    room.vertices[1].pos = {500, -500, 500};
+    room.vertices[2].pos = {0, 500, 0};
+    StaticMesh mesh{loader, room};
+    mat4x4 model;
+    mat4x4_identity(model);
+    canvas->drawMesh(mesh, model);
+    EXPECT_EQ(finish().size(), 1u);
+}
+
+TEST_F(CanvasRenderer3dTest, SkipsMeshesOutsideOfTheViewportAndClip)
+{
+    StaticMesh mesh{loader, triangle()};
+    mat4x4 right;
+    mat4x4_translate(right, 10, 0, 0); // 150 to 175 right on the whole canvas
+    canvas->setClip(0, 0, 140, 100);
+    canvas->drawMesh(mesh, right);
+    canvas->setClip(0, 0, 160, 100);
+    canvas->drawMesh(mesh, right);
+    canvas->resetClip();
+
+    // The view is squeezed into the viewport, so the same things show
+    mat4x4 outside;
+    mat4x4_translate(outside, 24, 0, 0);
+    canvas->setViewport(0, 0, 100, 50);
+    canvas->drawMesh(mesh, right);
+    canvas->drawMesh(mesh, outside);
+    canvas->resetViewport();
+
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(draws[0].clip.width, 160);
+    EXPECT_EQ(draws[1].clip.width, 100);
+}
+
+TEST_F(CanvasRenderer3dTest, SkipsWithTheCameraInUse)
+{
+    StaticMesh mesh{loader, triangle()};
+    mat4x4 model;
+    mat4x4_translate(model, 100, 0, 0);
+    canvas->drawMesh(mesh, model);
+    canvas->setCameraParams({100, 0, 10}, {100, 0, 0}, {0, 1, 0}, 1, 100);
+    canvas->drawMesh(mesh, model);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_EQ(draws[0].cameraPosition.x, 100);
+}
+
+// Compares with where each corner of the triangle ends up
+TEST_F(CanvasRenderer3dTest, NeverSkipsAMeshThatShows)
+{
+    std::mt19937 random{1};
+    std::uniform_real_distribution<float> place{-60, 60};
+    std::uniform_real_distribution<float> angle{0, 6.28f};
+    std::uniform_real_distribution<float> size{-3, 3};
+    auto corners = triangle();
+    corners.vertices[2].pos = {-2, 4, 7}; // not flat, and not around 0, 0, 0
+    StaticMesh mesh{loader, corners};
+    canvas->setCameraParams({5, 20, 30}, {0, 0, 0}, {0, 1, 0}, 1, 100);
+
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED); // has the matrix from the world to the screen
+    canvas->endFrame();
+    CanvasDraw3d draw = backend.frame.draws3d.at(0);
+
+    int numShown = 0;
+    int numSkipped = 0;
+    for (int i = 0; i < 10000; i++) {
+        mat4x4 moved, turned, model;
+        mat4x4_translate(moved, place(random), place(random), place(random));
+        mat4x4_rotate(turned, moved, 1, 2, 3, angle(random));
+        mat4x4_scale_aniso(model, turned, size(random), size(random), size(random));
+
+        mat4x4_dup(draw.model, model);
+        bool shows = false;
+        for (auto& corner : corners.vertices) {
+            const vec4 point = {corner.pos.x, corner.pos.y, corner.pos.z, 1};
+            vec4 world, clip;
+            mat4x4_mul_vec4(world, draw.model, point);
+            mat4x4_mul_vec4(clip, draw.viewProjection, world);
+            shows |= std::abs(clip[0]) <= clip[3] && std::abs(clip[1]) <= clip[3] && clip[2] >= 0 && clip[2] <= clip[3];
+        }
+        bool isSent = isDrawn(mesh, model);
+        EXPECT_TRUE(isSent || !shows) << i;
+        numShown += shows;
+        numSkipped += !isSent;
+    }
+    EXPECT_GT(numShown, 1000);
+    EXPECT_GT(numSkipped, 3000);
 }
 
 TEST_F(CanvasRenderer3dTest, SaysWhatIsWrongWithAMesh)

@@ -15,6 +15,8 @@
 
 namespace mssm {
 
+struct MeshBox;
+
 // A Canvas2d and Canvas3d for any graphics back end that implements CanvasBackend.
 //
 // It turns every shape into triangles and collects them, then gives the back end the
@@ -78,6 +80,10 @@ private:
     CanvasDraw3d* startDraw3d(const mat4x4& model);
     void addVertices3d(std::span<const Vertex3dUV> vertices, bool isLines);
     void calcViewProjection(mat4x4& result) const;
+    void updateViewProjection(); // if the camera or viewport changed
+
+    // Whether any of the box could show. It can also be true for a box just outside.
+    bool canSee(const MeshBox& box, const mat4x4& model);
 
     class TriangleWriter;
 
@@ -155,7 +161,8 @@ public:
     void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) override;
     void setLightParams(Vec3d pos, Color color) override;
 
-    // The mesh must come from a CanvasMeshLoader with the same back end
+    // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
+    // if the mesh is completely out of view, unless it has bones.
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override;
 
     // Draws when finish() is called. It must not outlive the canvas.
