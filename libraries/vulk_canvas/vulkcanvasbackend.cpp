@@ -1,7 +1,9 @@
 #include "vulkcanvasbackend.h"
 
 #include <algorithm>
+#include <concepts>
 #include <cstring>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -18,12 +20,28 @@ constexpr VkSampleCountFlagBits NumSamples = VK_SAMPLE_COUNT_4_BIT; // every GPU
 // A frame that copies more than this to the GPU doesn't keep the memory for the next one
 constexpr VkDeviceSize MaxKeptUploadSize = 16 * 1024 * 1024;
 
+constexpr VkFormat DepthFormat = VK_FORMAT_D32_SFLOAT;
+
 constexpr VkImageSubresourceRange WholeImage{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
 struct PushConstants2d {
     float canvasWidth;
     float canvasHeight;
 };
+
+// The same as Settings in the 3D shaders. Vulkan puts each vec3 at a multiple of 16 bytes.
+// Where each draw's settings start has to be a multiple of up to 256, depending on the GPU.
+struct alignas(256) Settings3d {
+    mat4x4 viewProjection;
+    mat4x4 model;
+    alignas(16) float cameraPosition[3];
+    alignas(16) float lightPosition[3];
+    alignas(16) float lightColor[3];
+    float glows;
+    alignas(16) float tint[4];
+    alignas(16) uint32_t firstBone;
+};
+constexpr VkDeviceSize SettingsSize = offsetof(Settings3d, firstBone) + 16;
 
 void check(VkResult result, const char* what)
 {
@@ -36,18 +54,20 @@ void check(VkResult result, const char* what)
 struct FrameBuffer {
     std::unique_ptr<VulkRawBuffer> buffer;
 
-    // Only call this when the GPU isn't using it
-    void write(VulkDevice& device, VkBufferUsageFlags usage, const void* data, VkDeviceSize numBytes)
+    // Only call this when the GPU isn't using it. Returns whether there is a new buffer.
+    bool write(VulkDevice& device, VkBufferUsageFlags usage, const void* data, VkDeviceSize numBytes)
     {
         if (numBytes == 0) {
-            return;
+            return false;
         }
-        if (!buffer || buffer->sizeBytes() < numBytes) {
+        bool mustGrow = !buffer || buffer->sizeBytes() < numBytes;
+        if (mustGrow) {
             // Leave room to grow, so this doesn't happen every frame
             buffer.reset();
             buffer = std::make_unique<VulkRawBuffer>(device, std::max<VkDeviceSize>(numBytes * 2, 20000), usage);
         }
         std::memcpy(buffer->mapRaw<std::byte>(), data, numBytes);
+        return mustGrow;
     }
 };
 
@@ -88,6 +108,9 @@ struct VulkCanvasBackend::Image {
         viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
         viewInfo.format = format;
         viewInfo.subresourceRange = WholeImage;
+        if (format == DepthFormat) {
+            viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        }
         VkImageView newView{};
         check(device.fn.vkCreateImageView(device, &viewInfo, nullptr, &newView), "vkCreateImageView");
         view.setHandle(newView);
@@ -151,34 +174,67 @@ struct VulkCanvasBackend::Texture {
     const TextureFormat format;
     TextureSets& sets;
     const VkDescriptorSet set;
+    const VkDescriptorSet repeatingSet; // for 3D
     bool canBeDrawn{false}; // from the first upload on
 
-    Texture(VulkDevice& device, uint32_t width, uint32_t height, TextureFormat format, VkSampler sampler, TextureSets& sets)
+    Texture(VulkDevice& device, uint32_t width, uint32_t height, TextureFormat format, VkSampler sampler, VkSampler repeatingSampler, TextureSets& sets)
         : image{device, width, height, format == TextureFormat::RGBA ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8_UNORM,
                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT},
-          format{format}, sets{sets}, set{sets.take()}
+          format{format}, sets{sets}, set{sets.take()}, repeatingSet{sets.take()}
     {
-        const VkDescriptorImageInfo imageInfo{sampler, image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet write{};
-        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        write.dstSet = set;
-        write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        write.pImageInfo = &imageInfo;
-        device.fn.vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        fillSet(device, set, sampler);
+        fillSet(device, repeatingSet, repeatingSampler);
     }
-    ~Texture() { sets.giveBack(set); }
+    ~Texture()
+    {
+        sets.giveBack(set);
+        sets.giveBack(repeatingSet);
+    }
 
     Texture(const Texture&) = delete;
     Texture& operator=(const Texture&) = delete;
 
     int bytesPerPixel() const { return format == TextureFormat::RGBA ? 4 : 1; }
+
+private:
+    void fillSet(VulkDevice& device, VkDescriptorSet toFill, VkSampler sampler)
+    {
+        const VkDescriptorImageInfo imageInfo{sampler, image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = toFill;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &imageInfo;
+        device.fn.vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    }
 };
 
-struct VulkCanvasBackend::Upload {
+struct VulkCanvasBackend::Mesh {
+    VulkRawBuffer vertices;
+    VulkRawBuffer indices;
+    const uint32_t indexCount;
+    const bool hasBones;
+
+    // In the GPU's own memory, which is the fastest to draw from
+    Mesh(VulkDevice& device, VkDeviceSize verticesSize, uint32_t indexCount, bool hasBones)
+        : vertices{device, verticesSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT},
+          indices{device, indexCount * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT},
+          indexCount{indexCount}, hasBones{hasBones}
+    {
+    }
+};
+
+struct VulkCanvasBackend::TextureUpload {
     std::shared_ptr<Texture> texture;
     CanvasRect rect;           // empty for a new texture, which only has to get ready
     VkDeviceSize firstByte{0}; // in uploadBytes, where the rows follow each other without gaps
+};
+
+struct VulkCanvasBackend::MeshUpload {
+    std::shared_ptr<Mesh> mesh;
+    VkDeviceSize firstVertexByte{0}; // in uploadBytes
+    VkDeviceSize firstIndexByte{0};
 };
 
 // What one frame needs until the GPU has finished it
@@ -187,6 +243,10 @@ struct VulkCanvasBackend::Flight {
     VulkHandle<VkFence> isDone;
     FrameBuffer vertices;
     FrameBuffer uploads;
+    FrameBuffer vertices3d;
+    FrameBuffer settings;           // a Settings3d for each 3D draw
+    FrameBuffer bones;
+    VkDescriptorSet settingsSet{};  // tells the shaders about settings and bones
     std::vector<std::shared_ptr<void>> garbage; // freed when the frame is done
 
     explicit Flight(VulkCommandPool& commandPool) : commands{commandPool}, isDone{commandPool.device()}
@@ -201,17 +261,38 @@ struct VulkCanvasBackend::Flight {
     }
 };
 
+// What the shapes of a frame have in common, and what the GPU was told last
+struct VulkCanvasBackend::Drawing {
+    VkCommandBuffer commands;
+    const CanvasFrame& frame;
+    Flight& flight;
+    VkPipeline pipeline{};
+    bool isReadyFor2d{false};
+};
+
+struct VulkCanvasBackend::PipelineSettings {
+    const char* vertexShader;
+    const char* fragmentShader;
+    VkPipelineLayout layout;
+    VkRenderPass renderPass;
+    uint32_t vertexSize;
+    std::vector<VkVertexInputAttributeDescription> attributes;
+    bool is3d{false};
+    bool isLines{false};
+};
+
 VulkCanvasBackend::VulkCanvasBackend(VulkDevice& device, VkFormat targetFormat, VkImageLayout targetLayout)
     : device{device}, targetFormat{targetFormat}, targetLayout{targetLayout}, commandPool{device},
-      smoothSampler{device}, sharpSampler{device}, textureLayout{device}, layout2d{device}, renderPass{device},
-      colorPipeline{device}, alphaPipeline{device}
+      smoothSampler{device}, sharpSampler{device}, repeatingSampler{device}, textureLayout{device}, layout2d{device},
+      passWithoutDepth{device}, passWithDepth{device}, settingsLayout{device}, settingsPool{device}, layout3d{device},
+      trianglePipeline{device}, skinnedPipeline{device}, linePipeline{device}
 {
-    createSampler(smoothSampler, VK_FILTER_LINEAR);
-    createSampler(sharpSampler, VK_FILTER_NEAREST);
-    createLayouts();
-    createRenderPass();
-    createPipeline2d(colorPipeline, "canvas2dcolor.frag.glsl.spv");
-    createPipeline2d(alphaPipeline, "canvas2dalpha.frag.glsl.spv");
+    createSampler(smoothSampler, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    createSampler(sharpSampler, VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    createSampler(repeatingSampler, VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT);
+    createSetLayout(textureLayout, {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
+    createPipelineLayout(layout2d, {textureLayout}, sizeof(PushConstants2d));
+    createPass(passWithoutDepth, false);
 
     textureSets = std::make_unique<TextureSets>(device, textureLayout);
     for (auto& flight : flights) {
@@ -227,51 +308,49 @@ VulkCanvasBackend::~VulkCanvasBackend()
     device.waitForIdle();
 }
 
-void VulkCanvasBackend::createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter)
+void VulkCanvasBackend::createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter, VkSamplerAddressMode outside)
 {
     VkSamplerCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     info.magFilter = filter;
     info.minFilter = filter;
     info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    info.addressModeU = outside;
+    info.addressModeV = outside;
+    info.addressModeW = outside;
     VkSampler handle{};
     check(device.fn.vkCreateSampler(device, &info, nullptr, &handle), "vkCreateSampler");
     sampler.setHandle(handle);
 }
 
-void VulkCanvasBackend::createLayouts()
+void VulkCanvasBackend::createSetLayout(VulkHandle<VkDescriptorSetLayout>& layout, const std::vector<VkDescriptorSetLayoutBinding>& bindings)
 {
-    VkDescriptorSetLayoutBinding binding{};
-    binding.binding = 0;
-    binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    binding.descriptorCount = 1;
-    binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
-    VkDescriptorSetLayoutCreateInfo setInfo{};
-    setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    setInfo.bindingCount = 1;
-    setInfo.pBindings = &binding;
-    VkDescriptorSetLayout setLayout{};
-    check(device.fn.vkCreateDescriptorSetLayout(device, &setInfo, nullptr, &setLayout), "vkCreateDescriptorSetLayout");
-    textureLayout.setHandle(setLayout);
-
-    const VkPushConstantRange constants{VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(PushConstants2d)};
-    VkPipelineLayoutCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    info.setLayoutCount = 1;
-    info.pSetLayouts = &setLayout;
-    info.pushConstantRangeCount = 1;
-    info.pPushConstantRanges = &constants;
-    VkPipelineLayout layout{};
-    check(device.fn.vkCreatePipelineLayout(device, &info, nullptr, &layout), "vkCreatePipelineLayout");
-    layout2d.setHandle(layout);
+    VkDescriptorSetLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    info.bindingCount = static_cast<uint32_t>(bindings.size());
+    info.pBindings = bindings.data();
+    VkDescriptorSetLayout handle{};
+    check(device.fn.vkCreateDescriptorSetLayout(device, &info, nullptr, &handle), "vkCreateDescriptorSetLayout");
+    layout.setHandle(handle);
 }
 
-void VulkCanvasBackend::createRenderPass()
+void VulkCanvasBackend::createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize)
 {
-    VkAttachmentDescription attachments[2]{};
+    const VkPushConstantRange constants{VK_SHADER_STAGE_VERTEX_BIT, 0, pushConstantsSize};
+    VkPipelineLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    info.setLayoutCount = static_cast<uint32_t>(sets.size());
+    info.pSetLayouts = sets.data();
+    info.pushConstantRangeCount = pushConstantsSize > 0 ? 1 : 0;
+    info.pPushConstantRanges = &constants;
+    VkPipelineLayout handle{};
+    check(device.fn.vkCreatePipelineLayout(device, &info, nullptr, &handle), "vkCreatePipelineLayout");
+    layout.setHandle(handle);
+}
+
+void VulkCanvasBackend::createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth)
+{
+    VkAttachmentDescription attachments[3]{};
     auto& manySamples = attachments[0];
     manySamples.format = targetFormat;
     manySamples.samples = NumSamples;
@@ -289,15 +368,22 @@ void VulkCanvasBackend::createRenderPass()
     result.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     result.finalLayout = targetLayout;
 
+    auto& depths = attachments[2];
+    depths = manySamples;
+    depths.format = DepthFormat;
+    depths.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
     const VkAttachmentReference drawTo{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     const VkAttachmentReference resolveTo{1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference depthIn{2, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
     VkSubpassDescription subpass{};
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
     subpass.colorAttachmentCount = 1;
     subpass.pColorAttachments = &drawTo;
     subpass.pResolveAttachments = &resolveTo;
+    subpass.pDepthStencilAttachment = hasDepth ? &depthIn : nullptr;
 
-    // Two frames can be on their way, but they share the samples
+    // Two frames can be on their way, but they share the samples and depths
     VkSubpassDependency afterEarlierFrame{};
     afterEarlierFrame.srcSubpass = VK_SUBPASS_EXTERNAL;
     afterEarlierFrame.dstSubpass = 0;
@@ -305,10 +391,17 @@ void VulkCanvasBackend::createRenderPass()
     afterEarlierFrame.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     afterEarlierFrame.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     afterEarlierFrame.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    if (hasDepth) {
+        const VkPipelineStageFlags depthStages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        afterEarlierFrame.srcStageMask |= depthStages;
+        afterEarlierFrame.srcAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        afterEarlierFrame.dstStageMask |= depthStages;
+        afterEarlierFrame.dstAccessMask |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    }
 
     VkRenderPassCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-    info.attachmentCount = 2;
+    info.attachmentCount = hasDepth ? 3 : 2;
     info.pAttachments = attachments;
     info.subpassCount = 1;
     info.pSubpasses = &subpass;
@@ -319,30 +412,23 @@ void VulkCanvasBackend::createRenderPass()
     renderPass.setHandle(handle);
 }
 
-void VulkCanvasBackend::createPipeline2d(VulkHandle<VkPipeline>& pipeline, const char* fragmentShader)
+void VulkCanvasBackend::createPipeline(VulkHandle<VkPipeline>& pipeline, const PipelineSettings& settings)
 {
-    static_assert(sizeof(Color) == 4, "the shader reads a color as 4 bytes");
-
     VulkShaders shaders{device};
-    shaders.addVertStage("canvas2d.vert.glsl.spv");
-    shaders.addFragStage(fragmentShader);
+    shaders.addVertStage(settings.vertexShader);
+    shaders.addFragStage(settings.fragmentShader);
 
-    const VkVertexInputBindingDescription binding{0, sizeof(CanvasVertex), VK_VERTEX_INPUT_RATE_VERTEX};
-    const VkVertexInputAttributeDescription attributes[] = {
-        {0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasVertex, x)},
-        {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasVertex, u)},
-        {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(CanvasVertex, color)},
-    };
+    const VkVertexInputBindingDescription binding{0, settings.vertexSize, VK_VERTEX_INPUT_RATE_VERTEX};
     VkPipelineVertexInputStateCreateInfo vertices{};
     vertices.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     vertices.vertexBindingDescriptionCount = 1;
     vertices.pVertexBindingDescriptions = &binding;
-    vertices.vertexAttributeDescriptionCount = 3;
-    vertices.pVertexAttributeDescriptions = attributes;
+    vertices.vertexAttributeDescriptionCount = static_cast<uint32_t>(settings.attributes.size());
+    vertices.pVertexAttributeDescriptions = settings.attributes.data();
 
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    assembly.topology = settings.isLines ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
     // Each frame sets these two
     const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
@@ -358,12 +444,20 @@ void VulkCanvasBackend::createPipeline2d(VulkHandle<VkPipeline>& pipeline, const
     VkPipelineRasterizationStateCreateInfo rasterization{};
     rasterization.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     rasterization.polygonMode = VK_POLYGON_MODE_FILL;
-    rasterization.cullMode = VK_CULL_MODE_NONE;
+    rasterization.cullMode = settings.is3d ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE; // lines have no back
+    rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     rasterization.lineWidth = 1.0f;
 
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     multisample.rasterizationSamples = NumSamples;
+
+    // 2D shapes go on top of everything before them, and don't hide anything after them
+    VkPipelineDepthStencilStateCreateInfo depthState{};
+    depthState.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    depthState.depthTestEnable = settings.is3d ? VK_TRUE : VK_FALSE;
+    depthState.depthWriteEnable = settings.is3d ? VK_TRUE : VK_FALSE;
+    depthState.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
 
     VkPipelineColorBlendAttachmentState blend{};
     blend.blendEnable = VK_TRUE;
@@ -388,13 +482,94 @@ void VulkCanvasBackend::createPipeline2d(VulkHandle<VkPipeline>& pipeline, const
     info.pViewportState = &viewport;
     info.pRasterizationState = &rasterization;
     info.pMultisampleState = &multisample;
+    info.pDepthStencilState = &depthState;
     info.pColorBlendState = &blending;
     info.pDynamicState = &dynamic;
-    info.layout = layout2d;
-    info.renderPass = renderPass;
+    info.layout = settings.layout;
+    info.renderPass = settings.renderPass;
     VkPipeline handle{};
     check(device.fn.vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &handle), "vkCreateGraphicsPipelines");
     pipeline.setHandle(handle);
+}
+
+void VulkCanvasBackend::createPass(Pass& pass, bool hasDepth)
+{
+    static_assert(sizeof(Color) == 4, "the shader reads a color as 4 bytes");
+
+    createRenderPass(pass.renderPass, hasDepth);
+
+    PipelineSettings settings{.vertexShader = "canvas2d.vert.glsl.spv",
+                              .fragmentShader = "canvas2dcolor.frag.glsl.spv",
+                              .layout = layout2d,
+                              .renderPass = pass.renderPass,
+                              .vertexSize = sizeof(CanvasVertex),
+                              .attributes = {{0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasVertex, x)},
+                                             {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasVertex, u)},
+                                             {2, 0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(CanvasVertex, color)}}};
+    createPipeline(pass.color2d, settings);
+    settings.fragmentShader = "canvas2dalpha.frag.glsl.spv";
+    createPipeline(pass.alpha2d, settings);
+}
+
+void VulkCanvasBackend::prepare3d()
+{
+    if (linePipeline.isHandleValid()) {
+        return;
+    }
+    createPass(passWithDepth, true);
+
+    createSetLayout(settingsLayout, {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                     {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr}});
+    createPipelineLayout(layout3d, {textureLayout, settingsLayout}, 0);
+
+    // A set for each flight
+    const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, NumFlights}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NumFlights}};
+    VkDescriptorPoolCreateInfo poolInfo{};
+    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    poolInfo.maxSets = NumFlights;
+    poolInfo.poolSizeCount = 2;
+    poolInfo.pPoolSizes = sizes;
+    VkDescriptorPool pool{};
+    check(device.fn.vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool), "vkCreateDescriptorPool");
+    settingsPool.setHandle(pool);
+    const VkDescriptorSetLayout setLayout = settingsLayout;
+    for (auto& flight : flights) {
+        VkDescriptorSetAllocateInfo setInfo{};
+        setInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        setInfo.descriptorPool = pool;
+        setInfo.descriptorSetCount = 1;
+        setInfo.pSetLayouts = &setLayout;
+        check(device.fn.vkAllocateDescriptorSets(device, &setInfo, &flight->settingsSet), "vkAllocateDescriptorSets");
+    }
+
+    PipelineSettings settings{.vertexShader = "canvas3d.vert.glsl.spv",
+                              .fragmentShader = "canvas3d.frag.glsl.spv",
+                              .layout = layout3d,
+                              .renderPass = passWithDepth.renderPass,
+                              .vertexSize = sizeof(Vertex3dUV),
+                              .attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex3dUV, pos)},
+                                             {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex3dUV, normal)},
+                                             {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex3dUV, uv)},
+                                             {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex3dUV, color)}},
+                              .is3d = true};
+    createPipeline(trianglePipeline, settings);
+
+    // A vertex with bones starts with an ordinary one
+    static_assert(offsetof(SkinnedVertex, corner) == 0);
+    auto skinned = settings;
+    skinned.vertexShader = "canvas3dskinned.vert.glsl.spv";
+    skinned.vertexSize = sizeof(SkinnedVertex);
+    skinned.attributes.push_back({4, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(SkinnedVertex, bones)});
+    skinned.attributes.push_back({5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SkinnedVertex, weights)});
+    createPipeline(skinnedPipeline, skinned);
+
+    // Lines have no light, so only their position and color matter
+    auto lines = settings;
+    lines.vertexShader = "canvas3dline.vert.glsl.spv";
+    lines.fragmentShader = "canvas3dline.frag.glsl.spv";
+    lines.attributes = {settings.attributes[0], settings.attributes[3]};
+    lines.isLines = true;
+    createPipeline(linePipeline, lines);
 }
 
 void VulkCanvasBackend::setTarget(VkImageView view, uint32_t width, uint32_t height)
@@ -414,10 +589,19 @@ TextureId VulkCanvasBackend::createTexture(int width, int height, TextureFormat 
     }
 
     VkSampler sampler = filter == TextureFilter::Smooth ? smoothSampler : sharpSampler;
-    auto texture = std::make_shared<Texture>(device, static_cast<uint32_t>(width), static_cast<uint32_t>(height), format, sampler, *textureSets);
-    uploads.push_back({texture, {}, 0});
+    auto texture = std::make_shared<Texture>(device, static_cast<uint32_t>(width), static_cast<uint32_t>(height), format, sampler, repeatingSampler, *textureSets);
+    textureUploads.push_back({texture, {}, 0});
     textures.emplace(nextTextureId, std::move(texture));
     return nextTextureId++;
+}
+
+// Returns where to put them until the next frame
+std::byte* VulkCanvasBackend::addUploadBytes(size_t numBytes, VkDeviceSize& firstByte)
+{
+    // Vulkan needs each copy to start at a whole pixel, which has up to 4 bytes
+    firstByte = (uploadBytes.size() + 3) / 4 * 4;
+    uploadBytes.resize(firstByte + numBytes);
+    return uploadBytes.data() + firstByte;
 }
 
 void VulkCanvasBackend::updateTexture(TextureId id, const CanvasRect& rect, const void* pixels, int bytesPerRow)
@@ -427,17 +611,14 @@ void VulkCanvasBackend::updateTexture(TextureId id, const CanvasRect& rect, cons
         return;
     }
 
-    // Vulkan needs each copy to start at a whole pixel, which has up to 4 bytes
-    size_t firstByte = (uploadBytes.size() + 3) / 4 * 4;
+    TextureUpload upload{texture, rect};
     size_t rowSize = static_cast<size_t>(rect.width) * texture->bytesPerPixel();
-    uploadBytes.resize(firstByte + rowSize * rect.height);
-
     auto* from = static_cast<const std::byte*>(pixels);
-    auto* to = uploadBytes.data() + firstByte;
+    auto* to = addUploadBytes(rowSize * rect.height, upload.firstByte);
     for (int y = 0; y < rect.height; y++) {
         std::memcpy(to + y * rowSize, from + static_cast<ptrdiff_t>(y) * bytesPerRow, rowSize);
     }
-    uploads.push_back({texture, rect, firstByte});
+    textureUploads.push_back(std::move(upload));
 }
 
 void VulkCanvasBackend::destroyTexture(TextureId id)
@@ -447,24 +628,56 @@ void VulkCanvasBackend::destroyTexture(TextureId id)
     }
 }
 
+template <typename TVertex>
+MeshId VulkCanvasBackend::addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices)
+{
+    size_t verticesSize = vertices.size() * sizeof(TVertex);
+    size_t indicesSize = indices.size() * sizeof(uint32_t);
+    MeshUpload upload{std::make_shared<Mesh>(device, verticesSize, static_cast<uint32_t>(indices.size()), std::same_as<TVertex, SkinnedVertex>)};
+    std::memcpy(addUploadBytes(verticesSize, upload.firstVertexByte), vertices.data(), verticesSize);
+    std::memcpy(addUploadBytes(indicesSize, upload.firstIndexByte), indices.data(), indicesSize);
+
+    meshes.emplace(nextMeshId, upload.mesh);
+    meshUploads.push_back(std::move(upload));
+    return nextMeshId++;
+}
+
+MeshId VulkCanvasBackend::createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
+{
+    return addMesh(vertices, indices);
+}
+
+MeshId VulkCanvasBackend::createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices)
+{
+    return addMesh(vertices, indices);
+}
+
+void VulkCanvasBackend::destroyMesh(MeshId id)
+{
+    if (auto mesh = meshes.extract(id)) {
+        unused.push_back(std::move(mesh.mapped()));
+    }
+}
+
 // ------------------------------------------------------------- each frame
 
-void VulkCanvasBackend::createSamples()
+// Makes it as large as the target, with 4 samples per pixel
+void VulkCanvasBackend::resize(std::shared_ptr<Image>& image, VkFormat format, VkImageUsageFlags usage)
 {
-    if (samples && samples->width == targetWidth && samples->height == targetHeight) {
+    if (image && image->width == targetWidth && image->height == targetHeight) {
         return;
     }
-    if (samples) {
-        unused.push_back(std::move(samples));
+    if (image) {
+        unused.push_back(std::move(image));
     }
-    samples = std::make_shared<Image>(device, targetWidth, targetHeight, targetFormat, NumSamples, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    image = std::make_shared<Image>(device, targetWidth, targetHeight, format, NumSamples, usage);
 }
 
 void VulkCanvasBackend::copyUploads(VkCommandBuffer commands, Flight& flight)
 {
     flight.uploads.write(device, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, uploadBytes.data(), uploadBytes.size());
 
-    for (auto& upload : uploads) {
+    for (auto& upload : textureUploads) {
         auto& texture = *upload.texture;
 
         // Wait until earlier shapes and copies are done with the texture
@@ -502,17 +715,85 @@ void VulkCanvasBackend::copyUploads(VkCommandBuffer commands, Flight& flight)
 
         flight.garbage.push_back(std::move(upload.texture)); // it can be destroyed before the GPU is done
     }
-    uploads.clear();
+    textureUploads.clear();
+
+    // Meshes never change, so no earlier frame uses them
+    for (auto& upload : meshUploads) {
+        auto& mesh = *upload.mesh;
+        const VkBufferCopy vertices{upload.firstVertexByte, 0, mesh.vertices.sizeBytes()};
+        const VkBufferCopy indices{upload.firstIndexByte, 0, mesh.indices.sizeBytes()};
+        device.fn.vkCmdCopyBuffer(commands, *flight.uploads.buffer, mesh.vertices, 1, &vertices);
+        device.fn.vkCmdCopyBuffer(commands, *flight.uploads.buffer, mesh.indices, 1, &indices);
+        flight.garbage.push_back(std::move(upload.mesh));
+    }
+    if (!meshUploads.empty()) {
+        VkMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
+        device.fn.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+                                       0, 1, &barrier, 0, nullptr, 0, nullptr);
+        meshUploads.clear();
+    }
     uploadBytes = {}; // also frees the memory, because the first frame can have every image
+}
+
+void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
+{
+    flight.vertices3d.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.vertices3d.data(), frame.vertices3d.size() * sizeof(Vertex3dUV));
+
+    std::vector<Settings3d> settings(frame.draws3d.size());
+    for (size_t i = 0; i < settings.size(); i++) {
+        auto& draw = frame.draws3d[i];
+        auto& s = settings[i];
+        mat4x4_dup(s.viewProjection, draw.viewProjection);
+        mat4x4_dup(s.model, draw.model);
+        auto copy = [](float (&to)[3], const Vec3f& from) {
+            to[0] = from.x;
+            to[1] = from.y;
+            to[2] = from.z;
+        };
+        copy(s.cameraPosition, draw.cameraPosition);
+        copy(s.lightPosition, draw.lightPosition);
+        copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
+        s.glows = draw.glows ? 1.0f : 0.0f;
+        draw.tint.setRealArrayRGBA(s.tint);
+        s.firstBone = draw.firstBone;
+    }
+
+    // The set always has a bone buffer, so without bones it needs one that isn't used
+    const BoneMatrix noBone{};
+    auto bones = frame.bones.empty() ? std::span{&noBone, 1} : std::span{frame.bones};
+    bool hasNewBones = flight.bones.write(device, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bones.data(), bones.size_bytes());
+    bool hasNewSettings = flight.settings.write(device, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, settings.data(), settings.size() * sizeof(Settings3d));
+    if (hasNewBones || hasNewSettings) {
+        const VkDescriptorBufferInfo settingsInfo{*flight.settings.buffer, 0, SettingsSize};
+        const VkDescriptorBufferInfo bonesInfo{*flight.bones.buffer, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet writes[2]{};
+        writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[0].dstSet = flight.settingsSet;
+        writes[0].dstBinding = 0;
+        writes[0].descriptorCount = 1;
+        writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        writes[0].pBufferInfo = &settingsInfo;
+        writes[1] = writes[0];
+        writes[1].dstBinding = 1;
+        writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[1].pBufferInfo = &bonesInfo;
+        device.fn.vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
+    }
 }
 
 std::shared_ptr<void> VulkCanvasBackend::beginRenderPass(VkCommandBuffer commands, const CanvasFrame& frame)
 {
-    const VkImageView views[] = {samples->view, target};
+    bool has3d = !frame.draws3d.empty();
+    VkRenderPass renderPass = has3d ? passWithDepth.renderPass : passWithoutDepth.renderPass;
+
+    const VkImageView views[] = {samples->view, target, has3d ? VkImageView{depth->view} : VK_NULL_HANDLE};
     VkFramebufferCreateInfo framebufferInfo{};
     framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
     framebufferInfo.renderPass = renderPass;
-    framebufferInfo.attachmentCount = 2;
+    framebufferInfo.attachmentCount = has3d ? 3 : 2;
     framebufferInfo.pAttachments = views;
     framebufferInfo.width = targetWidth;
     framebufferInfo.height = targetHeight;
@@ -521,47 +802,92 @@ std::shared_ptr<void> VulkCanvasBackend::beginRenderPass(VkCommandBuffer command
     check(device.fn.vkCreateFramebuffer(device, &framebufferInfo, nullptr, &framebuffer), "vkCreateFramebuffer");
     auto owner = std::make_shared<VulkHandle<VkFramebuffer>>(device, framebuffer);
 
-    VkClearValue background{};
-    background.color = {{static_cast<float>(frame.background.rD()), static_cast<float>(frame.background.gD()),
+    VkClearValue clear[3]{}; // the target doesn't need one
+    clear[0].color = {{static_cast<float>(frame.background.rD()), static_cast<float>(frame.background.gD()),
                          static_cast<float>(frame.background.bD()), 1.0f}};
+    clear[2].depthStencil.depth = 1.0f;
     VkRenderPassBeginInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
     info.renderPass = renderPass;
     info.framebuffer = framebuffer;
     info.renderArea.extent = {targetWidth, targetHeight};
-    info.clearValueCount = 1;
-    info.pClearValues = &background;
+    info.clearValueCount = has3d ? 3 : 1;
+    info.pClearValues = clear;
     device.fn.vkCmdBeginRenderPass(commands, &info, VK_SUBPASS_CONTENTS_INLINE);
     return owner;
 }
 
-void VulkCanvasBackend::drawShapes(VkCommandBuffer commands, const CanvasFrame& frame, VkBuffer vertices)
+void VulkCanvasBackend::setPipelineAndClip(Drawing& drawing, VkPipeline pipeline, const CanvasRect& clip)
+{
+    if (pipeline != drawing.pipeline) {
+        device.fn.vkCmdBindPipeline(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        drawing.pipeline = pipeline;
+    }
+    auto rect = toPixels(clip, drawing.frame, targetWidth, targetHeight);
+    const VkRect2D scissor{{rect.x, rect.y}, {static_cast<uint32_t>(rect.width), static_cast<uint32_t>(rect.height)}};
+    device.fn.vkCmdSetScissor(drawing.commands, 0, 1, &scissor);
+}
+
+void VulkCanvasBackend::draw2d(Drawing& drawing, const CanvasDraw& draw)
+{
+    auto& texture = *textures.at(draw.texture == NoTexture ? white : draw.texture);
+    auto& pass = drawing.frame.draws3d.empty() ? passWithoutDepth : passWithDepth;
+
+    setPipelineAndClip(drawing, texture.format == TextureFormat::Alpha ? pass.alpha2d : pass.color2d, draw.clip);
+    if (!drawing.isReadyFor2d) {
+        // These stay the same until the next 3D shape
+        const PushConstants2d constants{static_cast<float>(drawing.frame.width), static_cast<float>(drawing.frame.height)};
+        device.fn.vkCmdPushConstants(drawing.commands, layout2d, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants), &constants);
+        const VkBuffer vertices = *drawing.flight.vertices.buffer;
+        const VkDeviceSize offset = 0;
+        device.fn.vkCmdBindVertexBuffers(drawing.commands, 0, 1, &vertices, &offset);
+        drawing.isReadyFor2d = true;
+    }
+    device.fn.vkCmdBindDescriptorSets(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout2d, 0, 1, &texture.set, 0, nullptr);
+    device.fn.vkCmdDraw(drawing.commands, draw.vertexCount, 1, draw.firstVertex, 0);
+}
+
+void VulkCanvasBackend::draw3d(Drawing& drawing, size_t index)
+{
+    auto& draw = drawing.frame.draws3d[index];
+    auto& texture = *textures.at(draw.texture == NoTexture ? white : draw.texture);
+    Mesh* mesh = draw.mesh == NoMesh ? nullptr : meshes.at(draw.mesh).get();
+
+    drawing.isReadyFor2d = false;
+    setPipelineAndClip(drawing, draw.isLines ? linePipeline : mesh && mesh->hasBones ? skinnedPipeline : trianglePipeline, draw.clip);
+
+    const VkDescriptorSet sets[] = {texture.repeatingSet, drawing.flight.settingsSet};
+    const auto settingsOffset = static_cast<uint32_t>(index * sizeof(Settings3d));
+    device.fn.vkCmdBindDescriptorSets(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 0, 2, sets, 1, &settingsOffset);
+
+    const VkBuffer vertices = mesh ? mesh->vertices : *drawing.flight.vertices3d.buffer;
+    const VkDeviceSize offset = 0;
+    device.fn.vkCmdBindVertexBuffers(drawing.commands, 0, 1, &vertices, &offset);
+    if (mesh) {
+        device.fn.vkCmdBindIndexBuffer(drawing.commands, mesh->indices, 0, VK_INDEX_TYPE_UINT32);
+        device.fn.vkCmdDrawIndexed(drawing.commands, mesh->indexCount, 1, 0, 0, 0);
+    }
+    else {
+        device.fn.vkCmdDraw(drawing.commands, draw.vertexCount, 1, draw.firstVertex, 0);
+    }
+}
+
+void VulkCanvasBackend::drawShapes(Drawing& drawing)
 {
     const VkViewport viewport{0, 0, static_cast<float>(targetWidth), static_cast<float>(targetHeight), 0, 1};
-    device.fn.vkCmdSetViewport(commands, 0, 1, &viewport);
+    device.fn.vkCmdSetViewport(drawing.commands, 0, 1, &viewport);
 
-    const PushConstants2d constants{static_cast<float>(frame.width), static_cast<float>(frame.height)};
-    device.fn.vkCmdPushConstants(commands, layout2d, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(constants), &constants);
-
-    const VkDeviceSize offset = 0;
-    device.fn.vkCmdBindVertexBuffers(commands, 0, 1, &vertices, &offset);
-
-    VkPipeline lastPipeline{};
-    for (auto& draw : frame.draws) {
-        auto& texture = *textures.at(draw.texture == NoTexture ? white : draw.texture);
-
-        VkPipeline pipeline = texture.format == TextureFormat::Alpha ? alphaPipeline : colorPipeline;
-        if (pipeline != lastPipeline) {
-            device.fn.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-            lastPipeline = pipeline;
+    auto& draws = drawing.frame.draws;
+    auto& draws3d = drawing.frame.draws3d;
+    size_t next3d = 0;
+    for (size_t i = 0; i <= draws.size(); i++) {
+        while (next3d < draws3d.size() && draws3d[next3d].draws2dBefore <= i) {
+            draw3d(drawing, next3d);
+            next3d++;
         }
-        device.fn.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout2d, 0, 1, &texture.set, 0, nullptr);
-
-        auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
-        const VkRect2D scissor{{clip.x, clip.y}, {static_cast<uint32_t>(clip.width), static_cast<uint32_t>(clip.height)}};
-        device.fn.vkCmdSetScissor(commands, 0, 1, &scissor);
-
-        device.fn.vkCmdDraw(commands, draw.vertexCount, 1, draw.firstVertex, 0);
+        if (i < draws.size()) {
+            draw2d(drawing, draws[i]);
+        }
     }
 }
 
@@ -579,8 +905,14 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
         flight.uploads.buffer.reset();
     }
 
+    bool has3d = hasTarget && !frame.draws3d.empty();
     if (hasTarget) {
-        createSamples();
+        resize(samples, targetFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    }
+    if (has3d) {
+        prepare3d();
+        resize(depth, DepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        upload3d(flight, frame);
     }
     // Earlier frames can use these. They are done before this one is.
     flight.garbage.swap(unused);
@@ -590,9 +922,8 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     if (hasTarget) {
         flight.vertices.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
         flight.garbage.push_back(beginRenderPass(flight.commands, frame));
-        if (!frame.draws.empty()) {
-            drawShapes(flight.commands, frame, *flight.vertices.buffer);
-        }
+        Drawing drawing{flight.commands, frame, flight};
+        drawShapes(drawing);
         device.fn.vkCmdEndRenderPass(flight.commands);
     }
     flight.commands.end();

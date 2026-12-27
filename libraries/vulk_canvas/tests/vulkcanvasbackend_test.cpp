@@ -1,9 +1,11 @@
 #include <deque>
 #include <gtest/gtest.h>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "canvasimageloader.h"
+#include "canvasmeshloader.h"
 #include "vulk_offscreencanvas.h"
 
 using namespace mssm;
@@ -69,4 +71,36 @@ TEST_F(VulkCanvasBackendTest, KeepsChangesToImagesWithoutATarget)
     finish();
     EXPECT_EQ(at(0, 0), GREEN);
     EXPECT_EQ(at(9, 9), RED);
+}
+
+TEST_F(VulkCanvasBackendTest, DestroysMeshesWhileTheGpuDraws)
+{
+    CanvasMeshLoader loader(backend());
+    canvas->setCameraParams({0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 1, 100);
+    canvas->setLightParams({0, 0, 1000}, WHITE);
+    mat4x4 model;
+    mat4x4_identity(model);
+    std::deque<std::unique_ptr<StaticMesh>> meshes;
+
+    pixels = screen->draw(100, 60, [&] {
+        for (int i = 0; i <= 50; i++) {
+            TriangularMesh<Vertex3dUV> triangle;
+            for (auto [x, y] : {std::pair{-100, -100}, {100, -100}, {0, 100}}) {
+                triangle.vertices.push_back(Vertex3dUV{Vec3d(x, y, 0), Vec3d{0, 0, 1}, Color(i, 0, 0), Vec2f{0, 0}});
+            }
+            triangle.indices = {0, 1, 2};
+
+            canvas->beginFrame(100, 60);
+            // Each of these is used in 3 frames, so its upload is done before it's destroyed
+            meshes.push_back(std::make_unique<StaticMesh>(loader, triangle));
+            if (meshes.size() > 3) {
+                meshes.pop_front();
+            }
+            for (auto& mesh : meshes) {
+                canvas->drawMesh(*mesh, model, {.glows = true});
+            }
+            canvas->endFrame();
+        }
+    });
+    EXPECT_EQ(at(50, 30), Color(50, 0, 0)); // the last one, because all are equally far away
 }

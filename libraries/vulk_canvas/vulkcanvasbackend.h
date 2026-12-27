@@ -13,15 +13,27 @@
 #include "vulkcommandbuffers.h"
 #include "vulkdevice.h"
 
-// Draws a CanvasRenderer's frames with Vulkan. Only the tests use it so far, and only for 2D.
+// Draws a CanvasRenderer's frames with Vulkan. Only the tests use it so far.
 // VulkCanvas is what programs use.
 class VulkCanvasBackend : public mssm::CanvasBackend
 {
     struct Image;
     struct Texture;
-    struct Upload;
+    struct Mesh;
+    struct TextureUpload;
+    struct MeshUpload;
     struct Flight;
+    struct Drawing;
+    struct PipelineSettings;
     class TextureSets;
+
+    // Frames without 3D don't need a depth buffer, and are faster without one
+    struct Pass {
+        VulkHandle<VkRenderPass> renderPass;
+        VulkHandle<VkPipeline> color2d;
+        VulkHandle<VkPipeline> alpha2d;
+        explicit Pass(VulkDevice& device) : renderPass{device}, color2d{device}, alpha2d{device} {}
+    };
 
     // The program works on one frame while the GPU still draws the one before
     static constexpr size_t NumFlights = 2;
@@ -38,24 +50,37 @@ class VulkCanvasBackend : public mssm::CanvasBackend
 
     VulkHandle<VkSampler> smoothSampler;
     VulkHandle<VkSampler> sharpSampler;
+    VulkHandle<VkSampler> repeatingSampler; // for 3D
 
     VulkHandle<VkDescriptorSetLayout> textureLayout;
     VulkHandle<VkPipelineLayout> layout2d;
-    VulkHandle<VkRenderPass> renderPass;
-    VulkHandle<VkPipeline> colorPipeline;
-    VulkHandle<VkPipeline> alphaPipeline;
+    Pass passWithoutDepth;
+
+    // These are made when the first 3D frame needs them
+    Pass passWithDepth;
+    VulkHandle<VkDescriptorSetLayout> settingsLayout;
+    VulkHandle<VkDescriptorPool> settingsPool;
+    VulkHandle<VkPipelineLayout> layout3d;
+    VulkHandle<VkPipeline> trianglePipeline;
+    VulkHandle<VkPipeline> skinnedPipeline; // for meshes with bones
+    VulkHandle<VkPipeline> linePipeline;
 
     std::unique_ptr<TextureSets> textureSets;
 
     // With 4 samples per pixel, which the GPU then turns into the target's pixels
     std::shared_ptr<Image> samples;
+    std::shared_ptr<Image> depth;
 
     std::unordered_map<mssm::TextureId, std::shared_ptr<Texture>> textures;
     mssm::TextureId nextTextureId{1};
     mssm::TextureId white{mssm::NoTexture};
 
+    std::unordered_map<mssm::MeshId, std::shared_ptr<Mesh>> meshes;
+    mssm::MeshId nextMeshId{1};
+
     // What the program changed since the last frame. The next one starts by copying it to the GPU.
-    std::vector<Upload> uploads;
+    std::vector<TextureUpload> textureUploads;
+    std::vector<MeshUpload> meshUploads;
     std::vector<std::byte> uploadBytes;
 
     // What isn't needed any more, but that frames which the GPU hasn't finished can use
@@ -77,18 +102,32 @@ public:
     mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format, mssm::TextureFilter filter) override;
     void updateTexture(mssm::TextureId texture, const mssm::CanvasRect& rect, const void* pixels, int bytesPerRow) override;
     void destroyTexture(mssm::TextureId texture) override;
+    mssm::MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
+    mssm::MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) override;
+    void destroyMesh(mssm::MeshId mesh) override;
     void draw(const mssm::CanvasFrame& frame) override;
 
 private:
-    void createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter);
-    void createLayouts();
-    void createRenderPass();
-    void createPipeline2d(VulkHandle<VkPipeline>& pipeline, const char* fragmentShader);
+    void createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter, VkSamplerAddressMode outside);
+    void createSetLayout(VulkHandle<VkDescriptorSetLayout>& layout, const std::vector<VkDescriptorSetLayoutBinding>& bindings);
+    void createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize);
+    void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth);
+    void createPipeline(VulkHandle<VkPipeline>& pipeline, const PipelineSettings& settings);
+    void createPass(Pass& pass, bool hasDepth);
+    void prepare3d();
 
-    void createSamples();
-    std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
+    template <typename TVertex>
+    mssm::MeshId addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices);
+    std::byte* addUploadBytes(size_t numBytes, VkDeviceSize& firstByte);
+
+    void resize(std::shared_ptr<Image>& image, VkFormat format, VkImageUsageFlags usage);
     void copyUploads(VkCommandBuffer commands, Flight& flight);
-    void drawShapes(VkCommandBuffer commands, const mssm::CanvasFrame& frame, VkBuffer vertices);
+    void upload3d(Flight& flight, const mssm::CanvasFrame& frame);
+    std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
+    void drawShapes(Drawing& drawing);
+    void draw2d(Drawing& drawing, const mssm::CanvasDraw& draw);
+    void draw3d(Drawing& drawing, size_t index);
+    void setPipelineAndClip(Drawing& drawing, VkPipeline pipeline, const mssm::CanvasRect& clip);
 };
 
 #endif // VULKCANVASBACKEND_H
