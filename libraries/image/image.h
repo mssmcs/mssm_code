@@ -24,6 +24,8 @@ namespace mssm {
         constexpr int width() const { return w; };
         constexpr int height() const { return h; };
         virtual uint32_t textureIndex() const = 0;
+        // Whether no pixel is see-through. false if that isn't known.
+        virtual bool isOpaque() const { return false; }
         Color* getPixels() {
             return pixels;
         }

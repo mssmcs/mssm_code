@@ -76,7 +76,17 @@ struct CanvasDraw {
     uint32_t   ellipseCount{0};  // if this isn't 0, there are no vertices or texture
 };
 
-// One mesh, or a run of triangles or lines in 3D. The front of a triangle is the side that
+// One copy of a mesh, or of a run of triangles or lines in 3D
+struct CanvasInstance {
+    // From the mesh's coordinates to the world's. It's stored by column, as in linmath.h.
+    mat4x4   model;
+
+    Color    tint{WHITE};  // the color is multiplied by this
+    float    glows{0};     // 1 if light doesn't change the color, otherwise 0
+    uint32_t firstBone{0}; // of a mesh with bones: index into CanvasFrame::bones
+};
+
+// Copies of one mesh, or a run of triangles or lines in 3D. The front of a triangle is the side that
 // shows its corners counterclockwise, and only the front is drawn.
 struct CanvasDraw3d {
     uint32_t   draws2dBefore{0}; // comes after this many of CanvasFrame::draws
@@ -89,21 +99,17 @@ struct CanvasDraw3d {
     TextureId  texture{NoTexture}; // repeats outside of 0 to 1
     CanvasRect clip;               // always inside the canvas, and never empty
 
-    // From the mesh's coordinates to the world's, and from there to the screen, with
-    // -1, -1 at the bottom left, 1, 1 at the top right and depths from 0 (near) to 1 (far).
-    // They are stored by column, as in linmath.h.
-    mat4x4     model;
+    uint32_t   firstInstance{0}; // index into CanvasFrame::instances
+    uint32_t   instanceCount{0}; // at least 1, even without a mesh. Draw them in order.
+
+    // From the world's coordinates to the screen, with -1, -1 at the bottom left, 1, 1 at the
+    // top right and depths from 0 (near) to 1 (far). It's stored by column, as in linmath.h.
     mat4x4     viewProjection;
 
     // In the world's coordinates
     Vec3f      cameraPosition;
     Vec3f      lightPosition;
     Color      lightColor;
-
-    Color      tint{WHITE};  // the color is multiplied by this
-    bool       glows{false}; // light doesn't change the color
-
-    uint32_t   firstBone{0}; // of a mesh with bones: index into CanvasFrame::bones
 };
 
 // Everything there is to draw in one frame
@@ -116,6 +122,7 @@ struct CanvasFrame {
     std::vector<CanvasDraw>   draws; // in order, from back to front
     std::vector<Vertex3dUV>   vertices3d;
     std::vector<BoneMatrix>   bones;
+    std::vector<CanvasInstance> instances; // of draws3d
     std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
 };
 

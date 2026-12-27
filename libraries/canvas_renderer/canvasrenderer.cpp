@@ -105,7 +105,12 @@ void CanvasRenderer::beginFrame(int width, int height)
     frame.draws.clear();
     frame.vertices3d.clear();
     frame.bones.clear();
+    frame.instances.clear();
     frame.draws3d.clear();
+    lastDraws.clear();
+    instanceDraws.clear();
+    instancesAreSorted = true;
+    firstOpenDraw3d = 0;
     imagesInUse.clear();
     meshesInUse.clear();
     clipStack.clear();
@@ -116,6 +121,7 @@ void CanvasRenderer::beginFrame(int width, int height)
 
 void CanvasRenderer::endFrame()
 {
+    sortInstances();
     backend.draw(frame);
     imagesInUse.clear();
     meshesInUse.clear();
@@ -551,27 +557,27 @@ void CanvasRenderer::popClip()
 void CanvasRenderer::setClip(int x, int y, int w, int h)
 {
     clip = intersect({x, y, w, h}, fullCanvas());
-    settingsChanged3d = true;
+    sharedSettingsChanged3d();
 }
 
 void CanvasRenderer::resetClip()
 {
     clip = fullCanvas();
-    settingsChanged3d = true;
+    sharedSettingsChanged3d();
 }
 
 void CanvasRenderer::setViewport(int x, int y, int w, int h)
 {
     viewport = {x, y, w, h};
     viewChanged = true;
-    settingsChanged3d = true;
+    sharedSettingsChanged3d();
 }
 
 void CanvasRenderer::resetViewport()
 {
     viewport = fullCanvas();
     viewChanged = true;
-    settingsChanged3d = true;
+    sharedSettingsChanged3d();
 }
 
 } // namespace mssm

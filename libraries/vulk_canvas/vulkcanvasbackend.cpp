@@ -33,15 +33,12 @@ struct PushConstants2d {
 // Where each draw's settings start has to be a multiple of up to 256, depending on the GPU.
 struct alignas(256) Settings3d {
     mat4x4 viewProjection;
-    mat4x4 model;
     alignas(16) float cameraPosition[3];
     alignas(16) float lightPosition[3];
     alignas(16) float lightColor[3];
-    float glows;
-    alignas(16) float tint[4];
-    alignas(16) uint32_t firstBone;
 };
-constexpr VkDeviceSize SettingsSize = offsetof(Settings3d, firstBone) + 16;
+constexpr uint32_t InstanceBinding = 1; // where the 3D pipelines get their instances from
+constexpr VkDeviceSize SettingsSize = offsetof(Settings3d, lightColor) + 16;
 
 void check(VkResult result, const char* what)
 {
@@ -252,6 +249,7 @@ struct VulkCanvasBackend::Flight {
     FrameBuffer ellipses;
     FrameBuffer uploads;
     FrameBuffer vertices3d;
+    FrameBuffer instances;          // of the 3D draws
     FrameBuffer settings;           // a Settings3d for each 3D draw
     FrameBuffer bones;
     VkDescriptorSet settingsSet{};  // tells the shaders about settings and bones
@@ -437,13 +435,23 @@ void VulkCanvasBackend::createPipeline(VulkHandle<VkPipeline>& pipeline, const P
     shaders.addVertStage(settings.vertexShader);
     shaders.addFragStage(settings.fragmentShader);
 
-    const VkVertexInputBindingDescription binding{0, settings.vertexSize, settings.isInstanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
+    std::vector<VkVertexInputBindingDescription> bindings{{0, settings.vertexSize, settings.isInstanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX}};
+    auto attributes = settings.attributes;
+    if (settings.is3d) {
+        bindings.push_back({InstanceBinding, sizeof(CanvasInstance), VK_VERTEX_INPUT_RATE_INSTANCE});
+        for (uint32_t column = 0; column < 4; column++) {
+            attributes.push_back({6 + column, InstanceBinding, VK_FORMAT_R32G32B32A32_SFLOAT, static_cast<uint32_t>(offsetof(CanvasInstance, model) + column * sizeof(vec4))});
+        }
+        attributes.push_back({10, InstanceBinding, VK_FORMAT_R8G8B8A8_UNORM, offsetof(CanvasInstance, tint)});
+        attributes.push_back({11, InstanceBinding, VK_FORMAT_R32_SFLOAT, offsetof(CanvasInstance, glows)});
+        attributes.push_back({12, InstanceBinding, VK_FORMAT_R32_UINT, offsetof(CanvasInstance, firstBone)});
+    }
     VkPipelineVertexInputStateCreateInfo vertices{};
     vertices.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    vertices.vertexBindingDescriptionCount = 1;
-    vertices.pVertexBindingDescriptions = &binding;
-    vertices.vertexAttributeDescriptionCount = static_cast<uint32_t>(settings.attributes.size());
-    vertices.pVertexAttributeDescriptions = settings.attributes.data();
+    vertices.vertexBindingDescriptionCount = static_cast<uint32_t>(bindings.size());
+    vertices.pVertexBindingDescriptions = bindings.data();
+    vertices.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size());
+    vertices.pVertexAttributeDescriptions = attributes.data();
 
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -780,6 +788,8 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
 {
     flight.vertices3d.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.vertices3d.data(), frame.vertices3d.size() * sizeof(Vertex3dUV));
 
+    flight.instances.write(device, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, frame.instances.data(), frame.instances.size() * sizeof(CanvasInstance));
+
     size_t numDraws = frame.draws3d.size();
     bool hasNewSettings = flight.settings.reserve(device, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, numDraws * sizeof(Settings3d));
     auto* settings = flight.settings.buffer->mapRaw<Settings3d>();
@@ -787,7 +797,6 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         auto& draw = frame.draws3d[i];
         Settings3d s{};
         mat4x4_dup(s.viewProjection, draw.viewProjection);
-        mat4x4_dup(s.model, draw.model);
         auto copy = [](float (&to)[3], const Vec3f& from) {
             to[0] = from.x;
             to[1] = from.y;
@@ -796,9 +805,6 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         copy(s.cameraPosition, draw.cameraPosition);
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
-        s.glows = draw.glows ? 1.0f : 0.0f;
-        draw.tint.setRealArrayRGBA(s.tint);
-        s.firstBone = draw.firstBone;
         std::memcpy(&settings[i], &s, SettingsSize); // the rest of it is empty
     }
 
@@ -934,10 +940,10 @@ void VulkCanvasBackend::draw3d(Drawing& drawing, size_t index)
         drawing.mesh = mesh;
     }
     if (mesh) {
-        device.fn.vkCmdDrawIndexed(drawing.commands, mesh->indexCount, 1, 0, 0, 0);
+        device.fn.vkCmdDrawIndexed(drawing.commands, mesh->indexCount, draw.instanceCount, 0, 0, draw.firstInstance);
     }
     else {
-        device.fn.vkCmdDraw(drawing.commands, draw.vertexCount, 1, draw.firstVertex, 0);
+        device.fn.vkCmdDraw(drawing.commands, draw.vertexCount, draw.instanceCount, draw.firstVertex, draw.firstInstance);
     }
 }
 
@@ -948,6 +954,11 @@ void VulkCanvasBackend::drawShapes(Drawing& drawing)
 
     auto& draws = drawing.frame.draws;
     auto& draws3d = drawing.frame.draws3d;
+    if (!draws3d.empty()) {
+        const VkBuffer instances = *drawing.flight.instances.buffer; // 2D shapes leave it in place
+        const VkDeviceSize offset = 0;
+        device.fn.vkCmdBindVertexBuffers(drawing.commands, InstanceBinding, 1, &instances, &offset);
+    }
     size_t next3d = 0;
     for (size_t i = 0; i <= draws.size(); i++) {
         while (next3d < draws3d.size() && draws3d[next3d].draws2dBefore <= i) {

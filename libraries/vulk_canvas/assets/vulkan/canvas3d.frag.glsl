@@ -7,19 +7,16 @@ layout(set = 0, binding = 0) uniform sampler2D image;
 // The same as Settings3d in vulkcanvasbackend.cpp
 layout(set = 1, binding = 0) uniform Settings {
     mat4 viewProjection;
-    mat4 model;
     vec3 cameraPosition;
     vec3 lightPosition;
     vec3 lightColor;
-    float glows; // 1 if light does not change the color
-    vec4 tint;
-    uint firstBone; // of a mesh with bones
 } settings;
 
 layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 fragUv;
 layout(location = 3) in vec4 fragColor;
+layout(location = 4) flat in float glows; // 1 if light does not change the color
 
 layout(location = 0) out vec4 outColor;
 
@@ -39,6 +36,6 @@ void main() {
     float facing = max(dot(normal, toLight), 0.0);
     float diffuse = 0.7 * facing;
     float shine = facing > 0.0 ? pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0) : 0.0;
-    vec3 light = mix(settings.lightColor * (ambient + diffuse + shine), vec3(1.0), settings.glows);
+    vec3 light = mix(settings.lightColor * (ambient + diffuse + shine), vec3(1.0), glows);
     outColor = vec4(color.rgb * light, color.a);
 }

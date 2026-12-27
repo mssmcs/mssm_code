@@ -5,13 +5,9 @@
 // The same as Settings3d in vulkcanvasbackend.cpp
 layout(set = 1, binding = 0) uniform Settings {
     mat4 viewProjection;
-    mat4 model;
     vec3 cameraPosition;
     vec3 lightPosition;
     vec3 lightColor;
-    float glows; // 1 if light does not change the color
-    vec4 tint;
-    uint firstBone; // of a mesh with bones
 } settings;
 
 // The matrices of every mesh in the frame
@@ -26,10 +22,17 @@ layout(location = 3) in vec4 color;
 layout(location = 4) in uvec4 boneNumbers;
 layout(location = 5) in vec4 weights;
 
+// The same as CanvasInstance in canvasbackend.h
+layout(location = 6) in mat4 instanceModel;
+layout(location = 10) in vec4 tint;
+layout(location = 11) in float instanceGlows; // 1 if light does not change the color
+layout(location = 12) in uint firstBone;
+
 layout(location = 0) out vec3 worldPosition;
 layout(location = 1) out vec3 worldNormal;
 layout(location = 2) out vec2 fragUv;
 layout(location = 3) out vec4 fragColor;
+layout(location = 4) flat out float glows;
 
 // Returns zero for a vector with no direction, instead of dividing by zero
 vec3 direction(vec3 v) {
@@ -37,13 +40,13 @@ vec3 direction(vec3 v) {
 }
 
 mat4 bone(uint number) {
-    return bones[settings.firstBone + number];
+    return bones[firstBone + number];
 }
 
 void main() {
     mat4 bent = weights.x * bone(boneNumbers.x) + weights.y * bone(boneNumbers.y)
               + weights.z * bone(boneNumbers.z) + weights.w * bone(boneNumbers.w);
-    mat4 model = settings.model * bent;
+    mat4 model = instanceModel * bent;
     vec4 world = model * vec4(position, 1.0);
 
     // This keeps normals at a right angle to the surface when the model is stretched. It is
@@ -60,5 +63,6 @@ void main() {
     worldPosition = world.xyz;
     worldNormal = direction(normalMatrix * normal) * (mirrored ? -1.0 : 1.0);
     fragUv = uv;
-    fragColor = color * settings.tint;
+    fragColor = color * tint;
+    glows = instanceGlows;
 }

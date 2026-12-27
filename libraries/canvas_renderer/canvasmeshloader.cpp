@@ -8,16 +8,16 @@ namespace mssm {
 
 namespace {
 
-const Vec3f& position(const Vertex3dUV& vertex) { return vertex.pos; }
-const Vec3f& position(const SkinnedVertex& vertex) { return vertex.corner.pos; }
+const Vertex3dUV& corner(const Vertex3dUV& vertex) { return vertex; }
+const Vertex3dUV& corner(const SkinnedVertex& vertex) { return vertex.corner; }
 
 template <typename TVertex>
 MeshBox findBox(const std::vector<TVertex>& vertices)
 {
-    Vec3f low = position(vertices.at(0));
+    Vec3f low = corner(vertices.at(0)).pos;
     Vec3f high = low;
     for (auto& vertex : vertices) {
-        auto& p = position(vertex);
+        auto& p = corner(vertex).pos;
         low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
         high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
     }
@@ -40,6 +40,7 @@ CanvasMesh::CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& tr
         }
     }
     box = findBox(triMesh.vertices);
+    hasOpaqueColors = std::ranges::all_of(triMesh.vertices, [](auto& vertex) { return corner(vertex).color.w >= 1; });
     mesh = backend.createMesh(triMesh.vertices, triMesh.indices);
 }
 
