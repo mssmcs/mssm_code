@@ -105,7 +105,8 @@ struct Settings {
     shadowViewSize: f32, // how many of the map's pixels each view is wide and high
     numLightViews: i32, // 1 or 6
     numLights: i32, // besides the one above
-    maps: i32, // which ones there are, as in CanvasMaps::bits
+    flags: i32, // as in CanvasDraw3d::flags
+    skyTurn: f32, // to the left, in radians
     lightViews: array<mat4x4f, 6>, // from the world to the shadow map
 }
 
@@ -129,6 +130,8 @@ struct Light {
 @group(2) @binding(0) var bumps: texture_2d<f32>; // these three are the ones in CanvasMaps
 @group(2) @binding(1) var roughnessMap: texture_2d<f32>;
 @group(2) @binding(2) var metalMap: texture_2d<f32>;
+@group(3) @binding(0) var sky: texture_2d<f32>;
+@group(3) @binding(1) var blurredSkies: texture_2d<f32>;
 
 struct Vertex {
     @builtin(position) position: vec4f,
@@ -304,19 +307,65 @@ fn reflected(surface: Surface, toLight: vec3f) -> vec3f {
     return 0.7 * facing * (surface.color + highlight * visible * fresnel);
 }
 
-// What a surface with a material reflects from around the scene: a bright horizon, a sky that is
-// less bright and a dark ground. Metal would be almost black without it. The Vulkan shader does the same.
-fn surroundings(surface: Surface) -> vec3f {
-    let up = reflect(-surface.toCamera, surface.normal).y;
-    let sky = mix(0.95, 0.5, max(up, 0.0));
-    let blur = mix(0.04, 1.0, surface.roughness);
-    let brightness = mix(0.15, sky, smoothstep(-blur, blur, up));
+const Pi = 3.14159265;
 
-    // How much of it is reflected in this direction. This is Karis's approximation for GGX.
+// Where the sky's picture has a direction. The Vulkan shader does the same for all of the sky.
+fn placeInSky(toward: vec3f) -> vec2f {
+    let across = atan2(toward.x, 1e-20 - toward.z); // never of 0 and 0
+    return vec2f(0.5 + (across + settings.skyTurn) / (2.0 * Pi), atan2(length(toward.xz), toward.y) / Pi);
+}
+
+// change: how far the direction turns from one pixel of the screen to the next, in radians
+fn sharpSky(toward: vec3f, change: f32) -> vec3f {
+    let height = f32(textureDimensions(sky).y);
+    let copy = clamp(log2(max(change, 1e-9) * height / Pi), 0.0, f32(textureNumLevels(sky) - 1));
+    var place = placeInSky(toward);
+    let edge = min(0.5 * exp2(ceil(copy)) / height, 0.5); // the picture only repeats to the sides
+    place.y = clamp(place.y, edge, 1.0 - edge);
+    return textureSampleLevel(sky, textureSampler, place, copy).rgb;
+}
+
+// See NumBlurredSkies in canvasbackend.h
+fn blurredSky(toward: vec3f, roughness: f32) -> vec3f {
+    let size = vec2f(textureDimensions(blurredSkies));
+    let height = size.y / 7.0; // of each
+    var place = placeInSky(toward);
+    place.y = clamp(place.y * height, 0.5, height - 0.5);
+    let number = clamp(2.0 * log2(roughness / 0.125), 0.0, 6.0);
+    let first = floor(number);
+    let sharper = textureSampleLevel(blurredSkies, textureSampler, vec2f(place.x, (first * height + place.y) / size.y), 0.0).rgb;
+    let blurrier = textureSampleLevel(blurredSkies, textureSampler, vec2f(place.x, (min(first + 1.0, 6.0) * height + place.y) / size.y), 0.0).rgb;
+    return mix(sharper, blurrier, number - first);
+}
+
+fn reflectedSky(toward: vec3f, roughness: f32, change: f32) -> vec3f {
+    let sharpness = clamp(-2.0 * log2(roughness / 0.125), 0.0, 1.0);
+    if (sharpness >= 1.0) {
+        return sharpSky(toward, change);
+    }
+    let blurred = blurredSky(toward, roughness);
+    if (sharpness <= 0.0) {
+        return blurred;
+    }
+    return mix(blurred, sharpSky(toward, change), sharpness);
+}
+
+// How much a surface with a material reflects of what is around the scene. This is Karis's
+// approximation for GGX. The Vulkan shader does the same.
+fn amountReflected(surface: Surface) -> vec3f {
     let toViewer = max(dot(surface.normal, surface.toCamera), 0.0);
     let r = surface.roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
     let edge = min(r.x * r.x, exp2(-9.28 * toViewer)) * r.x + r.y;
-    return brightness * (surface.shine * (r.z - 1.04 * edge) + r.w + 1.04 * edge);
+    return surface.shine * (r.z - 1.04 * edge) + r.w + 1.04 * edge;
+}
+
+// What there is to reflect without a sky: a bright horizon, a sky that is
+// less bright and a dark ground. Metal would be almost black without it. The Vulkan shader does the same.
+fn surroundings(toward: vec3f, roughness: f32) -> f32 {
+    let up = toward.y;
+    let above = mix(0.95, 0.5, max(up, 0.0));
+    let blur = mix(0.04, 1.0, roughness);
+    return mix(0.15, above, smoothstep(-blur, blur, up));
 }
 
 // The light from CanvasFrame::lights. The Vulkan shader does the same.
@@ -359,14 +408,22 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let flatNormal = direction(vertex.normal);
     var normal = flatNormal;
     var material = vertex.material;
-    if ((settings.maps & 1) != 0) {
+    if ((settings.flags & 1) != 0) {
         normal = withBumps(flatNormal, vertex.worldPosition, vertex.uv);
     }
-    if ((settings.maps & 2) != 0) {
+    if ((settings.flags & 2) != 0) {
         material.x *= textureSample(roughnessMap, textureSampler, vertex.uv).g;
     }
-    if ((settings.maps & 4) != 0) {
+    if ((settings.flags & 4) != 0) {
         material.y *= textureSample(metalMap, textureSampler, vertex.uv).b;
+    }
+    // The changes from pixel to pixel are only known before the code depends on the pixel
+    let toCamera = direction(settings.cameraPosition - vertex.worldPosition);
+    let isSky = (settings.flags & 16) != 0;
+    let toward = select(reflect(-toCamera, normal), -toCamera, isSky);
+    let change = max(length(dpdx(toward)), length(dpdy(toward)));
+    if (isSky) {
+        return vec4f(sharpSky(toward, change), 1.0);
     }
     if (vertex.glows != 0.0) {
         return color;
@@ -375,7 +432,7 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     var surface: Surface;
     surface.position = vertex.worldPosition;
     surface.normal = normal;
-    surface.toCamera = direction(settings.cameraPosition - vertex.worldPosition);
+    surface.toCamera = toCamera;
     surface.color = color.rgb;
     surface.roughness = material.x;
     if (surface.roughness >= 0.0) {
@@ -392,10 +449,17 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
         direct *= lightAt(surface.position, flatNormal, toLight);
     }
     var ambient = 0.1 * surface.color;
+    var skyLight = vec3f(0.0); // the program's light doesn't change this
     if (surface.roughness >= 0.0) {
-        ambient += surroundings(surface);
+        let amount = amountReflected(surface);
+        if ((settings.flags & 8) != 0) {
+            skyLight = amount * reflectedSky(toward, surface.roughness, change);
+        }
+        else {
+            ambient += amount * surroundings(toward, surface.roughness);
+        }
     }
-    return vec4f(settings.lightColor * (ambient + direct) + otherLights(surface), color.a);
+    return vec4f(settings.lightColor * (ambient + direct) + skyLight + otherLights(surface), color.a);
 }
 
 // Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on
@@ -433,6 +497,53 @@ fn vertexMain(@builtin(vertex_index) index: u32) -> Vertex {
 fn copyMain(vertex: Vertex) -> @location(0) vec4f {
     return textureSample(image, textureSampler, vertex.uv);
 }
+
+const Pi = 3.14159265;
+const NumLookups = 64u;
+
+// Makes the blurred copies of a sky. See NumBlurredSkies in canvasbackend.h. Each pixel is what a
+// surface of that roughness reflects if it's seen from the front, with the GGX formula for materials.
+@fragment
+fn blurMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let copy = floor(position.y / 128.0);
+    let roughness = 0.125 * exp2(0.5 * copy);
+    let a2 = pow(roughness, 4.0);
+
+    // The direction of this pixel, and two others at right angles to it
+    let across = (position.x / 256.0 - 0.5) * 2.0 * Pi;
+    let down = (position.y / 128.0 - copy) * Pi;
+    let middle = vec3f(sin(down) * sin(across), cos(down), -sin(down) * cos(across));
+    let right = vec3f(cos(across), 0.0, sin(across));
+    let up = cross(right, middle);
+
+    let height = f32(textureDimensions(image).y);
+    let numCopies = f32(textureNumLevels(image));
+    var sum = vec3f(0.0);
+    var weights = 0.0;
+    for (var i = 0u; i < NumLookups; i++) {
+        // The lookups are spread evenly over the directions that matter the most
+        let part = (f32(i) + 0.5) / f32(NumLookups);
+        let around = 2.0 * Pi * f32(reverseBits(i)) / 4294967296.0;
+        let tilt = sqrt((1.0 - part) / (1.0 + (a2 - 1.0) * part)); // cosine of the tilt of a tiny mirror
+        let weight = 2.0 * tilt * tilt - 1.0; // cosine of the angle to what it reflects
+        if (weight <= 0.0) {
+            continue;
+        }
+        let sideways = 2.0 * tilt * sqrt(1.0 - tilt * tilt);
+        let toward = weight * middle + sideways * (cos(around) * right + sin(around) * up);
+
+        // Each lookup is the average of its part of the picture, which is larger where there are fewer
+        let spread = tilt * tilt * (a2 - 1.0) + 1.0;
+        let size = sqrt(4.0 * Pi * spread * spread / (a2 * f32(NumLookups))); // in radians
+        let smaller = clamp(log2(size * height / Pi) + 1.0, 0.0, numCopies - 1.0);
+        let edge = min(0.5 * exp2(ceil(smaller)) / height, 0.5);
+        let place = vec2f(0.5 + atan2(toward.x, 1e-20 - toward.z) / (2.0 * Pi),
+                          clamp(atan2(length(toward.xz), toward.y) / Pi, edge, 1.0 - edge));
+        sum += weight * textureSampleLevel(image, textureSampler, place, smaller).rgb;
+        weights += weight;
+    }
+    return vec4f(sum / weights, 1.0);
+}
 )";
 
 // Keeps floors sharp that are seen from a low angle. More than this hardly looks better.
@@ -450,7 +561,8 @@ struct alignas(256) Settings3d {
     float shadowViewSize;
     int32_t numLightViews;
     int32_t numLights;
-    int32_t maps;
+    int32_t flags;
+    float skyTurn;
     alignas(16) mat4x4 lightViews[6];
 };
 constexpr uint64_t SettingsSize = offsetof(Settings3d, lightViews) + sizeof(Settings3d::lightViews);
@@ -707,9 +819,14 @@ void WebGpuCanvasBackend::prepare3d()
     layoutDesc.entries = mapEntries;
     mapsLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
-    const WGPUBindGroupLayout layouts[] = {settingsLayout.get(), textureLayout.get(), mapsLayout.get()};
+    layoutDesc.entryCount = 2;
+    skyLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
+    WebGpuTextureView whiteView{wgpuTextureCreateView(textures.at(white).texture.get(), nullptr)};
+    noSky = createSkyBindGroup(whiteView.get(), whiteView.get()); // the shader doesn't read it
+
+    const WGPUBindGroupLayout layouts[] = {settingsLayout.get(), textureLayout.get(), mapsLayout.get(), skyLayout.get()};
     WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
-    pipelineLayoutDesc.bindGroupLayoutCount = 3;
+    pipelineLayoutDesc.bindGroupLayoutCount = 4;
     pipelineLayoutDesc.bindGroupLayouts = layouts;
     WebGpuPipelineLayout layout{wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc)};
 
@@ -778,7 +895,9 @@ void WebGpuCanvasBackend::prepare3d()
     linePipeline = createPipeline(buffers, shader.get(), layout.get(), "lineVertexMain", "lineMain", WGPUPrimitiveTopology_LineList, true, true);
     trianglePipeline = createPipeline(buffers, shader.get(), layout.get(), "vertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
     skinnedPipeline = createPipeline(skinnedBuffers, shader.get(), layout.get(), "skinnedVertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
-    createCopyPipeline();
+    WebGpuShader copyShader = createShader(CopyShaderCode);
+    copyPipeline = createCopyPipeline(copyShader.get(), "copyMain");
+    blurPipeline = createCopyPipeline(copyShader.get(), "blurMain");
     casterPipeline = createCasterPipeline(buffers, shader.get(), "shadowVertexMain");
     skinnedCasterPipeline = createCasterPipeline(skinnedBuffers, shader.get(), "skinnedShadowVertexMain");
 }
@@ -832,36 +951,36 @@ WebGpuPipeline WebGpuCanvasBackend::createCasterPipeline(std::span<const WGPUVer
     return pipeline;
 }
 
-void WebGpuCanvasBackend::createCopyPipeline()
+WebGpuPipeline WebGpuCanvasBackend::createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction)
 {
     const WGPUBindGroupLayout textures = textureLayout.get();
     WGPUPipelineLayoutDescriptor layoutDesc{};
     layoutDesc.bindGroupLayoutCount = 1;
     layoutDesc.bindGroupLayouts = &textures;
     WebGpuPipelineLayout layout{wgpuDeviceCreatePipelineLayout(context.getDevice(), &layoutDesc)};
-    WebGpuShader shader = createShader(CopyShaderCode);
 
     WGPUColorTargetState colorTarget{};
     colorTarget.format = WGPUTextureFormat_RGBA8Unorm;
     colorTarget.writeMask = WGPUColorWriteMask_All;
     WGPUFragmentState fragment{};
-    fragment.module = shader.get();
-    fragment.entryPoint = view("copyMain");
+    fragment.module = shader;
+    fragment.entryPoint = view(fragmentFunction);
     fragment.targetCount = 1;
     fragment.targets = &colorTarget;
 
     WGPURenderPipelineDescriptor descriptor{};
     descriptor.layout = layout.get();
-    descriptor.vertex.module = shader.get();
+    descriptor.vertex.module = shader;
     descriptor.vertex.entryPoint = view("vertexMain");
     descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
     descriptor.multisample.count = 1;
     descriptor.multisample.mask = 0xFFFFFFFF;
     descriptor.fragment = &fragment;
-    copyPipeline.reset(wgpuDeviceCreateRenderPipeline(context.getDevice(), &descriptor));
-    if (!copyPipeline) {
+    WebGpuPipeline pipeline{wgpuDeviceCreateRenderPipeline(context.getDevice(), &descriptor)};
+    if (!pipeline) {
         throw std::runtime_error("WebGPU: could not set up textures for 3D");
     }
+    return pipeline;
 }
 
 void WebGpuCanvasBackend::setTarget(WGPUTextureView view, uint32_t width, uint32_t height)
@@ -925,6 +1044,7 @@ void WebGpuCanvasBackend::updateTexture(TextureId id, const CanvasRect& rect, co
 {
     auto& texture = textures.at(id);
     texture.hasOldCopies = true;
+    texture.hasOldBlur = true;
     int bytesPerPixel = texture.format == TextureFormat::RGBA ? 4 : 1;
 
     WGPUTexelCopyTextureInfo destination{};
@@ -968,6 +1088,20 @@ WGPUBindGroup WebGpuCanvasBackend::bindGroupOf(const CanvasMaps& maps)
         bindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
     }
     return bindGroup.get();
+}
+
+WebGpuBindGroup WebGpuCanvasBackend::createSkyBindGroup(WGPUTextureView sky, WGPUTextureView blurred)
+{
+    WGPUBindGroupEntry entries[2]{};
+    entries[0].binding = 0;
+    entries[0].textureView = sky;
+    entries[1].binding = 1;
+    entries[1].textureView = blurred;
+    WGPUBindGroupDescriptor descriptor{};
+    descriptor.layout = skyLayout.get();
+    descriptor.entryCount = 2;
+    descriptor.entries = entries;
+    return WebGpuBindGroup{wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor)};
 }
 
 WebGpuBuffer WebGpuCanvasBackend::createBuffer(WGPUBufferUsage usage, const void* data, uint64_t numBytes)
@@ -1105,7 +1239,8 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
         s.numLights = static_cast<int32_t>(frame.lights.size());
-        s.maps = draw.maps.bits();
+        s.flags = draw.flags();
+        s.skyTurn = draw.skyTurn;
     }
 
     // The shader always has buffers for bones and lights, so without any it needs one that isn't used
@@ -1177,6 +1312,7 @@ void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& 
     wgpuRenderPassEncoderSetBindGroup(pass, 0, settingsBindGroup.get(), 1, &settingsOffset);
     wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.repeatingBindGroup.get(), 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(pass, 2, bindGroupOf(draw.maps), 0, nullptr);
+    wgpuRenderPassEncoderSetBindGroup(pass, 3, draw.sky == NoTexture ? noSky.get() : textures.at(draw.sky).skyBindGroup.get(), 0, nullptr);
     wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
 
     if (!mesh) {
@@ -1231,7 +1367,7 @@ void WebGpuCanvasBackend::drawShadowMap(WGPUCommandEncoder encoder, const Canvas
 void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, const CanvasFrame& frame)
 {
     for (auto& draw : frame.draws3d) {
-        for (TextureId id : {draw.texture, draw.maps.bumps, draw.maps.roughness, draw.maps.metal}) {
+        for (TextureId id : {draw.texture, draw.maps.bumps, draw.maps.roughness, draw.maps.metal, draw.sky}) {
             if (id != NoTexture) {
                 makeSmallerCopies(encoder, textures.at(id));
             }
@@ -1261,22 +1397,58 @@ void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, Texture&
     for (uint32_t size = 1; size < texture.numSizes; size++) {
         WebGpuTextureView to = viewSize(size);
         WebGpuBindGroup bindGroup = createTextureBindGroup(from.get(), smoothSampler.get());
-
-        WGPURenderPassColorAttachment color{};
-        color.view = to.get();
-        color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-        color.loadOp = WGPULoadOp_Clear;
-        color.storeOp = WGPUStoreOp_Store;
-        WGPURenderPassDescriptor descriptor{};
-        descriptor.colorAttachmentCount = 1;
-        descriptor.colorAttachments = &color;
-        WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder, &descriptor)};
-        wgpuRenderPassEncoderSetPipeline(pass.get(), copyPipeline.get());
-        wgpuRenderPassEncoderSetBindGroup(pass.get(), 0, bindGroup.get(), 0, nullptr);
-        wgpuRenderPassEncoderDraw(pass.get(), 3, 1, 0, 0);
-        wgpuRenderPassEncoderEnd(pass.get());
+        fillTexture(encoder, to.get(), copyPipeline.get(), bindGroup.get());
         from = std::move(to);
     }
+}
+
+void WebGpuCanvasBackend::fillTexture(WGPUCommandEncoder encoder, WGPUTextureView to, WGPURenderPipeline pipeline, WGPUBindGroup from)
+{
+    WGPURenderPassColorAttachment color{};
+    color.view = to;
+    color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+    color.loadOp = WGPULoadOp_Clear;
+    color.storeOp = WGPUStoreOp_Store;
+    WGPURenderPassDescriptor descriptor{};
+    descriptor.colorAttachmentCount = 1;
+    descriptor.colorAttachments = &color;
+    WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder, &descriptor)};
+    wgpuRenderPassEncoderSetPipeline(pass.get(), pipeline);
+    wgpuRenderPassEncoderSetBindGroup(pass.get(), 0, from, 0, nullptr);
+    wgpuRenderPassEncoderDraw(pass.get(), 3, 1, 0, 0);
+    wgpuRenderPassEncoderEnd(pass.get());
+}
+
+void WebGpuCanvasBackend::makeBlurredSkies(WGPUCommandEncoder encoder, const CanvasFrame& frame)
+{
+    for (auto& draw : frame.draws3d) {
+        if (draw.sky != NoTexture) {
+            makeBlurredSkies(encoder, textures.at(draw.sky));
+        }
+    }
+}
+
+// After the smaller copies, because these are made from them
+void WebGpuCanvasBackend::makeBlurredSkies(WGPUCommandEncoder encoder, Texture& texture)
+{
+    if (!texture.hasOldBlur) {
+        return;
+    }
+    texture.hasOldBlur = false;
+    if (!texture.blurred) {
+        WGPUTextureDescriptor descriptor{};
+        descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        descriptor.dimension = WGPUTextureDimension_2D;
+        descriptor.size = {BlurredSkyWidth, NumBlurredSkies * BlurredSkyHeight, 1};
+        descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+        descriptor.mipLevelCount = 1;
+        descriptor.sampleCount = 1;
+        texture.blurred.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
+        texture.blurredView.reset(wgpuTextureCreateView(texture.blurred.get(), nullptr));
+        WebGpuTextureView sky{wgpuTextureCreateView(texture.texture.get(), nullptr)};
+        texture.skyBindGroup = createSkyBindGroup(sky.get(), texture.blurredView.get());
+    }
+    fillTexture(encoder, texture.blurredView.get(), blurPipeline.get(), texture.repeatingBindGroup.get());
 }
 
 void WebGpuCanvasBackend::drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame)
@@ -1319,6 +1491,7 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     WebGpuCommandEncoder encoder{wgpuDeviceCreateCommandEncoder(context.getDevice(), nullptr)};
     if (has3d) {
         makeSmallerCopies(encoder.get(), frame);
+        makeBlurredSkies(encoder.get(), frame);
         if (frame.shadows.distance > 0) {
             drawShadowMap(encoder.get(), frame);
         }

@@ -139,16 +139,16 @@ bool isSame(const CameraParams& a, const CameraParams& b)
 
 } // namespace
 
-void CanvasRenderer::calcViewProjection(mat4x4& result) const
+void CanvasRenderer::calcViewProjection(mat4x4& result, const CameraParams& from) const
 {
-    const vec3 eye = {static_cast<float>(camera.camera.x), static_cast<float>(camera.camera.y), static_cast<float>(camera.camera.z)};
-    const vec3 target = {static_cast<float>(camera.target.x), static_cast<float>(camera.target.y), static_cast<float>(camera.target.z)};
-    const vec3 up = {static_cast<float>(camera.up.x), static_cast<float>(camera.up.y), static_cast<float>(camera.up.z)};
+    const vec3 eye = {static_cast<float>(from.camera.x), static_cast<float>(from.camera.y), static_cast<float>(from.camera.z)};
+    const vec3 target = {static_cast<float>(from.target.x), static_cast<float>(from.target.y), static_cast<float>(from.target.z)};
+    const vec3 up = {static_cast<float>(from.up.x), static_cast<float>(from.up.y), static_cast<float>(from.up.z)};
     mat4x4 view;
     mat4x4_look_at(view, eye, target, up);
 
     mat4x4 projection;
-    perspective(projection, camera.fov, static_cast<double>(frame.width) / frame.height, camera.near, camera.far);
+    perspective(projection, from.fov, static_cast<double>(frame.width) / frame.height, from.near, from.far);
 
     // Squeezes the picture into the viewport
     mat4x4 toViewport;
@@ -166,7 +166,7 @@ void CanvasRenderer::calcViewProjection(mat4x4& result) const
 void CanvasRenderer::updateViewProjection()
 {
     if (viewChanged) {
-        calcViewProjection(viewProjection);
+        calcViewProjection(viewProjection, camera);
         viewChanged = false;
     }
 }
@@ -357,6 +357,76 @@ void CanvasRenderer::sortCastersByView()
     shadows.casters.swap(sortedCasters);
 }
 
+// --------------------------------------------------------------------- sky
+
+void CanvasRenderer::setSky(const Image& panorama, double turnLeft)
+{
+    sky = panorama.img;
+    skyTurn = std::isfinite(turnLeft) ? std::remainder(turnLeft, 2 * std::numbers::pi) : 0;
+    sharedSettingsChanged3d();
+}
+
+void CanvasRenderer::clearSky()
+{
+    sky = nullptr;
+    sharedSettingsChanged3d();
+}
+
+void CanvasRenderer::showSky()
+{
+    CanvasRect visible = intersect(clip, viewport);
+    if (!sky || visible.width <= 0 || visible.height <= 0
+        || std::ranges::any_of(skyDraws, [&](auto& draw) { return draw.clip == visible; })) {
+        return;
+    }
+    imagesInUse.push_back(sky);
+    auto& draw = skyDraws.emplace_back();
+    draw.clip = visible;
+    draw.sky = sky->textureIndex();
+    draw.skyTurn = static_cast<float>(skyTurn);
+    draw.isSky = true;
+
+    // The sky is the same from everywhere. With the camera at 0, 0, 0, its numbers are precise.
+    CameraParams centered = camera;
+    centered.target = camera.target - camera.camera;
+    centered.camera = {0, 0, 0};
+    calcViewProjection(draw.viewProjection, centered);
+    for (auto& column : draw.viewProjection) {
+        column[2] = column[3]; // everything is as far away as possible
+    }
+
+    // One triangle that is larger than the view
+    double upward = std::tan(camera.fov / 2);
+    Vec3d up = centered.UpDir() * upward;
+    Vec3d right = centered.RightDir() * (upward * frame.width / frame.height);
+    Vec3d bottomLeft = centered.ForwardDir() - right - up;
+    draw.firstVertex = static_cast<uint32_t>(frame.vertices3d.size());
+    draw.vertexCount = 3;
+    for (auto& corner : {bottomLeft, bottomLeft + right * 4, bottomLeft + up * 4}) {
+        frame.vertices3d.push_back(Vertex3dUV{corner, Vec3d{0, 0, 0}, WHITE, Vec2f{0, 0}});
+    }
+}
+
+void CanvasRenderer::insertSkies()
+{
+    if (skyDraws.empty()) { // nothing is in front of it
+        clip = fullCanvas();
+        viewport = fullCanvas();
+        showSky();
+    }
+    if (skyDraws.empty()) {
+        return;
+    }
+    CanvasInstance instance;
+    mat4x4_identity(instance.model);
+    for (auto& draw : skyDraws) {
+        draw.firstInstance = static_cast<uint32_t>(frame.instances.size());
+        draw.instanceCount = 1;
+    }
+    frame.instances.push_back(instance);
+    frame.draws3d.insert(frame.draws3d.begin(), skyDraws.begin(), skyDraws.end());
+}
+
 // ------------------------------------------------------------------- draws
 
 CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow, const MeshBox* box)
@@ -376,6 +446,13 @@ CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow, const MeshBox* box)
     draw.cameraPosition = Vec3f{camera.camera};
     draw.lightPosition = lightPosition;
     draw.lightColor = lightColor;
+    if (sky) {
+        draw.sky = sky->textureIndex();
+        draw.skyTurn = static_cast<float>(skyTurn);
+        if (imagesInUse.empty() || imagesInUse.back() != sky) {
+            imagesInUse.push_back(sky);
+        }
+    }
     return &draw;
 }
 
@@ -418,6 +495,7 @@ void CanvasRenderer::sharedSettingsChanged3d()
 
 void CanvasRenderer::addVertices3d(std::span<const Vertex3dUV> vertices, bool isLines)
 {
+    showSky();
     bool isOpaque = std::ranges::none_of(vertices, [](auto& vertex) { return vertex.color.w < 1; });
     bool castsShadow = isOpaque && !isLines && updateShadows();
 
@@ -536,6 +614,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         throw std::logic_error("This mesh was made for a different graphics back end");
     }
     checkBones(mesh, look);
+    showSky();
     CanvasInstance instance;
     mat4x4_dup(instance.model, model);
     instance.tint = look.tint;

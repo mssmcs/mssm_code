@@ -69,6 +69,11 @@ private:
     std::vector<HiddenCaster> hiddenCasters;
     std::unordered_map<MeshId, size_t> hiddenCasterOf; // index into hiddenCasters
 
+    // The sky stays the same from frame to frame too. Null without one.
+    std::shared_ptr<ImageInternal> sky;
+    double                         skyTurn{0};
+    std::vector<CanvasDraw3d>      skyDraws; // go before everything else. They don't have an instance yet.
+
     // For lights with six views. The first two are only kept to use their memory again.
     std::vector<CanvasCaster>   sortedCasters;
     std::vector<uint8_t>        viewsOfInstances;
@@ -115,7 +120,7 @@ private:
     void sortInstances(); // puts those of each draw together
     void sharedSettingsChanged3d(); // those that all copies in a draw have in common
     void addVertices3d(std::span<const Vertex3dUV> vertices, bool isLines);
-    void calcViewProjection(mat4x4& result) const;
+    void calcViewProjection(mat4x4& result, const CameraParams& from) const;
     void updateViewProjection(); // if the camera or viewport changed
 
     // Whether any of the box could show. It can also be true for a box just outside.
@@ -127,6 +132,8 @@ private:
     bool startShadows();        // for the current camera and light. Returns false if there can't be any.
     void setLightViews(const Vec3d& center, double radius); // to see a ball
     void collectCasters();      // at the end of the frame
+    void showSky();             // if this part of the window doesn't have one yet
+    void insertSkies();         // at the end of the frame
     void sortCastersByView();
     void addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, const CanvasInstance& instance);
 
@@ -208,6 +215,8 @@ public:
     void addLight(Vec3d pos, Color color, double distance) override;
     void addSpotLight(Vec3d pos, Vec3d direction, double angle, Color color, double distance) override;
     void setShadowDistance(double distance) override;
+    void setSky(const Image& panorama, double turnLeft = 0) override;
+    void clearSky() override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
     // if the mesh and its shadow are completely out of view, unless it has bones.

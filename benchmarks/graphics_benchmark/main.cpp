@@ -209,6 +209,19 @@ int main(int argc, char** argv)
                                            .bumps = grain(Color(128, 128, 255), Color(180, 128, 240)),
                                            .roughness = grain(WHITE, GREY),
                                            .metal = grain(BLACK, WHITE)}));
+    Image sky(g, 2048, 1024, Color(120, 170, 230), true);
+    for (int y = 512; y < 1024; y++) {
+        for (int x = 0; x < 2048; x++) {
+            sky.setPixel(x, y, (x / 32 + y / 32) % 2 ? GREEN : GREY);
+        }
+    }
+    sky.updatePixels();
+    auto withSky = [&](const MeshLook& look, bool hasWall) {
+        g.setSky(sky);
+        if (hasWall) {
+            drawWall(look);
+        }
+    };
     auto addLamps = [&](int count) {
         const Color colors[] = {RED, GREEN, BLUE};
         for (int i = 0; i < count; i++) {
@@ -236,6 +249,8 @@ int main(int argc, char** argv)
         {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
         {"a wall", [&] { drawWall(); }},
         {"a wall of metal", [&] { drawWall({.roughness = 0.5, .metal = 1}); }},
+        {"a sky", [&] { withSky({}, false); }},
+        {"a wall of metal, reflecting a sky", [&] { withSky({.roughness = 0.1, .metal = 1}, true); }},
         {"a wall with a picture", [&] { paintedWall.draw(g); }},
         {"a wall with a picture and maps", [&] { bumpyWall.draw(g); }},
         {"a wall with 16 more lights", [&] { addLamps(16); drawWall(); }},
@@ -272,7 +287,7 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 46 + 21.0 * i;
+                double y = 46 + 19.5 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;
@@ -302,6 +317,7 @@ int main(int argc, char** argv)
             scene++;
             continue;
         }
+        g.clearSky();
         scenes[scene].draw();
         frame++;
     }

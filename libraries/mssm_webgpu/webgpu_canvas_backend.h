@@ -20,6 +20,12 @@ private:
         TextureFormat   format;
         uint32_t        numSizes{1};        // its own, and those of its smaller copies
         bool            hasOldCopies{true}; // whether it changed since its smaller copies were made
+
+        // Only for the picture of a sky, from when it's first drawn
+        WebGpuTexture     blurred; // see NumBlurredSkies
+        WebGpuTextureView blurredView;
+        WebGpuBindGroup   skyBindGroup;
+        bool              hasOldBlur{true};
     };
 
     struct Mesh {
@@ -64,10 +70,13 @@ private:
     Pipelines2d      pipelines2dWithDepth;
     WebGpuBindLayout settingsLayout; // 3D group 0: Settings3d, different for each draw
     WebGpuBindLayout mapsLayout;     // 3D group 2: CanvasMaps
+    WebGpuBindLayout skyLayout;      // 3D group 3: the sky and its blurred copies
+    WebGpuBindGroup  noSky;
     WebGpuPipeline   trianglePipeline;
     WebGpuPipeline   linePipeline;
     WebGpuPipeline   skinnedPipeline; // for meshes with bones
     WebGpuPipeline   copyPipeline;    // makes the smaller copies of textures
+    WebGpuPipeline   blurPipeline;    // makes the blurred copies of a sky
     WebGpuBindLayout casterLayout;    // the same as settingsLayout, without the shadow map
     WebGpuPipeline   casterPipeline;  // for what casts shadows
     WebGpuPipeline   skinnedCasterPipeline;
@@ -114,7 +123,8 @@ private:
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d);
     Pipelines2d createPipelines2d(bool hasDepth);
     void prepare3d();
-    void createCopyPipeline();
+    WebGpuPipeline createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction);
+    WebGpuBindGroup createSkyBindGroup(WGPUTextureView sky, WGPUTextureView blurred);
     void createShadowMap(uint32_t width, uint32_t height);
     WebGpuPipeline createCasterPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction);
 
@@ -125,6 +135,9 @@ private:
     void upload3d(const CanvasFrame& frame);
     void makeSmallerCopies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of textures that changed
     void makeSmallerCopies(WGPUCommandEncoder encoder, Texture& texture);
+    void makeBlurredSkies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of skies that changed
+    void makeBlurredSkies(WGPUCommandEncoder encoder, Texture& texture);
+    static void fillTexture(WGPUCommandEncoder encoder, WGPUTextureView to, WGPURenderPipeline pipeline, WGPUBindGroup from);
 
     void drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame);
     void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame);
