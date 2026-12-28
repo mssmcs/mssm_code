@@ -89,9 +89,6 @@ jobs:
           call "%VS%\VC\Auxiliary\Build\vcvars64.bat"
           for %%v in (PATH INCLUDE LIB LIBPATH) do call echo %%v=%%%%v%%>> "%GITHUB_ENV%"
 
-      # CMake 4 rejects PlatformFolders 4.2.0 (libraries/paths) without the policy
-      # setting. PlatformFolders 4.3.0 no longer needs it. The quotes stop PowerShell
-      # from splitting the argument at the dot.
       # The graphics libraries only have tests on Linux, and the other extra libraries have none,
       # but this checks that they compile. Vulkan isn't built on the Mac. Some of the others are
       # only for Windows, so only the Windows jobs build the whole list. The C flag gives
@@ -100,7 +97,6 @@ jobs:
         run: >
           cmake -S tests -B tests/build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
-          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
           "-DMSSM_EXTRA_LIBRARIES=mssm_graphics_nanovg${{ runner.os != 'macOS' && ';mssm_graphics_vulk;mssm_graphics_webgpu' || '' }}${{ runner.os == 'Windows' && env.WINDOWS_LIBRARIES || '' }}"
           -DCMAKE_C_FLAGS=${{ matrix.cflags || '-Werror=implicit-function-declaration' }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
@@ -119,7 +115,6 @@ jobs:
         run: >
           cmake -S benchmarks -B benchmarks/build/ci -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
           -DCMAKE_C_COMPILER=${{ matrix.cc }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
 

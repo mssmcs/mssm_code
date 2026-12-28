@@ -7,6 +7,10 @@ set(NAME "camera")
 
 set(COMMIT_HASH "32a9bdd3e8e3a31b12cb6573e7c6076208421651")
 
+# CMake 4 rejects this library's test programs without this. The library's latest
+# version still needs it. It only applies to this folder.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
 CPMAddPackage(
     NAME  camera
     URL  https://github.com/openpnp/openpnp-capture/archive/${COMMIT_HASH}.zip
