@@ -44,6 +44,14 @@ protected:
         ASSERT_TRUE(stbi_write_png((folder / name).string().c_str(), 3, 2, 4, pixels, 12));
     }
 
+    // CanvasRenderer needs them
+    static void copyFonts()
+    {
+        fs::path assets = fs::path(Paths::executablePath()).parent_path() / "assets";
+        fs::create_directories(assets);
+        fs::copy(SHARED_FONTS_DIR, assets / "fonts", fs::copy_options::skip_existing | fs::copy_options::recursive);
+    }
+
     static string messageOf(auto function)
     {
         try {
@@ -298,10 +306,131 @@ TEST_F(ModelFileTest, ModelIsCenteredResizedAndTurned)
     expectNear(Vec3d{last[0].pos.x, last[0].pos.y, last[0].pos.z}, {1, -0.5, 0.25});
 }
 
+// What get returns has to be the same as what load returns, even when it takes several frames
+TEST_F(ModelFileTest, StartLoadingGivesTheSameModel)
+{
+    std::vector<Color> pixels;
+    for (int i = 0; i < 1200 * 1100; i++) { // 5 MB, which is more than fits in a frame
+        pixels.emplace_back(i % 251, i % 241, i % 239);
+    }
+    ASSERT_TRUE(stbi_write_png((folder / "large.png").string().c_str(), 1200, 1100, 4, pixels.data(), 4800));
+    writePicture("wood.png");
+    write("a.mtl", "newmtl large\nmap_Kd large.png\nnewmtl plain\nKd 0 0 1\nnewmtl wood\nmap_Kd wood.png\n");
+    auto file = write("a.obj", "mtllib a.mtl\nv 10 0 0\nv 14 0 0\nv 14 2 0\nv 10 2 1\n"
+                               "usemtl large\nf 1 2 3\nusemtl plain\nf 1 3 4\nusemtl wood\nf 1 2 4\n");
+    auto animated = write("a.gltf", animatedGltf());
+
+    auto drawAll = [&](const std::vector<Model>& models) {
+        CanvasRenderer canvas{backend};
+        canvas.beginFrame(40, 30);
+        mat4x4 here;
+        mat4x4_identity(here);
+        for (const Model& model : models) {
+            model.draw(canvas, here);
+        }
+        canvas.endFrame();
+        return backend.frame;
+    };
+    auto cornersOf = [&](MeshId mesh) {
+        std::vector<Vec3d> corners;
+        if (backend.skinnedMeshes.contains(mesh)) {
+            for (const auto& vertex : backend.skinnedMeshes.at(mesh)) {
+                corners.emplace_back(vertex.corner.pos);
+            }
+        }
+        else {
+            for (const auto& vertex : backend.meshes.at(mesh).vertices) {
+                corners.emplace_back(vertex.pos);
+            }
+        }
+        return corners;
+    };
+    copyFonts(); // for the canvas
+
+    std::vector<Model> expected{Model::load(loader, file), Model::load(loader, file, 2), Model::load(loader, animated, 4, "Slide")};
+    std::vector<Loading<Model>> loadings{Model::startLoading(loader, file), Model::startLoading(loader, file, 2),
+                                         Model::startLoading(loader, animated, 4, "Slide")};
+    EXPECT_EQ(loader.numLoading(), 3);
+    int numFrames = 0;
+    while (loader.numLoading() > 0) {
+        size_t numMeshes = backend.meshes.size();
+        loader.background()->sendSome();
+        numFrames += backend.meshes.size() > numMeshes;
+    }
+    EXPECT_GE(numFrames, 2);
+
+    std::vector<Model> loaded;
+    for (const auto& loading : loadings) {
+        ASSERT_TRUE(loading.isReady());
+        loaded.push_back(loading.get());
+    }
+    for (size_t i = 0; i < loaded.size(); i++) {
+        expectNear(loaded[i].size(), expected[i].size());
+        EXPECT_EQ(loaded[i].animations(), expected[i].animations());
+
+        auto a = drawAll({expected[i]});
+        auto b = drawAll({loaded[i]});
+        ASSERT_EQ(a.draws3d.size(), i < 2 ? 3u : 1u);
+        ASSERT_EQ(b.draws3d.size(), a.draws3d.size());
+        EXPECT_EQ(b.bones, a.bones);
+        auto hasPicture = [](const CanvasDraw3d& draw) { return draw.texture != NoTexture; };
+        EXPECT_EQ(std::ranges::count_if(a.draws3d, hasPicture), i < 2 ? 2 : 1); // the plain part has none
+        for (size_t k = 0; k < a.draws3d.size(); k++) {
+            EXPECT_NE(b.draws3d[k].mesh, a.draws3d[k].mesh);
+            auto corners = cornersOf(a.draws3d[k].mesh);
+            auto others = cornersOf(b.draws3d[k].mesh);
+            ASSERT_EQ(corners.size(), i < 2 ? 3u : 6u);
+            ASSERT_EQ(others.size(), corners.size());
+            for (size_t v = 0; v < corners.size(); v++) {
+                expectNear(others[v], corners[v]);
+            }
+            ASSERT_EQ(b.draws3d[k].texture == NoTexture, a.draws3d[k].texture == NoTexture);
+            if (a.draws3d[k].texture != NoTexture) {
+                EXPECT_TRUE(backend.textures.at(b.draws3d[k].texture).pixels == backend.textures.at(a.draws3d[k].texture).pixels);
+            }
+        }
+    }
+}
+
+TEST_F(ModelFileTest, StartLoadingSendsLargeMeshesInDifferentFrames)
+{
+    write("a.mtl", "newmtl wood\nmap_Kd wood.png\nnewmtl plain\nKd 0 0 1\n");
+    writePicture("wood.png");
+    string triangles;
+    for (int i = 0; i < 30000; i++) { // 4.3 MB
+        triangles += "f 1 2 3\n";
+    }
+    auto loading = Model::startLoading(loader, write("a.obj", "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nusemtl wood\n" + triangles + "usemtl plain\n" + triangles));
+    while (backend.meshes.empty()) {
+        loader.background()->sendSome();
+    }
+    EXPECT_EQ(backend.meshes.size(), 1u);
+    EXPECT_FALSE(loading.isReady());
+    loader.background()->sendSome();
+    EXPECT_EQ(backend.meshes.size(), 2u);
+    EXPECT_TRUE(loading.isReady());
+}
+
+TEST_F(ModelFileTest, StartLoadingSaysWhatIsWrong)
+{
+    auto file = write("a.obj", "v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\n");
+    EXPECT_THROW(Model::startLoading(loader, file, 0), std::invalid_argument) << "it doesn't need the file for this";
+    EXPECT_EQ(loader.numLoading(), 0);
+
+    auto missing = Model::startLoading(loader, "robot.glb");
+    EXPECT_EQ(messageOf([&] { missing.get(); }), messageOf([&] { Model::load(loader, "robot.glb"); }));
+    EXPECT_NE(messageOf([&] { missing.get(); }).find("robot.glb"), string::npos);
+    EXPECT_THROW(Model::startLoading(loader, file, 4, "Walk").get(), std::invalid_argument);
+
+    write("bad.png", "not a picture");
+    write("a.mtl", "newmtl wood\nmap_Kd bad.png\n");
+    auto noPicture = Model::startLoading(loader, write("b.obj", "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nusemtl wood\nf 1 2 3\n"));
+    EXPECT_NE(messageOf([&] { noPicture.get(); }).find("bad.png"), string::npos);
+}
+
 TEST_F(ModelFileTest, ObjectsPlayAnimations)
 {
-    fs::create_directories(fs::path(Paths::executablePath()).parent_path() / "assets");
-    fs::copy(SHARED_FONTS_DIR, fs::path(Paths::executablePath()).parent_path() / "assets" / "fonts", fs::copy_options::skip_existing | fs::copy_options::recursive);
+    copyFonts();
     CanvasRenderer canvas{backend};
 
     auto  file = write("a.gltf", animatedGltf());

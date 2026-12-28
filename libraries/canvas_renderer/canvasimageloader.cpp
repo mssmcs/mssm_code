@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
-#include "stb_image.h"
+#include "picturefile.h"
 #include "stb_image_write.h"
 
 namespace mssm {
@@ -36,8 +38,9 @@ private:
     }
 
 public:
-    CanvasImage(CanvasBackend& backend, int width, int height, const Color* newPixels, bool cachePixels, TextureFilter filter)
-        : weakBackend{backend.weak()}
+    // Without contents, until fillRows is called for all of it
+    CanvasImage(CanvasBackend& backend, int width, int height, bool isOpaque, bool cachePixels, TextureFilter filter)
+        : weakBackend{backend.weak()}, opaque{isOpaque}
     {
         if (width <= 0 || height <= 0) {
             throw std::runtime_error("An image's width and height must be more than 0");
@@ -45,11 +48,16 @@ public:
         w = width;
         h = height;
         texture = backend.createTexture(width, height, TextureFormat::RGBA, filter);
-        upload(newPixels);
         if (cachePixels) {
-            cached.assign(newPixels, newPixels + static_cast<size_t>(width) * height);
+            cached.resize(static_cast<size_t>(width) * height);
             pixels = cached.data();
         }
+    }
+    CanvasImage(CanvasBackend& backend, int width, int height, const Color* newPixels, bool cachePixels, TextureFilter filter)
+        : CanvasImage(backend, width, height, false, cachePixels, filter)
+    {
+        upload(newPixels);
+        std::copy_n(newPixels, cached.size(), cached.begin());
     }
     ~CanvasImage() override
     {
@@ -63,25 +71,70 @@ public:
 
     uint32_t textureIndex() const override { return texture; }
     bool isOpaque() const override { return opaque; }
+
+    void fillRows(int firstRow, int numRows, const Color* newPixels) override
+    {
+        if (auto backend = weakBackend.lock()) {
+            backend->updateTexture(texture, {0, firstRow, w, numRows}, newPixels, w * static_cast<int>(sizeof(Color)));
+        }
+        if (pixels) {
+            std::copy_n(newPixels, static_cast<size_t>(w) * numRows, pixels + static_cast<size_t>(w) * firstRow);
+        }
+    }
+};
+
+class LoadingImage : public LoadingJobOf<Image>
+{
+private:
+    CanvasImageLoader&           loader;
+    Image                        image;
+    std::string                  filename;
+    bool                         cachePixels;
+    ImageStyle                   style;
+    PictureData                  picture;
+    std::optional<PictureSender> sender;
+
+    void read() override { picture = readPictureFile(filename); }
+
+    bool send(int64_t& bytesLeft) override
+    {
+        if (!sender) {
+            image.img = loader.createEmptyImg(picture.width, picture.height, picture.isOpaque, cachePixels, style);
+            sender.emplace(std::move(picture), image.img);
+        }
+        if (!sender->send(bytesLeft)) {
+            return false;
+        }
+        result.emplace(image);
+        return true;
+    }
+
+public:
+    LoadingImage(CanvasImageLoader& loader, const Image& image, std::string filename, bool cachePixels, ImageStyle style)
+        : loader{loader}, image{image}, filename{std::move(filename)}, cachePixels{cachePixels}, style{style}
+    {
+    }
 };
 
 } // namespace
 
 std::shared_ptr<ImageInternal> CanvasImageLoader::loadImg(std::string filename, bool cachePixels, ImageStyle style)
 {
-    static_assert(sizeof(Color) == 4, "stb_image gives 4 bytes per pixel");
+    PictureData picture = readPictureFile(filename);
+    auto        image = createEmptyImg(picture.width, picture.height, picture.isOpaque, cachePixels, style);
+    image->fillRows(0, picture.height, picture.pixels.get());
+    return image;
+}
 
-    int width{};
-    int height{};
-    int channelsInFile{};
-    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels{
-        stbi_load(filename.c_str(), &width, &height, &channelsInFile, 4), stbi_image_free};
-    if (!pixels) {
-        throw std::runtime_error("Could not load the image " + filename + ": " + stbi_failure_reason());
-    }
-    return std::make_shared<CanvasImage>(backend, width, height, reinterpret_cast<const Color*>(pixels.get()),
-                                         cachePixels,
+std::shared_ptr<ImageInternal> CanvasImageLoader::createEmptyImg(int width, int height, bool isOpaque, bool cachePixels, ImageStyle style)
+{
+    return std::make_shared<CanvasImage>(backend, width, height, isOpaque, cachePixels,
                                          style == ImageStyle::pixelArt ? TextureFilter::Sharp : TextureFilter::Smooth);
+}
+
+Loading<Image> CanvasImageLoader::startLoadingImg(const Image& image, std::string filename, bool cachePixels, ImageStyle style)
+{
+    return {std::make_shared<LoadingImage>(*this, image, std::move(filename), cachePixels, style), loader};
 }
 
 std::shared_ptr<ImageInternal> CanvasImageLoader::createImg(int width, int height, Color c, bool cachePixels)

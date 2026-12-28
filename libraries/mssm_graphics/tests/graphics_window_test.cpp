@@ -194,6 +194,44 @@ TEST_F(GraphicsWindowTest, ShowsImagesThatAreMadeDuringTheFrame)
     EXPECT_TRUE(shows(g, 120, 20, WHITE));
 }
 
+TEST_F(GraphicsWindowTest, KeepsDrawingWhileAnImageLoads)
+{
+    Graphics g("test", 200, 200);
+    Image(g, 1200, 1100, GREEN, true).save(file); // it's sent in two pieces
+    auto loading = Image::startLoading(g, file);
+    int  numFrames = 0;
+    while (g.numLoading() > 0) {
+        ASSERT_TRUE(g.draw());
+        g.rect({100, 0}, 40, 40, WHITE, WHITE);
+        ASSERT_LT(numFrames++, 100000);
+    }
+    ASSERT_TRUE(loading.isReady());
+    Image image = loading.get();
+    EXPECT_EQ(image.width(), 1200);
+    for (int i = 0; i < 3; i++) {
+        g.draw();
+        g.image({0, 0}, 80, 80, image);
+    }
+    g.draw();
+    EXPECT_TRUE(shows(g, 5, 5, GREEN));
+    EXPECT_TRUE(shows(g, 75, 75, GREEN));
+}
+
+TEST_F(GraphicsWindowTest, ClosesWhileImagesLoad)
+{
+    Loading<Image> loading;
+    {
+        Graphics g("test", 200, 200);
+        Image(g, 1200, 1100, GREEN, true).save(file);
+        for (int i = 0; i < 20; i++) {
+            loading = Image::startLoading(g, file);
+        }
+        g.draw();
+        g.draw();
+    }
+    EXPECT_TRUE(loading.isReady());
+}
+
 TEST_F(GraphicsWindowTest, TakesOwnershipOfPixels)
 {
     Graphics g("test", 200, 200);

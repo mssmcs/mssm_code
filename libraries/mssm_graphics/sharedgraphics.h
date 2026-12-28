@@ -50,6 +50,25 @@ public:
     {
         imageLoader->saveImg(img, filename);
     }
+
+    std::shared_ptr<BackgroundLoader> background() override { return imageLoader->background(); }
+    std::shared_ptr<ImageInternal> createEmptyImg(int width, int height, bool isOpaque, bool cachePixels, ImageStyle style) override
+    {
+        return imageLoader->createEmptyImg(width, height, isOpaque, cachePixels, style);
+    }
+    Loading<Image> startLoadingImg(const Image& image, std::string filename, bool cachePixels, ImageStyle style) override
+    {
+        return imageLoader->startLoadingImg(image, Paths::findAsset(filename), cachePixels, style);
+    }
+
+    // Shows what was drawn, and starts the next frame. Returns false when the window closes.
+    bool draw()
+    {
+        if (auto loader = background()) {
+            loader->sendSome();
+        }
+        return GraphicsBase<WINDOW, CANVAS>::draw();
+    }
 };
 
 // The same for a back end's Graphics3d, which also loads meshes

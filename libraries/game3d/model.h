@@ -4,6 +4,7 @@
 #include "canvas3d.h"
 #include "color.h"
 #include "image.h"
+#include "loading.h"
 #include "skeleton.h"
 #include "staticmesh.h"
 #include "vec3d.h"
@@ -67,8 +68,9 @@ class Model
 
     Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint);
     explicit Model(std::shared_ptr<const Parts> parts, double yaw = 0);
-    static std::shared_ptr<const Parts> loadParts(Loader3d g, const std::string& file, std::optional<double> longestSide,
-                                                  const std::string& startOf = "");
+    class LoadingFile;
+    static std::shared_ptr<LoadingFile> openFile(Loader3d g, const std::string& file, std::optional<double> longestSide = {},
+                                                 const std::string& animation = "");
     friend class Object3d; // plays the animations
 public:
     static Model box(Loader3d g, Vec3d size, const Paint& paint = WHITE); // a picture is on all six sides
@@ -104,6 +106,12 @@ public:
     //
     //     Model knight = Model::load(g, "knight.glb", 1.8, "Idle");
     static Model load(Loader3d g, const std::string& file, double longestSide, const std::string& animation);
+
+    // These load the file while the program keeps drawing, for large files and loading screens.
+    // See Loading.
+    static Loading<Model> startLoading(Loader3d g, const std::string& file);
+    static Loading<Model> startLoading(Loader3d g, const std::string& file, double longestSide);
+    static Loading<Model> startLoading(Loader3d g, const std::string& file, double longestSide, const std::string& animation);
 
     // The same model, but it faces another way when its object isn't turned. A positive yaw
     // turns it left. Files usually have a model's front toward positive z, and load turns it

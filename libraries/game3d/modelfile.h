@@ -1,30 +1,22 @@
 #ifndef MODELFILE_H
 #define MODELFILE_H
 
-#include "color.h"
 #include "modelshapes.h"
+#include "picturedata.h"
 #include "skeleton.h"
 
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace mssm {
 
-// A picture that is stored inside of a model file
-struct PictureData {
-    int                      width{0};
-    int                      height{0};
-    std::unique_ptr<Color[]> pixels;
-};
-
 // The triangles of a model that have the same picture, or none
 struct ModelPart {
     Triangles                     triangles; // empty if they're in skinned
     TriangularMesh<SkinnedVertex> skinned;   // for the skeleton to move
     std::string                   pictureFile; // empty if there is none, or if it's in picture
-    std::optional<PictureData>    picture;
+    std::optional<PictureData>    picture;     // one that's stored in the model file
 };
 
 struct ModelFile {
