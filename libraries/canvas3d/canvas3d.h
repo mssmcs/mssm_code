@@ -102,6 +102,15 @@ public:
     // light changes during a frame, only the shapes that are drawn with the first ones have shadows.
     virtual void setShadowDistance(double distance) = 0;
 
+    // Shows a picture of everything around the scene instead of the background color, and objects with
+    // a roughness or metal reflect it. The picture is twice as wide as it is high, like a map of the
+    // world. Its middle is in the direction of -z, and turnLeft turns it to the left, in radians.
+    //
+    // It stays until clearSky or another setSky. The sky is as bright as the picture, and doesn't
+    // light anything up. It belongs to the first camera that draws in each part of the window.
+    virtual void setSky(const Image& panorama, double turnLeft = 0) = 0;
+    virtual void clearSky() = 0;
+
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
     virtual std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) = 0;
@@ -182,6 +191,8 @@ public:
     void addLight(Vec3d pos, Color color, double distance) override { canvas->addLight(pos, color, distance); }
     void addSpotLight(Vec3d pos, Vec3d direction, double angle, Color color, double distance) override { canvas->addSpotLight(pos, direction, angle, color, distance); }
     void setShadowDistance(double distance) override { canvas->setShadowDistance(distance); }
+    void setSky(const Image& panorama, double turnLeft = 0) override { canvas->setSky(panorama, turnLeft); }
+    void clearSky() override { canvas->clearSky(); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
 

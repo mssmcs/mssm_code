@@ -19,8 +19,9 @@ class VulkCanvasBackend : public mssm::CanvasBackend
 {
     struct Image;
     struct Texture;
+    struct BlurredSky;
     struct ShadowMap;
-    struct MapsSet;
+    struct PictureSet;
     struct Mesh;
     struct TextureUpload;
     struct MeshUpload;
@@ -65,6 +66,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkDescriptorSetLayout> settingsLayout;
     VulkHandle<VkDescriptorPool> settingsPool;
     VulkHandle<VkDescriptorSetLayout> mapsLayout;
+    VulkHandle<VkDescriptorSetLayout> skyLayout;
     VulkHandle<VkPipelineLayout> layout3d;
     VulkHandle<VkPipeline> trianglePipeline;
     VulkHandle<VkPipeline> skinnedPipeline; // for meshes with bones
@@ -74,9 +76,13 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkPipeline> skinnedCasterPipeline;
     VulkHandle<VkSampler> shadowSampler;
     std::shared_ptr<ShadowMap> shadowMap;
+    VulkHandle<VkRenderPass> blurPass; // makes the blurred copies of a sky
+    VulkHandle<VkPipeline> blurPipeline;
 
     std::unique_ptr<TextureSets> textureSets;
     std::unique_ptr<TextureSets> setsForMaps;
+    std::unique_ptr<TextureSets> setsForSkies;
+    std::unique_ptr<PictureSet> noSky;
 
     // With 4 samples per pixel, which the GPU then turns into the target's pixels
     std::shared_ptr<Image> samples;
@@ -85,7 +91,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     std::unordered_map<mssm::TextureId, std::shared_ptr<Texture>> textures;
     mssm::TextureId nextTextureId{1};
     mssm::TextureId white{mssm::NoTexture};
-    std::map<mssm::CanvasMaps, std::shared_ptr<MapsSet>> mapsSets; // made when they are first drawn
+    std::map<mssm::CanvasMaps, std::shared_ptr<PictureSet>> mapsSets; // made when they are first drawn
 
     std::unordered_map<mssm::MeshId, std::shared_ptr<Mesh>> meshes;
     mssm::MeshId nextMeshId{1};
@@ -145,19 +151,22 @@ private:
     void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth);
     void createShadowPass();
     void createShadowSampler();
+    void createBlurPass();
     void createPipeline(VulkHandle<VkPipeline>& pipeline, const PipelineSettings& settings);
     void createPass(Pass& pass, bool hasDepth);
     void prepare3d();
 
     template <typename TVertex>
     mssm::MeshId addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices);
-    MapsSet& setOf(const mssm::CanvasMaps& maps);
+    PictureSet& setOf(const mssm::CanvasMaps& maps);
     std::byte* addUploadBytes(size_t numBytes, VkDeviceSize& firstByte);
 
     void resize(std::shared_ptr<Image>& image, VkFormat format, VkImageUsageFlags usage);
     void copyUploads(VkCommandBuffer commands, Flight& flight);
     void makeSmallerCopies(VkCommandBuffer commands, const mssm::CanvasFrame& frame); // of textures that changed
     void makeSmallerCopies(VkCommandBuffer commands, Texture& texture);
+    void makeBlurredSkies(VkCommandBuffer commands, const mssm::CanvasFrame& frame); // of skies that changed
+    void makeBlurredSkies(VkCommandBuffer commands, Texture& texture);
     void upload3d(Flight& flight, const mssm::CanvasFrame& frame);
     std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
     void drawShadowMap(Flight& flight, const mssm::CanvasFrame& frame);

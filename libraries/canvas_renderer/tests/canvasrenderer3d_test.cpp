@@ -692,6 +692,87 @@ TEST_F(CanvasRenderer3dTest, LeavesOutLightsThatReachNothingInView)
     EXPECT_EQ(backend.frame.lights.size(), 1u);
 }
 
+TEST_F(CanvasRenderer3dTest, SkyIsBehindEverythingEvenIfNothingElseIsInView)
+{
+    CanvasImageLoader images{backend};
+    Image             sky{images, 4, 2, BLUE};
+    StaticMesh        mesh{loader, triangle()};
+    mat4x4            model;
+    canvas->setSky(sky, 0.5);
+    for (float x : {0.0f, 1000.0f}) {
+        canvas->beginFrame(200, 100);
+        canvas->rect({0, 0}, 10, 10, RED, RED);
+        mat4x4_translate(model, x, 0, 0);
+        canvas->drawMesh(mesh, model);
+        canvas->line3d({0, 0, 0}, {x, 0, 0}, RED);
+        auto& draws = finish();
+        ASSERT_EQ(draws.size(), x == 0 ? 3u : 2u);
+        EXPECT_TRUE(draws[0].isSky);
+        EXPECT_EQ(draws[0].draws2dBefore, 0u);
+        EXPECT_EQ(draws[0].instanceCount, 1u);
+        EXPECT_FLOAT_EQ(draws[0].skyTurn, 0.5f);
+        for (auto& draw : draws) {
+            EXPECT_EQ(draw.sky, sky.textureIndex());
+        }
+        EXPECT_FALSE(draws[1].isSky);
+        EXPECT_FLOAT_EQ(onScreen(draws[0], 0.1f, 0.2f, -1).z, 1); // as far away as possible
+    }
+
+    canvas->beginFrame(200, 100); // without any 3D
+    ASSERT_EQ(finish().size(), 1u);
+    EXPECT_TRUE(backend.frame.draws3d[0].isSky);
+    EXPECT_EQ(backend.frame.draws3d[0].clip, (CanvasRect{0, 0, 200, 100}));
+
+    canvas->clearSky();
+    canvas->beginFrame(200, 100);
+    EXPECT_TRUE(finish().empty());
+}
+
+TEST_F(CanvasRenderer3dTest, SkyBelongsToTheFirstCameraInEachPartOfTheWindow)
+{
+    CanvasImageLoader images{backend};
+    Image             sky{images, 4, 2, BLUE};
+    canvas->setSky(sky);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->setCameraParams({5, 5, 5}, {0, 0, 0}, {0, 1, 0}, 1, 100); // such as for something in the player's hand
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->setViewport(150, 0, 50, 50); // a map in the corner
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 5u);
+    EXPECT_TRUE(draws[0].isSky && draws[1].isSky);
+    EXPECT_EQ(draws[0].clip, (CanvasRect{0, 0, 200, 100}));
+    EXPECT_EQ(draws[1].clip, (CanvasRect{150, 0, 50, 50}));
+    expectNear(onScreen(draws[0], 0, 0, -1), {100, 50, 1});
+    expectNear(onScreen(draws[1], -1, -1, -1), {175, 25, 1});
+    for (size_t i = 2; i < 5; i++) {
+        EXPECT_FALSE(draws[i].isSky);
+        EXPECT_EQ(draws[i].vertexCount, 2u);
+    }
+}
+
+TEST_F(CanvasRenderer3dTest, SkyKeepsItsImageAlive)
+{
+    CanvasImageLoader images{backend};
+    TextureId id = NoTexture;
+    {
+        Image sky{images, 4, 2, BLUE};
+        id = sky.textureIndex();
+        canvas->setSky(sky);
+    }
+    EXPECT_EQ(finish().at(0).sky, id);
+    EXPECT_TRUE(backend.textures.contains(id));
+    canvas->beginFrame(200, 100);
+    StaticMesh mesh{loader, triangle()};
+    mat4x4     model;
+    mat4x4_translate(model, 1000, 0, 0); // out of view, so only the sky needs the image
+    canvas->drawMesh(mesh, model);
+    canvas->clearSky();
+    EXPECT_TRUE(backend.textures.contains(id)); // this frame still draws it
+    canvas->endFrame();
+    EXPECT_FALSE(backend.textures.contains(id));
+}
+
 class CanvasRendererShadowTest : public CanvasRenderer3dTest
 {
 protected:

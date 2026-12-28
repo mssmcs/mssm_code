@@ -15,7 +15,8 @@ layout(set = 1, binding = 0) uniform Settings {
     float shadowViewSize; // how many of the map's pixels each view is wide and high
     int numLightViews; // 1 or 6
     int numLights; // besides the one above
-    int maps; // which ones there are, as in CanvasMaps::bits
+    int flags; // as in CanvasDraw3d::flags
+    float skyTurn; // to the left, in radians
     mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 
@@ -25,6 +26,9 @@ layout(set = 1, binding = 2) uniform sampler2DShadow shadowMap;
 layout(set = 2, binding = 0) uniform sampler2D bumps;
 layout(set = 2, binding = 1) uniform sampler2D roughnessMap;
 layout(set = 2, binding = 2) uniform sampler2D metalMap;
+
+layout(set = 3, binding = 0) uniform sampler2D sky;
+layout(set = 3, binding = 1) uniform sampler2D blurredSkies;
 
 // The same as CanvasLight in canvasbackend.h
 struct Light {
@@ -146,19 +150,65 @@ vec3 reflected(Surface surface, vec3 toLight) {
     return 0.7 * facing * (surface.color + highlight * visible * fresnel);
 }
 
-// What a surface with a material reflects from around the scene: a bright horizon, a sky that is
-// less bright and a dark ground. Metal would be almost black without it. The WebGPU shader does the same.
-vec3 surroundings(Surface surface) {
-    float up = reflect(-surface.toCamera, surface.normal).y;
-    float sky = mix(0.95, 0.5, max(up, 0.0));
-    float blur = mix(0.04, 1.0, surface.roughness);
-    float brightness = mix(0.15, sky, smoothstep(-blur, blur, up));
+const float Pi = 3.14159265;
 
-    // How much of it is reflected in this direction. This is Karis's approximation for GGX.
+// Where the sky's picture has a direction. The WebGPU shader does the same for all of the sky.
+vec2 placeInSky(vec3 toward) {
+    float across = atan(toward.x, 1e-20 - toward.z); // never of 0 and 0
+    return vec2(0.5 + (across + settings.skyTurn) / (2.0 * Pi), atan(length(toward.xz), toward.y) / Pi);
+}
+
+// change: how far the direction turns from one pixel of the screen to the next, in radians
+vec3 sharpSky(vec3 toward, float change) {
+    float height = float(textureSize(sky, 0).y);
+    float copy = clamp(log2(max(change, 1e-9) * height / Pi), 0.0, float(textureQueryLevels(sky) - 1));
+    vec2 place = placeInSky(toward);
+    float edge = min(0.5 * exp2(ceil(copy)) / height, 0.5); // the picture only repeats to the sides
+    place.y = clamp(place.y, edge, 1.0 - edge);
+    return textureLod(sky, place, copy).rgb;
+}
+
+// See NumBlurredSkies in canvasbackend.h
+vec3 blurredSky(vec3 toward, float roughness) {
+    vec2 size = vec2(textureSize(blurredSkies, 0));
+    float height = size.y / 7.0; // of each
+    vec2 place = placeInSky(toward);
+    place.y = clamp(place.y * height, 0.5, height - 0.5);
+    float number = clamp(2.0 * log2(roughness / 0.125), 0.0, 6.0);
+    float first = floor(number);
+    vec3 sharper = textureLod(blurredSkies, vec2(place.x, (first * height + place.y) / size.y), 0.0).rgb;
+    vec3 blurrier = textureLod(blurredSkies, vec2(place.x, (min(first + 1.0, 6.0) * height + place.y) / size.y), 0.0).rgb;
+    return mix(sharper, blurrier, number - first);
+}
+
+vec3 reflectedSky(vec3 toward, float roughness, float change) {
+    float sharpness = clamp(-2.0 * log2(roughness / 0.125), 0.0, 1.0);
+    if (sharpness >= 1.0) {
+        return sharpSky(toward, change);
+    }
+    vec3 blurred = blurredSky(toward, roughness);
+    if (sharpness <= 0.0) {
+        return blurred;
+    }
+    return mix(blurred, sharpSky(toward, change), sharpness);
+}
+
+// How much a surface with a material reflects of what is around the scene. This is Karis's
+// approximation for GGX. The WebGPU shader does the same.
+vec3 amountReflected(Surface surface) {
     float toViewer = max(dot(surface.normal, surface.toCamera), 0.0);
     vec4 r = surface.roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     float edge = min(r.x * r.x, exp2(-9.28 * toViewer)) * r.x + r.y;
-    return brightness * (surface.shine * (r.z - 1.04 * edge) + r.w + 1.04 * edge);
+    return surface.shine * (r.z - 1.04 * edge) + r.w + 1.04 * edge;
+}
+
+// What there is to reflect without a sky: a bright horizon, a sky that is
+// less bright and a dark ground. Metal would be almost black without it. The WebGPU shader does the same.
+float surroundings(vec3 toward, float roughness) {
+    float up = toward.y;
+    float above = mix(0.95, 0.5, max(up, 0.0));
+    float blur = mix(0.04, 1.0, roughness);
+    return mix(0.15, above, smoothstep(-blur, blur, up));
 }
 
 // The light from CanvasFrame::lights. The WebGPU shader does the same.
@@ -201,14 +251,23 @@ void main() {
     vec3 normal = flatNormal;
     float roughness = material.x;
     float metal = material.y;
-    if ((settings.maps & 1) != 0) {
+    if ((settings.flags & 1) != 0) {
         normal = withBumps(flatNormal, worldPosition, fragUv);
     }
-    if ((settings.maps & 2) != 0) {
+    if ((settings.flags & 2) != 0) {
         roughness *= texture(roughnessMap, fragUv).g;
     }
-    if ((settings.maps & 4) != 0) {
+    if ((settings.flags & 4) != 0) {
         metal *= texture(metalMap, fragUv).b;
+    }
+    // The changes from pixel to pixel are only known before the code depends on the pixel
+    vec3 toCamera = direction(settings.cameraPosition - worldPosition);
+    bool isSky = (settings.flags & 16) != 0;
+    vec3 toward = isSky ? -toCamera : reflect(-toCamera, normal);
+    float change = max(length(dFdx(toward)), length(dFdy(toward)));
+    if (isSky) {
+        outColor = vec4(sharpSky(toward, change), 1.0);
+        return;
     }
     if (glows != 0.0) {
         outColor = color;
@@ -218,7 +277,7 @@ void main() {
     Surface surface;
     surface.position = worldPosition;
     surface.normal = normal;
-    surface.toCamera = direction(settings.cameraPosition - worldPosition);
+    surface.toCamera = toCamera;
     surface.color = color.rgb;
     surface.shine = vec3(0.0);
     surface.roughness = roughness;
@@ -235,8 +294,15 @@ void main() {
         direct *= lightAt(surface.position, flatNormal, toLight);
     }
     vec3 ambient = 0.1 * surface.color;
+    vec3 skyLight = vec3(0.0); // the program's light doesn't change this
     if (surface.roughness >= 0.0) {
-        ambient += surroundings(surface);
+        vec3 amount = amountReflected(surface);
+        if ((settings.flags & 8) != 0) {
+            skyLight = amount * reflectedSky(toward, surface.roughness, change);
+        }
+        else {
+            ambient += amount * surroundings(toward, surface.roughness);
+        }
     }
-    outColor = vec4(settings.lightColor * (ambient + direct) + otherLights(surface), color.a);
+    outColor = vec4(settings.lightColor * (ambient + direct) + skyLight + otherLights(surface), color.a);
 }

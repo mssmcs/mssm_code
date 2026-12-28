@@ -5,6 +5,7 @@
 #include <memory>
 #include <random>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -833,6 +834,247 @@ TEST_F(CanvasBackend3dTest, EllipsesGoOnTopOfEarlierAndUnderLater3d)
 }
 
 // ----------------------------------------------------------------- shadows
+
+// Its sky has a color for each direction: red to the right, green up and blue to the back
+class CanvasBackendSkyTest : public CanvasBackend3dTest
+{
+protected:
+    std::unique_ptr<CanvasImageLoader> images;
+    std::unique_ptr<CanvasMeshLoader> loader;
+    std::unique_ptr<Image> sky;
+
+    void SetUp() override
+    {
+        CanvasBackend3dTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        images = std::make_unique<CanvasImageLoader>(backend());
+        loader = std::make_unique<CanvasMeshLoader>(backend());
+        sky = std::make_unique<Image>(*images, 512, 256, BLACK, true);
+        fillSky([](Vec3d toward) { return toward; });
+    }
+
+    void fillSky(const std::function<Vec3d(Vec3d)>& colorOf)
+    {
+        for (int y = 0; y < 256; y++) {
+            for (int x = 0; x < 512; x++) {
+                double across = ((x + 0.5) / 512 - 0.5) * 2 * M_PI;
+                double down = (y + 0.5) / 256 * M_PI;
+                sky->setPixel(x, y, toColor(colorOf({std::sin(down) * std::sin(across), std::cos(down), -std::sin(down) * std::cos(across)})));
+            }
+        }
+        sky->updatePixels();
+    }
+
+    static Color toColor(Vec3d v)
+    {
+        auto part = [](double value) { return static_cast<int>(std::lround(127.5 + 127.5 * value)); };
+        return {part(v.x), part(v.y), part(v.z)};
+    }
+
+    static void expectNear(Color actual, Vec3d expected, double tolerance, const std::string& what)
+    {
+        EXPECT_NEAR(actual.r, 127.5 + 127.5 * expected.x, tolerance) << what;
+        EXPECT_NEAR(actual.g, 127.5 + 127.5 * expected.y, tolerance) << what;
+        EXPECT_NEAR(actual.b, 127.5 + 127.5 * expected.z, tolerance) << what;
+    }
+
+    // Where the camera of setCamera looks at a pixel
+    static Vec3d towardPixel(int x, int y) { return Vec3d{x + 0.5 - 50, 30 - y - 0.5, -10}.unit(); }
+
+    // What a metal square with this roughness has in the middle, where it reflects what is behind the camera
+    Color reflectedAt(int x, int y, double roughness)
+    {
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams({0, 0, 1000}, BLACK);
+        StaticMesh mesh{*loader, square(-50, -30, 100, 0, WHITE)};
+        canvas->drawMesh(mesh, model, {.roughness = roughness, .metal = 1});
+        finish();
+        return at(x, y);
+    }
+};
+
+TEST_F(CanvasBackendSkyTest, IsInTheRightDirectionBehindEverything)
+{
+    canvas->setBackground(YELLOW);
+    canvas->rect({0, 0}, 10, 60, TRANSPARENT, BLACK);
+    canvas->setSky(*sky);
+    drawSquare(-10, -10, 20, -80, BLACK); // almost as far as the camera sees
+    canvas->rect({90, 0}, 10, 60, TRANSPARENT, BLACK);
+    finish();
+    EXPECT_EQ(at(50, 30), BLACK);
+    EXPECT_EQ(at(5, 30), BLACK);
+    EXPECT_EQ(at(95, 30), BLACK);
+    for (int y = 0; y < 60; y += 7) {
+        for (int x = 11; x < 90; x += 6) {
+            if (std::abs(x - 50) > 3 || std::abs(y - 30) > 3) {
+                expectNear(at(x, y), towardPixel(x, y), 3, std::to_string(x) + ", " + std::to_string(y));
+            }
+        }
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, TurnsToTheLeftAndHasNoSeam)
+{
+    for (double turn : {0.0, 0.5, M_PI, -M_PI / 2, 20.0}) {
+        canvas->beginFrame(100, 60);
+        canvas->setSky(*sky, turn);
+        finish();
+        for (int x = 0; x < 100; x += 3) {
+            Vec3d toward = towardPixel(x, 20);
+            // The picture's direction, before the sky was turned
+            Vec3d before{toward.x * std::cos(turn) - toward.z * std::sin(turn), toward.y, toward.x * std::sin(turn) + toward.z * std::cos(turn)};
+            expectNear(at(x, 20), before, 3, std::to_string(x) + " turned by " + std::to_string(turn));
+        }
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, CameraCanLookAnywhereFromAnywhere)
+{
+    for (Vec3d toward : {Vec3d{0, 1, 0.001}, Vec3d{0, -1, 0.001}, Vec3d{1, 0, 0}, Vec3d{0, 0, 1}, Vec3d{-3, 2, 1}}) {
+        canvas->beginFrame(100, 60);
+        Vec3d eye{50000, 300, -20000};
+        canvas->setCameraParams(eye, eye + toward, {0, 1, 0}, 1, 100);
+        canvas->setSky(*sky);
+        finish();
+        // Half a pixel to the right and down, which is 0.07, and the average of what the pixel shows
+        expectNear(at(50, 30), toward.unit(), 12, "toward " + std::to_string(toward.x) + " " + std::to_string(toward.y) + " " + std::to_string(toward.z));
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, TopAndBottomDontMix)
+{
+    fillSky([](Vec3d toward) { return toward.y > 0 ? Vec3d{1, 1, 1} : Vec3d{-1, -1, -1}; });
+    canvas->setSky(*sky);
+    for (double up : {1.0, -1.0}) {
+        canvas->beginFrame(100, 60);
+        canvas->setCameraParams({0, 0, 0}, {0, up, 0}, {0, 0, 1}, 1, 100);
+        finish(4);
+        for (int x = 190; x < 210; x++) {
+            for (int y = 110; y < 130; y++) {
+                EXPECT_EQ(at(x, y), up > 0 ? WHITE : BLACK) << up << " at " << x << " " << y;
+            }
+        }
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, PolishedMetalReflectsIt)
+{
+    canvas->setSky(*sky);
+    reflectedAt(50, 30, 0);
+    for (int y = 5; y < 60; y += 10) {
+        for (int x = 5; x < 100; x += 10) {
+            Vec3d toward = towardPixel(x, y);
+            double amount = 1 - 0.55 * 0.08; // of the formula for something white
+            Color expected = toColor({toward.x, toward.y, -toward.z});
+            EXPECT_NEAR(at(x, y).r, amount * expected.r, 3) << x << " " << y;
+            EXPECT_NEAR(at(x, y).g, amount * expected.g, 3) << x << " " << y;
+            EXPECT_NEAR(at(x, y).b, amount * expected.b, 3) << x << " " << y;
+        }
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, RoughMetalReflectsAnAverage)
+{
+    // Half of the directions are white, to the right of a line behind the camera
+    fillSky([](Vec3d toward) { return toward.x > 0 ? Vec3d{1, 1, 1} : Vec3d{-1, -1, -1}; });
+    canvas->setSky(*sky);
+
+    // How much of what a surface with this roughness reflects is less than an angle to the side
+    auto brightness = [](double roughness, double angle) {
+        double a2 = std::pow(roughness, 4);
+        double sum = 0;
+        double white = 0;
+        for (int i = 0; i < 400; i++) {
+            double tilt = (i + 0.5) / 400 * M_PI / 4; // of a tiny mirror
+            double c = std::cos(tilt);
+            double spread = c * c * (a2 - 1) + 1;
+            double weight = std::cos(2 * tilt) * a2 / (spread * spread) * c * std::sin(tilt);
+            for (int j = 0; j < 100; j++) {
+                double around = (j + 0.5) / 100 * 2 * M_PI;
+                double x = std::cos(2 * tilt) * std::sin(angle) + std::sin(2 * tilt) * std::cos(around) * std::cos(angle);
+                sum += weight;
+                white += x > 0 ? weight : 0;
+            }
+        }
+        return white / sum;
+    };
+    for (double roughness : {0.125, 0.25, 0.4, 0.5, 0.7, 1.0}) {
+        double full = reflectedAt(99, 30, roughness).r / brightness(roughness, std::atan(4.95));
+        for (int x : {50, 51, 52, 54, 57}) {
+            double angle = std::atan((x + 0.5 - 50) / 10);
+            EXPECT_NEAR(at(x, 30).r / full, brightness(roughness, angle), 0.05) << roughness << " at " << x;
+            EXPECT_NEAR(at(99 - x, 30).r / full, brightness(roughness, -angle), 0.05) << roughness << " at " << 99 - x;
+        }
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, ReflectionIsAsBrightAsThePicture)
+{
+    fillSky([](Vec3d) { return Vec3d{0.6, 0.2, -0.2}; }); // 204, 153, 102
+    canvas->setSky(*sky);
+    for (double roughness : {0.0, 0.1, 0.3, 1.0}) { // the light is black
+        Color color = reflectedAt(50, 30, roughness);
+        double amount = 1 - 0.55 * std::max(roughness, 0.08); // of the formula, when seen from the front
+        EXPECT_NEAR(color.r, 204 * amount, 2) << roughness;
+        EXPECT_NEAR(color.g, 153 * amount, 2) << roughness;
+        EXPECT_NEAR(color.b, 102 * amount, 2) << roughness;
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, ChangesWithItsImageAndCanBeRemoved)
+{
+    canvas->setSky(*sky);
+    reflectedAt(50, 30, 0.5);
+    fillSky([](Vec3d) { return Vec3d{1, -1, -1}; });
+    Color red = reflectedAt(50, 30, 0.5);
+    EXPECT_GT(red.r, 150);
+    EXPECT_EQ(red.g, 0);
+
+    Image blue(*images, 2, 1, BLUE);
+    canvas->setSky(blue);
+    EXPECT_EQ(reflectedAt(50, 30, 0.5).r, 0);
+    EXPECT_GT(at(50, 30).b, 150);
+
+    canvas->clearSky();
+    EXPECT_EQ(reflectedAt(50, 30, 0.5), BLACK); // the light is black, and so is the made-up sky
+}
+
+TEST_F(CanvasBackendSkyTest, OnlyMaterialsReflectIt)
+{
+    StaticMesh mesh{*loader, square(-50, -30, 100, 0, Color(128, 128, 128))};
+    auto draw = [&](bool hasSky, bool glows) {
+        canvas->beginFrame(100, 60);
+        if (hasSky) {
+            canvas->setSky(*sky);
+        }
+        else {
+            canvas->clearSky();
+        }
+        canvas->drawMesh(mesh, model, {.glows = glows});
+        finish();
+        return pixels;
+    };
+    for (bool glows : {false, true}) {
+        auto without = draw(false, glows);
+        EXPECT_TRUE(draw(true, glows) == without) << glows;
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, EachPartOfTheWindowHasItsOwn)
+{
+    canvas->setSky(*sky);
+    canvas->setViewport(0, 0, 50, 60);
+    drawSquare(0, 0, 1, 0, BLACK);
+    canvas->setViewport(50, 0, 50, 60);
+    canvas->setCameraParams({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, 1, 100);
+    drawSquare(0, 0, 1, -50, BLACK);
+    finish();
+    // The picture is squeezed to half of its width
+    expectNear(at(24, 32), Vec3d{-1, -2.5, -10}.unit(), 4, "left");
+    expectNear(at(75, 32), Vec3d{10, -2.5, 1}.unit(), 4, "right");
+}
 
 // The light comes from the left. It moves the shadow of a small square in front of a wall to the
 // right, where it's from 5 to 15 right of the middle and from 5 below it to 5 above.

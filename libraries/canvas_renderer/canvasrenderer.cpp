@@ -113,6 +113,7 @@ void CanvasRenderer::beginFrame(int width, int height)
     drawsCast.clear();
     drawBoxes.clear();
     frame.lights.clear();
+    skyDraws.clear();
     frame.shadows.distance = 0;
     frame.shadows.casters.clear();
     hiddenCasters.clear();
@@ -133,6 +134,7 @@ void CanvasRenderer::endFrame()
     sortInstances();
     collectCasters();
     removeHiddenLights();
+    insertSkies();
     backend.draw(frame);
     imagesInUse.clear();
     meshesInUse.clear();
