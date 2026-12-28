@@ -119,6 +119,12 @@ uint8_t viewsWith(const MeshBox& box, const mat4x4& model, const Vec3f& light)
     return static_cast<uint8_t>(views);
 }
 
+// 0 for NaN
+float zeroToOne(double value)
+{
+    return value > 0 ? static_cast<float>(std::min(value, 1.0)) : 0.0f;
+}
+
 bool isSame(const Vec3d& a, const Vec3d& b)
 {
     return a.x == b.x && a.y == b.y && a.z == b.z;
@@ -533,6 +539,10 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     mat4x4_dup(instance.model, model);
     instance.tint = look.tint;
     instance.glows = look.glows ? 1.0f : 0.0f;
+    if (look.roughness || look.metal) {
+        instance.roughness = zeroToOne(look.roughness.value_or(0.5));
+        instance.metal = zeroToOne(look.metal.value_or(0));
+    }
 
     bool isOpaque = look.tint.a == 255 && canvasMesh->isOpaque();
     bool castsShadow = isOpaque && !look.glows && updateShadows();

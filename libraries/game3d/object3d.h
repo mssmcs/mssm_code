@@ -6,6 +6,7 @@
 #include "rotation.h"
 #include "shapes3d.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,11 @@ public:
     Color    tint{WHITE};  // the model's colors are multiplied by this
     double   hitScale{1};  // less than 1 makes box and sphere smaller, but then it sinks into the ground a bit
     bool     glows{false}; // true shows its full color without any light, for a lamp or the sun
+
+    // What it's made of. Without either of them, it's as its file says, or a bit glossy.
+    std::optional<double> roughness; // from 0 for a mirror to 1 for something dull. Polished wood is about 0.3.
+    std::optional<double> metal;     // 1 for metal, and 0 for everything else. Metal reflects the sky.
+
     double   animationSpeed{1}; // 2 plays animations twice as fast, 0 stops them, and -1 plays them backward
 
     explicit Object3d(const Model& model, Vec3d pos = {0, 0, 0});

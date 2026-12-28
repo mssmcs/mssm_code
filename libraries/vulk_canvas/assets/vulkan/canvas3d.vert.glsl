@@ -25,12 +25,14 @@ layout(location = 3) in vec4 color;
 layout(location = 6) in mat4 instanceModel;
 layout(location = 10) in vec4 tint;
 layout(location = 11) in float instanceGlows; // 1 if light does not change the color
+layout(location = 13) in vec2 instanceMaterial; // roughness and metal
 
 layout(location = 0) out vec3 worldPosition;
 layout(location = 1) out vec3 worldNormal;
 layout(location = 2) out vec2 fragUv;
 layout(location = 3) out vec4 fragColor;
 layout(location = 4) flat out float glows;
+layout(location = 5) flat out vec2 material;
 
 // Returns zero for a vector with no direction, instead of dividing by zero
 vec3 direction(vec3 v) {
@@ -57,4 +59,5 @@ void main() {
     fragUv = uv;
     fragColor = color * tint;
     glows = instanceGlows;
+    material = instanceMaterial;
 }

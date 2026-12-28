@@ -133,6 +133,7 @@ struct Vertex {
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
     @location(4) @interpolate(flat) glows: f32, // 1 if light doesn't change the color
+    @location(5) @interpolate(flat) material: vec2f, // roughness and metal, as in CanvasInstance
 }
 
 // Returns zero for a vector with no direction, instead of dividing by zero
@@ -156,6 +157,7 @@ struct Instance {
     @location(10) tint: vec4f,
     @location(11) glows: f32,
     @location(12) firstBone: u32, // of a mesh with bones
+    @location(13) material: vec2f, // roughness and metal
 }
 
 fn modelMatrix(instance: Instance) -> mat4x4f {
@@ -174,7 +176,7 @@ fn transform(input: VertexInput, instance: Instance, model: mat4x4f) -> Vertex {
     let mirrored = dot(x, cross(y, z)) < 0.0;
     let worldNormal = direction(normalMatrix * input.normal) * select(1.0, -1.0, mirrored);
 
-    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, input.color * instance.tint, instance.glows);
+    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, input.color * instance.tint, instance.glows, instance.material);
 }
 
 @vertex
@@ -263,29 +265,69 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
     return mix(1.0, sum / 9.0, strength);
 }
 
-// How bright a light makes a surface, if nothing is between them. The Vulkan shader does the same.
-fn brightness(normal: vec3f, toLight: vec3f, toCamera: vec3f) -> f32 {
-    let facing = dot(normal, toLight);
+// What a point of a surface does with light
+struct Surface {
+    position: vec3f,
+    normal: vec3f,
+    toCamera: vec3f,
+    color: vec3f,   // of the light that it scatters
+    shine: vec3f,   // how much it reflects when it's seen from the front
+    roughness: f32, // negative without a material
+}
+
+// How much of a light the surface sends to the camera, if nothing is between them. The Vulkan
+// shader does the same.
+fn reflected(surface: Surface, toLight: vec3f) -> vec3f {
+    let facing = dot(surface.normal, toLight);
     if (facing <= 0.0) {
-        return 0.0;
+        return vec3f(0.0);
     }
-    let shine = pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0);
-    return 0.7 * facing + shine;
+    if (surface.roughness < 0.0) {
+        let shine = pow(max(dot(surface.toCamera, reflect(-toLight, surface.normal)), 0.0), 32.0);
+        return surface.color * (0.7 * facing + shine);
+    }
+
+    // The usual formulas for materials: GGX, with Smith's shadowing and Schlick's Fresnel
+    let halfway = direction(toLight + surface.toCamera);
+    let toViewer = max(dot(surface.normal, surface.toCamera), 0.001);
+    let tilt = max(dot(surface.normal, halfway), 0.0);
+    let a = surface.roughness * surface.roughness;
+    let a2 = a * a;
+    let spread = tilt * tilt * (a2 - 1.0) + 1.0;
+    let highlight = a2 / (spread * spread); // times pi
+    let visible = 0.5 / (facing * sqrt(toViewer * toViewer * (1.0 - a2) + a2) + toViewer * sqrt(facing * facing * (1.0 - a2) + a2));
+    let fresnel = surface.shine + (1.0 - surface.shine) * pow(1.0 - max(dot(surface.toCamera, halfway), 0.0), 5.0);
+    return 0.7 * facing * (surface.color + highlight * visible * fresnel);
+}
+
+// What a surface with a material reflects from around the scene: a bright horizon, a sky that is
+// less bright and a dark ground. Metal would be almost black without it. The Vulkan shader does the same.
+fn surroundings(surface: Surface) -> vec3f {
+    let up = reflect(-surface.toCamera, surface.normal).y;
+    let sky = mix(0.95, 0.5, max(up, 0.0));
+    let blur = mix(0.04, 1.0, surface.roughness);
+    let brightness = mix(0.15, sky, smoothstep(-blur, blur, up));
+
+    // How much of it is reflected in this direction. This is Karis's approximation for GGX.
+    let toViewer = max(dot(surface.normal, surface.toCamera), 0.0);
+    let r = surface.roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
+    let edge = min(r.x * r.x, exp2(-9.28 * toViewer)) * r.x + r.y;
+    return brightness * (surface.shine * (r.z - 1.04 * edge) + r.w + 1.04 * edge);
 }
 
 // The light from CanvasFrame::lights. The Vulkan shader does the same.
-fn otherLights(position: vec3f, normal: vec3f, toCamera: vec3f) -> vec3f {
+fn otherLights(surface: Surface) -> vec3f {
     var sum = vec3f(0.0);
     for (var i = 0; i < settings.numLights; i++) {
         let light = lights[i];
-        let path = (light.position - position) / light.distance;
+        let path = (light.position - surface.position) / light.distance;
         let fade = 1.0 - dot(path, path);
         if (fade <= 0.0) {
             continue; // too far away
         }
         let toLight = direction(path);
         let cone = smoothstep(light.cosOuter, light.cosInner, dot(-toLight, light.direction));
-        sum += light.color * (fade * fade * cone * brightness(normal, toLight, toCamera));
+        sum += light.color * (fade * fade * cone) * reflected(surface, toLight);
     }
     return sum;
 }
@@ -293,21 +335,34 @@ fn otherLights(position: vec3f, normal: vec3f, toCamera: vec3f) -> vec3f {
 @fragment
 fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
-    let normal = direction(vertex.normal);
-    let toLight = direction(settings.lightPosition - vertex.worldPosition);
-    let toCamera = direction(settings.cameraPosition - vertex.worldPosition);
+    if (vertex.glows != 0.0) {
+        return color;
+    }
+
+    var surface: Surface;
+    surface.position = vertex.worldPosition;
+    surface.normal = direction(vertex.normal);
+    surface.toCamera = direction(settings.cameraPosition - vertex.worldPosition);
+    surface.color = color.rgb;
+    surface.roughness = vertex.material.x;
+    if (surface.roughness >= 0.0) {
+        let metal = vertex.material.y;
+        surface.roughness = max(surface.roughness, 0.08); // otherwise the reflection of a light is too small to see
+        surface.color = color.rgb * (1.0 - metal);
+        surface.shine = mix(vec3f(0.04), color.rgb, metal);
+    }
 
     // The Vulkan shaders do the same, so a program looks the same with both
-    let ambient = 0.1;
-    var light = vec3f(1.0);
-    if (vertex.glows == 0.0) {
-        var direct = brightness(normal, toLight, toCamera);
-        if (direct > 0.0) {
-            direct *= lightAt(vertex.worldPosition, normal, toLight);
-        }
-        light = settings.lightColor * (ambient + direct) + otherLights(vertex.worldPosition, normal, toCamera);
+    let toLight = direction(settings.lightPosition - surface.position);
+    var direct = reflected(surface, toLight);
+    if (any(direct > vec3f(0.0))) {
+        direct *= lightAt(surface.position, surface.normal, toLight);
     }
-    return vec4f(color.rgb * light, color.a);
+    var ambient = 0.1 * surface.color;
+    if (surface.roughness >= 0.0) {
+        ambient += surroundings(surface);
+    }
+    return vec4f(settings.lightColor * (ambient + direct) + otherLights(surface), color.a);
 }
 
 // Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on
@@ -646,7 +701,7 @@ void WebGpuCanvasBackend::prepare3d()
     skinnedVertices.arrayStride = sizeof(SkinnedVertex);
     skinnedVertices.attributeCount = 6;
 
-    WGPUVertexAttribute instanceAttributes[7]{};
+    WGPUVertexAttribute instanceAttributes[8]{};
     for (uint32_t column = 0; column < 4; column++) {
         instanceAttributes[column].format = WGPUVertexFormat_Float32x4;
         instanceAttributes[column].offset = offsetof(CanvasInstance, model) + column * sizeof(vec4);
@@ -661,11 +716,15 @@ void WebGpuCanvasBackend::prepare3d()
     instanceAttributes[6].format = WGPUVertexFormat_Uint32;
     instanceAttributes[6].offset = offsetof(CanvasInstance, firstBone);
     instanceAttributes[6].shaderLocation = 12;
+    static_assert(offsetof(CanvasInstance, metal) == offsetof(CanvasInstance, roughness) + sizeof(float));
+    instanceAttributes[7].format = WGPUVertexFormat_Float32x2;
+    instanceAttributes[7].offset = offsetof(CanvasInstance, roughness);
+    instanceAttributes[7].shaderLocation = 13;
 
     WGPUVertexBufferLayout instances{};
     instances.stepMode = WGPUVertexStepMode_Instance;
     instances.arrayStride = sizeof(CanvasInstance);
-    instances.attributeCount = 7;
+    instances.attributeCount = 8;
     instances.attributes = instanceAttributes;
 
     const WGPUVertexBufferLayout buffers[] = {vertices, instances};
