@@ -235,6 +235,91 @@ TEST_F(CanvasBackend3dTest, LightDependsOnAngleAndHasAColor)
     EXPECT_NEAR(at(52, 28).r, 255 * (0.1 + 0.7 * std::sqrt(0.5) + std::pow(cosToCamera, 32)), 2);
 }
 
+TEST_F(CanvasBackend3dTest, AddedLightsFadeAndAddUp)
+{
+    // The main light only makes it a little red. The square and the light are to the side, so the
+    // camera doesn't see the light's shine.
+    canvas->setLightParams({0, 0, -100}, Color(100, 0, 0));
+    drawSquare(-40, -10, 20, 0, WHITE);
+    canvas->line3d({-45, 4.95, 1}, {-15, 4.95, 1}, Color(0, 50, 0));
+    canvas->addLight({-29.5, -0.5, 5}, Color(0, 255, 0), 10); // these also shine on what is already there
+    canvas->addLight({-29.5, -0.5, 5}, Color(0, 0, 255), 6);
+    canvas->addLight({-29.5, -0.5, 5}, Color(0, 0, 51), 10);
+    canvas->addLight({-29.5, -0.5, -1}, WHITE, 10); // behind the square
+    finish();
+
+    // The one at 6 away has faded much more
+    auto brightness = [](double side, double distance) {
+        double length = std::hypot(side, 5);
+        double fade = std::max(0.0, 1 - length * length / (distance * distance));
+        Vec3d  toLight = Vec3d{side, 0, 5}.unit();
+        Vec3d  toCamera = Vec3d{29.5 + side, 0.5, 10}.unit();
+        Vec3d  reflected{-toLight.x, 0, toLight.z};
+        double shine = std::pow(std::max(0.0, toCamera.x * reflected.x + toCamera.z * reflected.z), 32);
+        return 255 * fade * fade * (0.7 * toLight.z + shine);
+    };
+    for (int side : {0, 2, 4, 6}) {
+        Color color = at(20 + side, 30);
+        EXPECT_NEAR(color.r, 10, 1);
+        EXPECT_NEAR(color.g, brightness(-side, 10), 2) << side;
+        EXPECT_NEAR(color.b, brightness(-side, 6) + 0.2 * brightness(-side, 10), 2) << side;
+    }
+    EXPECT_GT(at(20, 30).g, 90);
+    EXPECT_EQ(at(29, 30).g, 0); // too far away
+    EXPECT_EQ(at(20, 24), Color(0, 50, 0)); // light doesn't change lines
+}
+
+TEST_F(CanvasBackend3dTest, SpotLightsShineInACone)
+{
+    canvas->setLightParams({0, 0, -100}, BLACK);
+    drawSquare(-40, -20, 40, 0, WHITE);
+    // 10 in front of the square. So its light is 5.5 wide to each side there.
+    canvas->addSpotLight({-19.5, 0.5, 10}, {0, 0, -3}, std::atan(0.55), GREEN, 40);
+    canvas->addSpotLight({-19.5, 0.5, 10}, {0, 0, 1}, 1, RED, 40); // the other way
+    finish();
+    EXPECT_GT(at(30, 29).g, 100);
+    EXPECT_GT(at(34, 29).g, 100);
+    EXPECT_GT(at(30, 32).g, 100);
+    EXPECT_GT(at(35, 29).g, 0); // the edge is soft
+    EXPECT_LT(at(35, 29).g, at(34, 29).g - 20);
+    EXPECT_EQ(at(36, 29).g, 0);
+    EXPECT_EQ(at(24, 29).g, 0);
+    EXPECT_EQ(at(30, 23).g, 0);
+    EXPECT_EQ(at(30, 29).r, 0);
+}
+
+TEST_F(CanvasBackend3dTest, AddedLightsShineOnMeshesButNotIfTheyGlow)
+{
+    CanvasMeshLoader loader{backend()};
+    canvas->setLightParams({0, 0, -100}, BLACK);
+    StaticMesh mesh{loader, square(-20, 0, 10, 0, Color(255, 100, 100))};
+    canvas->drawMesh(mesh, model, {WHITE, true});
+    mat4x4_translate(model, 20, 0, 0);
+    canvas->drawMesh(mesh, model);
+    canvas->addLight({-5, 5, 20}, GREEN, 1000);
+    finish();
+    EXPECT_EQ(at(35, 25), Color(255, 100, 100));
+    EXPECT_EQ(at(55, 25).r, 0);
+    EXPECT_GT(at(55, 25).g, 60);
+}
+
+TEST_F(CanvasBackend3dTest, NumberOfLightsCanChange)
+{
+    // The first frames fit into the memory that lights have at first, and the third one doesn't
+    for (int numLights : {0, 3, 2000, 1, 0}) {
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams({0, 0, -100}, BLACK);
+        drawSquare(-50, -30, 100, 0, WHITE);
+        for (int i = 0; i < numLights; i++) {
+            bool isLast = i == numLights - 1;
+            canvas->addLight({isLast ? 30.5 : -30.5, 0.5, 2}, isLast ? GREEN : Color(1, 0, 0), 5);
+        }
+        finish();
+        EXPECT_EQ(at(80, 29).g > 100, numLights > 0) << numLights;
+        EXPECT_EQ(at(19, 29).r > 100, numLights > 1000) << numLights;
+    }
+}
+
 TEST_F(CanvasBackend3dTest, LookChangesAMeshButNotLaterShapes)
 {
     CanvasMeshLoader loader{backend()};

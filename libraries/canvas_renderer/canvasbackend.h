@@ -166,6 +166,20 @@ struct CanvasShadows {
     }
 };
 
+// A light besides the one in CanvasDraw3d. The shaders have the same struct.
+//
+// At a part of its distance d, it's as bright as the other light times (1 - d * d) squared. A cone
+// also fades between two angles from its direction.
+struct CanvasLight {
+    Vec3f position;
+    float distance{0}; // how far it shines
+    Vec3f color;       // from 0 to 1
+    float cosOuter{0}; // of the angle where the cone ends
+    Vec3f direction;   // its length is 1
+    float cosInner{0}; // of the angle where the cone is as bright as in the middle. Always larger than cosOuter.
+};
+static_assert(sizeof(CanvasLight) == 48);
+
 // Everything there is to draw in one frame
 struct CanvasFrame {
     int   width{0};
@@ -178,6 +192,7 @@ struct CanvasFrame {
     std::vector<BoneMatrix>   bones;
     std::vector<CanvasInstance> instances; // of draws3d and shadows.casters
     std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
+    std::vector<CanvasLight>  lights;  // these shine on all of draws3d, except for lines
     CanvasShadows shadows;
 };
 

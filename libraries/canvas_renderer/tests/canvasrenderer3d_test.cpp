@@ -556,6 +556,80 @@ TEST_F(CanvasRenderer3dTest, SaysWhatIsWrongWithAMesh)
 
 // ----------------------------------------------------------------- shadows
 
+TEST_F(CanvasRenderer3dTest, LightsAreForOneFrameAndWorkInAnyOrder)
+{
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->addLight({1, 2, 3}, Color(255, 0, 51), 9);
+    canvas->addSpotLight({0, 0, 5}, {0, -7, 0}, 0.5, WHITE, 20);
+    finish();
+    auto& lights = backend.frame.lights;
+    ASSERT_EQ(lights.size(), 2u);
+    expectNear(Vec3d{lights[0].position}, {1, 2, 3});
+    expectNear(Vec3d{lights[0].color}, {1, 0, 0.2});
+    EXPECT_EQ(lights[0].distance, 9);
+    EXPECT_LT(lights[0].cosInner, -1); // every direction is inside of the cone
+    expectNear(Vec3d{lights[1].direction}, {0, -1, 0});
+    EXPECT_NEAR(lights[1].cosOuter, std::cos(0.5), 1e-6);
+    EXPECT_NEAR(lights[1].cosInner, std::cos(0.4), 1e-6);
+
+    canvas->beginFrame(200, 100);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    finish();
+    EXPECT_TRUE(backend.frame.lights.empty());
+}
+
+TEST_F(CanvasRenderer3dTest, LightsThatCantShineAreIgnored)
+{
+    const double nan = std::nan("");
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->addLight({0, 0, 0}, WHITE, 0);
+    canvas->addLight({0, 0, 0}, WHITE, -5);
+    canvas->addLight({0, 0, 0}, WHITE, nan);
+    canvas->addLight({0, nan, 0}, WHITE, 5);
+    canvas->addSpotLight({0, 0, 0}, {0, 0, 0}, 0.5, WHITE, 5);
+    canvas->addSpotLight({0, 0, 0}, {nan, 0, 0}, 0.5, WHITE, 5);
+    canvas->addSpotLight({0, 0, 0}, {1, 0, 0}, 0, WHITE, 5);
+    finish();
+    EXPECT_TRUE(backend.frame.lights.empty());
+
+    // The shader divides by the difference, even for a cone that is hardly there
+    canvas->beginFrame(200, 100);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->addSpotLight({0, 0, 0}, {1, 0, 0}, 1e-6, WHITE, 5);
+    finish();
+    ASSERT_EQ(backend.frame.lights.size(), 1u);
+    EXPECT_GT(backend.frame.lights[0].cosInner, backend.frame.lights[0].cosOuter);
+}
+
+TEST_F(CanvasRenderer3dTest, LeavesOutLightsThatReachNothingInView)
+{
+    // At z = 0 the camera sees 20 to the right
+    auto numLights = [&](Vec3d pos, double distance) {
+        canvas->beginFrame(200, 100);
+        canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+        canvas->addLight(pos, WHITE, distance);
+        finish();
+        return backend.frame.lights.size();
+    };
+    EXPECT_EQ(numLights({0, 0, 0}, 1), 1u);
+    EXPECT_EQ(numLights({30, 0, 0}, 1), 0u);
+    EXPECT_EQ(numLights({30, 0, 0}, 15), 1u); // reaches into the view
+    EXPECT_EQ(numLights({0, 0, 20}, 5), 0u);  // behind the camera
+    EXPECT_EQ(numLights({0, 0, 20}, 15), 1u);
+    EXPECT_EQ(numLights({0, 0, 10}, 0.5), 0u); // ends before the nearest that shows
+    EXPECT_EQ(numLights({0, 0, 10}, 500), 1u);
+
+    // Another camera in the same frame sees it
+    canvas->beginFrame(200, 100);
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);
+    canvas->setCameraParams({30, 0, 10}, {30, 0, 0}, {0, 1, 0}, 1, 100);
+    canvas->line3d({30, 0, 0}, {31, 0, 0}, RED);
+    canvas->addLight({30, 0, 0}, WHITE, 1);
+    canvas->addLight({90, 0, 0}, WHITE, 1);
+    finish();
+    EXPECT_EQ(backend.frame.lights.size(), 1u);
+}
+
 class CanvasRendererShadowTest : public CanvasRenderer3dTest
 {
 protected:

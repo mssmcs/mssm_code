@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 #include <stdexcept>
 
@@ -174,6 +175,30 @@ bool CanvasRenderer::canSee(const MeshBox& box, const mat4x4& model)
                      .right = 2.0f * (visible.x + visible.width + 1) / frame.width - 1,
                      .top = 1 - 2.0f * (visible.y - 1) / frame.height,
                      .bottom = 1 - 2.0f * (visible.y + visible.height + 1) / frame.height});
+}
+
+// ------------------------------------------------------------------ lights
+
+// Every pixel goes through all of the lights, so it's worth leaving some out
+void CanvasRenderer::removeHiddenLights()
+{
+    if (frame.lights.empty()) {
+        return;
+    }
+    // Most frames only have one camera, and then all of the draws have the same matrix
+    std::vector<const mat4x4*> cameras;
+    for (auto& draw : frame.draws3d) {
+        auto isSameCamera = [&draw](const mat4x4* camera) { return std::memcmp(camera, &draw.viewProjection, sizeof(mat4x4)) == 0; };
+        if (std::ranges::none_of(cameras, isSameCamera)) {
+            cameras.push_back(&draw.viewProjection);
+        }
+    }
+    mat4x4 model;
+    mat4x4_identity(model);
+    std::erase_if(frame.lights, [&](const CanvasLight& light) {
+        const MeshBox box{light.position, {light.distance, light.distance, light.distance}};
+        return std::ranges::none_of(cameras, [&](const mat4x4* camera) { return isInView(box, model, *camera, {}); });
+    });
 }
 
 // ----------------------------------------------------------------- shadows
@@ -472,6 +497,29 @@ void CanvasRenderer::setLightParams(Vec3d pos, Color color)
     lightPosition = Vec3f{pos};
     lightColor = color;
     sharedSettingsChanged3d();
+}
+
+void CanvasRenderer::addLight(Vec3d pos, Color color, double distance)
+{
+    addSpotLight(pos, {0, 0, -1}, std::numbers::pi, color, distance);
+}
+
+void CanvasRenderer::addSpotLight(Vec3d pos, Vec3d direction, double angle, Color color, double distance)
+{
+    double length = direction.magnitude();
+    bool   shines = distance > 0 && angle > 0 && length > 0; // also false for NaN
+    // hypot, and so magnitude, can miss a NaN
+    bool isFinite = std::isfinite(pos.x + pos.y + pos.z + direction.x + direction.y + direction.z + distance);
+    if (!shines || !isFinite) {
+        return;
+    }
+    CanvasLight light{Vec3f{pos}, static_cast<float>(distance), color.toRealVec3<Vec3f>(), -3, Vec3f{direction / length}, -2};
+    if (angle < std::numbers::pi) { // otherwise no direction is outside of the cone
+        constexpr double BrightPart = 0.8; // the rest of the cone makes its edge soft
+        light.cosOuter = static_cast<float>(std::cos(angle));
+        light.cosInner = std::max(static_cast<float>(std::cos(angle * BrightPart)), light.cosOuter + 1e-5f);
+    }
+    frame.lights.push_back(light);
 }
 
 void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const MeshLook& look)

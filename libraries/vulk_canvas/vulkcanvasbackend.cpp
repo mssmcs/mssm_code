@@ -44,6 +44,7 @@ struct alignas(256) Settings3d {
     alignas(16) float lightColor[3];
     float shadowViewSize;
     int32_t numLightViews;
+    int32_t numLights;
     alignas(16) mat4x4 lightViews[6];
 };
 constexpr uint32_t InstanceBinding = 1; // where the 3D pipelines get their instances from
@@ -289,7 +290,8 @@ struct VulkCanvasBackend::Flight {
     FrameBuffer instances;          // of the 3D draws
     FrameBuffer settings;           // a Settings3d for each 3D draw
     FrameBuffer bones;
-    VkDescriptorSet settingsSet{};  // tells the shaders about settings, bones and the shadow map
+    FrameBuffer lights;
+    VkDescriptorSet settingsSet{};  // tells the shaders about settings, bones, lights and the shadow map
     const ShadowMap* shadowMap{};   // the one that the set has
     std::vector<std::shared_ptr<void>> garbage; // freed when the frame is done
     VulkHandle<VkQueryPool> times;  // when drawing started and ended, if that is measured
@@ -704,11 +706,12 @@ void VulkCanvasBackend::prepare3d()
 
     createSetLayout(settingsLayout, {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
                                      {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
-                                     {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
+                                     {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                     {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
     createPipelineLayout(layout3d, {textureLayout, settingsLayout}, 0);
 
     // A set for each flight
-    const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, NumFlights}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NumFlights},
+    const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, NumFlights}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * NumFlights},
                                           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NumFlights}};
     VkDescriptorPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1054,6 +1057,7 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         copy(s.cameraPosition, draw.cameraPosition);
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
+        s.numLights = static_cast<int32_t>(frame.lights.size());
         if (draw.hasShadows) {
             std::memcpy(s.lightViews, shadows.lightViews, shadows.numViews * sizeof(mat4x4));
             s.numLightViews = shadows.numViews;
@@ -1069,16 +1073,20 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         std::memcpy(&settings[numDraws + view], &s, SettingsSize);
     }
 
-    // The set always has a bone buffer, so without bones it needs one that isn't used
+    // The set always has buffers for bones and lights, so without any it needs one that isn't used
     const BoneMatrix noBone{};
     auto bones = frame.bones.empty() ? std::span{&noBone, 1} : std::span{frame.bones};
     bool hasNewBones = flight.bones.write(device, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bones.data(), bones.size_bytes());
-    if (hasNewBones || hasNewSettings || flight.shadowMap != shadowMap.get()) {
+    const CanvasLight noLight{};
+    auto lights = frame.lights.empty() ? std::span{&noLight, 1} : std::span{frame.lights};
+    bool hasNewLights = flight.lights.write(device, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, lights.data(), lights.size_bytes());
+    if (hasNewBones || hasNewLights || hasNewSettings || flight.shadowMap != shadowMap.get()) {
         flight.shadowMap = shadowMap.get();
         const VkDescriptorImageInfo shadowInfo{shadowSampler, shadowMap->image.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         const VkDescriptorBufferInfo settingsInfo{*flight.settings.buffer, 0, SettingsSize};
         const VkDescriptorBufferInfo bonesInfo{*flight.bones.buffer, 0, VK_WHOLE_SIZE};
-        VkWriteDescriptorSet writes[3]{};
+        const VkDescriptorBufferInfo lightsInfo{*flight.lights.buffer, 0, VK_WHOLE_SIZE};
+        VkWriteDescriptorSet writes[4]{};
         writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[0].dstSet = flight.settingsSet;
         writes[0].dstBinding = 0;
@@ -1094,7 +1102,10 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         writes[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         writes[2].pBufferInfo = nullptr;
         writes[2].pImageInfo = &shadowInfo;
-        device.fn.vkUpdateDescriptorSets(device, 3, writes, 0, nullptr);
+        writes[3] = writes[1];
+        writes[3].dstBinding = 3;
+        writes[3].pBufferInfo = &lightsInfo;
+        device.fn.vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
     }
 }
 

@@ -104,13 +104,25 @@ struct Settings {
     lightColor: vec3f,
     shadowViewSize: f32, // how many of the map's pixels each view is wide and high
     numLightViews: i32, // 1 or 6
+    numLights: i32, // besides the one above
     lightViews: array<mat4x4f, 6>, // from the world to the shadow map
+}
+
+// The same as CanvasLight in canvasbackend.h
+struct Light {
+    position: vec3f,
+    distance: f32,
+    color: vec3f,
+    cosOuter: f32,
+    direction: vec3f,
+    cosInner: f32,
 }
 
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var<storage, read> bones: array<mat4x4f>; // of every mesh in the frame
 @group(0) @binding(2) var shadowMap: texture_depth_2d;
 @group(0) @binding(3) var shadowSampler: sampler_comparison;
+@group(0) @binding(4) var<storage, read> lights: array<Light>; // has one that isn't used if there are none
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var textureSampler: sampler;
 
@@ -251,6 +263,33 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
     return mix(1.0, sum / 9.0, strength);
 }
 
+// How bright a light makes a surface, if nothing is between them. The Vulkan shader does the same.
+fn brightness(normal: vec3f, toLight: vec3f, toCamera: vec3f) -> f32 {
+    let facing = dot(normal, toLight);
+    if (facing <= 0.0) {
+        return 0.0;
+    }
+    let shine = pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0);
+    return 0.7 * facing + shine;
+}
+
+// The light from CanvasFrame::lights. The Vulkan shader does the same.
+fn otherLights(position: vec3f, normal: vec3f, toCamera: vec3f) -> vec3f {
+    var sum = vec3f(0.0);
+    for (var i = 0; i < settings.numLights; i++) {
+        let light = lights[i];
+        let path = (light.position - position) / light.distance;
+        let fade = 1.0 - dot(path, path);
+        if (fade <= 0.0) {
+            continue; // too far away
+        }
+        let toLight = direction(path);
+        let cone = smoothstep(light.cosOuter, light.cosInner, dot(-toLight, light.direction));
+        sum += light.color * (fade * fade * cone * brightness(normal, toLight, toCamera));
+    }
+    return sum;
+}
+
 @fragment
 fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
@@ -260,14 +299,14 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
 
     // The Vulkan shaders do the same, so a program looks the same with both
     let ambient = 0.1;
-    let facing = max(dot(normal, toLight), 0.0);
-    let diffuse = 0.7 * facing;
-    let shine = select(0.0, pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0), facing > 0.0);
-    var direct = diffuse + shine;
-    if (direct > 0.0 && vertex.glows == 0.0) {
-        direct *= lightAt(vertex.worldPosition, normal, toLight);
+    var light = vec3f(1.0);
+    if (vertex.glows == 0.0) {
+        var direct = brightness(normal, toLight, toCamera);
+        if (direct > 0.0) {
+            direct *= lightAt(vertex.worldPosition, normal, toLight);
+        }
+        light = settings.lightColor * (ambient + direct) + otherLights(vertex.worldPosition, normal, toCamera);
     }
-    let light = mix(settings.lightColor * (ambient + direct), vec3f(1.0), vertex.glows);
     return vec4f(color.rgb * light, color.a);
 }
 
@@ -322,6 +361,7 @@ struct alignas(256) Settings3d {
     alignas(16) float lightColor[3];
     float shadowViewSize;
     int32_t numLightViews;
+    int32_t numLights;
     alignas(16) mat4x4 lightViews[6];
 };
 constexpr uint64_t SettingsSize = offsetof(Settings3d, lightViews) + sizeof(Settings3d::lightViews);
@@ -527,7 +567,7 @@ void WebGpuCanvasBackend::prepare3d()
 
     pipelines2dWithDepth = createPipelines2d(true);
 
-    WGPUBindGroupLayoutEntry entries[4]{};
+    WGPUBindGroupLayoutEntry entries[5]{};
     entries[0].binding = 0;
     entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
     entries[0].buffer.type = WGPUBufferBindingType_Uniform;
@@ -544,8 +584,12 @@ void WebGpuCanvasBackend::prepare3d()
     entries[3].binding = 3;
     entries[3].visibility = WGPUShaderStage_Fragment;
     entries[3].sampler.type = WGPUSamplerBindingType_Comparison;
+    entries[4].binding = 4;
+    entries[4].visibility = WGPUShaderStage_Fragment;
+    entries[4].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+    entries[4].buffer.minBindingSize = sizeof(CanvasLight);
     WGPUBindGroupLayoutDescriptor layoutDesc{};
-    layoutDesc.entryCount = 4;
+    layoutDesc.entryCount = 5;
     layoutDesc.entries = entries;
     settingsLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
     layoutDesc.entryCount = 2; // the shadow map can't be read while it's drawn
@@ -933,15 +977,19 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         copy(s.cameraPosition, draw.cameraPosition);
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
+        s.numLights = static_cast<int32_t>(frame.lights.size());
     }
 
-    // The shader always has a bone buffer, so without bones it needs one that isn't used
+    // The shader always has buffers for bones and lights, so without any it needs one that isn't used
     const BoneMatrix unused{};
     auto bones = frame.bones.empty() ? std::span{&unused, 1} : std::span{frame.bones};
     bool hasNewBones = upload(boneBuffer, WGPUBufferUsage_Storage, bones.data(), bones.size_bytes());
+    const CanvasLight noLight{};
+    auto lights = frame.lights.empty() ? std::span{&noLight, 1} : std::span{frame.lights};
+    bool hasNewLights = upload(lightBuffer, WGPUBufferUsage_Storage, lights.data(), lights.size_bytes());
     bool hasNewSettings = upload(settingsBuffer, WGPUBufferUsage_Uniform, settings.data(), settings.size() * sizeof(Settings3d));
-    if (hasNewBones || hasNewSettings || hasNewShadowMap) {
-        WGPUBindGroupEntry entries[4]{};
+    if (hasNewBones || hasNewLights || hasNewSettings || hasNewShadowMap) {
+        WGPUBindGroupEntry entries[5]{};
         entries[0].binding = 0;
         entries[0].buffer = settingsBuffer.buffer.get();
         entries[0].size = SettingsSize;
@@ -952,9 +1000,12 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         entries[2].textureView = shadowMapView.get();
         entries[3].binding = 3;
         entries[3].sampler = shadowSampler.get();
+        entries[4].binding = 4;
+        entries[4].buffer = lightBuffer.buffer.get();
+        entries[4].size = WGPU_WHOLE_SIZE;
         WGPUBindGroupDescriptor descriptor{};
         descriptor.layout = settingsLayout.get();
-        descriptor.entryCount = 4;
+        descriptor.entryCount = 5;
         descriptor.entries = entries;
         settingsBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
         descriptor.layout = casterLayout.get();

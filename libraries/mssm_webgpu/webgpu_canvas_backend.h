@@ -79,6 +79,7 @@ private:
     WebGpuBindGroup  settingsBindGroup;
     FrameBuffer      settingsBuffer;
     FrameBuffer      boneBuffer;
+    FrameBuffer      lightBuffer;
     FrameBuffer      vertexBuffer3d;
     FrameBuffer      instanceBuffer;
 
