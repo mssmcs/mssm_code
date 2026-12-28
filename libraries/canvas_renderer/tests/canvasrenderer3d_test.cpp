@@ -3,11 +3,15 @@
 #include <filesystem>
 #include <functional>
 #include <gtest/gtest.h>
+#include <map>
 #include <memory>
 #include <optional>
-#include <tuple>
 #include <random>
+#include <set>
 #include <stdexcept>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
@@ -571,7 +575,7 @@ protected:
     vec4& inMap(Vec3d point)
     {
         const vec4 p = {static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z), 1};
-        mat4x4_mul_vec4(result, shadows().lightView, p);
+        mat4x4_mul_vec4(result, shadows().lightViews[0], p);
         for (int i = 0; i < 3; i++) {
             result[i] /= result[3];
         }
@@ -630,33 +634,187 @@ TEST_F(CanvasRendererShadowTest, TheMapStaysStillWhileTheCameraMovesALittle)
     canvas->line3d({0, 0, 0}, {1, 1, 1}, RED);
     finish();
     mat4x4 first;
-    mat4x4_dup(first, shadows().lightView);
+    mat4x4_dup(first, shadows().lightViews[0]);
     int numChanges = 0;
     for (int i = 1; i <= 100; i++) { // 2 units in total
         canvas->beginFrame(200, 100);
         canvas->setCameraParams({0.02 * i, 0, 10}, {0.02 * i, 0, 0}, {0, 1, 0}, 1, 100);
         canvas->line3d({0, 0, 0}, {1, 1, 1}, RED);
         finish();
-        numChanges += !std::equal(&first[0][0], &first[0][0] + 16, &shadows().lightView[0][0]);
-        mat4x4_dup(first, shadows().lightView);
+        numChanges += !std::equal(&first[0][0], &first[0][0] + 16, &shadows().lightViews[0][0][0]);
+        mat4x4_dup(first, shadows().lightViews[0]);
     }
     EXPECT_LE(numChanges, 1);
 }
 
-TEST_F(CanvasRendererShadowTest, LightInTheMiddleOfTheSceneStillWorks)
+// Which of six views has a point, and where it is in that view
+std::pair<int, Vec3d> inSixViews(const CanvasShadows& shadows, Vec3d light, Vec3d point)
 {
-    for (Vec3d light : {Vec3d{0, 0, 9}, Vec3d{3, 2, -10}, Vec3d{0, 5, 10}}) {
+    Vec3d away = point - light;
+    double farthest = std::max({std::abs(away.x), std::abs(away.y), std::abs(away.z)});
+    int view = std::abs(away.x) == farthest ? (away.x > 0 ? 0 : 1) : std::abs(away.y) == farthest ? (away.y > 0 ? 2 : 3) : away.z > 0 ? 4 : 5;
+    const vec4 p = {static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z), 1};
+    vec4 place;
+    mat4x4_mul_vec4(place, shadows.lightViews[view], p);
+    EXPECT_NEAR(place[3], farthest, 1e-3); // how far ahead it is
+    return {view, Vec3d{place[0], place[1], place[2]} * (1.0 / place[3])};
+}
+
+TEST_F(CanvasRendererShadowTest, LightInsideSeesInEveryDirection)
+{
+    std::mt19937 random{1};
+    std::uniform_real_distribution<double> any{-1, 1};
+    std::vector<Vec3d> lights{{0, 0, 10}, {0, 0, 9}, {3, 2, -10}, {0, 5, 10}, {0, 0, -10}}; // the first is in the camera
+    for (int i = 0; i < 100; i++) {
+        lights.push_back({any(random) * 10, any(random) * 10, any(random) * 10 - 10});
+    }
+    for (Vec3d light : lights) {
         canvas->beginFrame(200, 100);
         canvas->setLightParams(light, WHITE);
         canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, WHITE);
+        EXPECT_TRUE(finish().at(0).hasShadows);
+        ASSERT_EQ(shadows().numViews, 6);
+        ASSERT_EQ(shadows().distance, 40);
+        EXPECT_NEAR(shadows().pixelSize * ShadowMapSize / 2, 2, 0.05);
+        std::set<int> views;
+        for (int i = 0; i < 100; i++) {
+            Vec3d point = light + Vec3d{any(random), any(random), any(random)} * 15;
+            auto [view, place] = inSixViews(shadows(), light, point);
+            views.insert(view);
+            ASSERT_LT(std::max(std::abs(place.x), std::abs(place.y)), 0.99); // with room for looking around it
+            ASSERT_GT(place.z, 0);
+            ASSERT_LT(place.z, 1);
+        }
+        EXPECT_EQ(views.size(), 6u);
+        // The farthest that the camera sees
+        for (auto [x, y] : {std::pair{-1, -1}, {-1, 1}, {1, -1}, {1, 1}, {0, 0}}) {
+            Vec3d point = Vec3d{0, 0, 10} + Vec3d{2.0 * x, 1.0 * y, -1}.unit() * 40;
+            ASSERT_GT(inSixViews(shadows(), light, point).second.z, 0);
+        }
+    }
+}
+
+TEST_F(CanvasRendererShadowTest, LightOutsideNeedsOneView)
+{
+    // The camera sees from z = 10 to z = -30, and up to 36 to the side
+    for (Vec3d light : {Vec3d{0, 60, 0}, Vec3d{0, 0, 60}, Vec3d{-70, 0, 0}, Vec3d{0, 0, -100}}) {
+        canvas->beginFrame(200, 100);
+        canvas->setLightParams(light, WHITE);
+        canvas->line3d({0, 0, 0}, {1, 1, 1}, RED);
         finish();
-        for (auto& column : shadows().lightView) {
-            for (float number : column) {
-                EXPECT_TRUE(std::isfinite(number));
+        EXPECT_EQ(shadows().numViews, 1);
+        EXPECT_LE(shadows().pixelSize * ShadowMapSize, 5);
+    }
+}
+
+TEST_F(CanvasRendererShadowTest, ViewsDontOverlapInTheMap)
+{
+    CanvasShadows six;
+    six.numViews = 6;
+    CanvasRect map{0, 0, six.mapWidth(), six.mapHeight()};
+    std::set<std::pair<int, int>> places;
+    for (uint32_t view = 0; view < 6; view++) {
+        auto rect = six.viewRect(view);
+        EXPECT_EQ(rect.width, 1024);
+        EXPECT_EQ(rect.height, 1024);
+        EXPECT_EQ(rect.x % 1024, 0);
+        EXPECT_EQ(rect.y % 1024, 0);
+        EXPECT_LE(rect.x + rect.width, map.width);
+        EXPECT_LE(rect.y + rect.height, map.height);
+        places.insert({rect.x, rect.y});
+    }
+    EXPECT_EQ(places.size(), 6u);
+    CanvasShadows one;
+    EXPECT_EQ(one.viewRect(0).width, ShadowMapSize);
+    EXPECT_EQ(one.mapWidth(), ShadowMapSize);
+}
+
+TEST_F(CanvasRendererShadowTest, CopiesAreOnlyDrawnWhereALampSeesThem)
+{
+    canvas->setLightParams({0, 0, -5}, WHITE);
+    StaticMesh mesh{loader, triangle()}; // from 0 to 5
+    // One in each direction. Those behind the camera are hidden.
+    for (Vec3d place : {Vec3d{20, 0, -5}, Vec3d{-25, 0, -5}, Vec3d{0, 20, -5}, Vec3d{0, -25, -5}, Vec3d{0, 0, 20}, Vec3d{0, 0, -30}}) {
+        mat4x4 there;
+        mat4x4_translate(there, static_cast<float>(place.x), static_cast<float>(place.y), static_cast<float>(place.z));
+        canvas->drawMesh(mesh, there);
+    }
+    finish();
+    std::vector<uint32_t> views;
+    for (auto& caster : shadows().casters) {
+        EXPECT_EQ(caster.mesh, shadows().casters[0].mesh);
+        ASSERT_EQ(caster.instanceCount, 1u);
+        views.push_back(caster.view);
+        auto& at = backend.frame.instances.at(caster.firstInstance).model[3];
+        const float along[] = {at[0], at[1], at[2] + 5};
+        EXPECT_GT(along[caster.view / 2] * (caster.view % 2 == 0 ? 1 : -1), 15) << caster.view;
+    }
+    EXPECT_EQ(views, (std::vector<uint32_t>{0, 1, 2, 3, 4, 5}));
+}
+
+TEST_F(CanvasRendererShadowTest, CopiesThatStayTogetherArentStoredAgain)
+{
+    canvas->setLightParams({0, 0, 5}, WHITE);
+    StaticMesh mesh{loader, triangle()};
+    for (int i = 0; i < 10; i++) {
+        mat4x4_translate(model, 0, 0, -5.0f - i); // all in the last view
+        canvas->drawMesh(mesh, model);
+    }
+    canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, WHITE); // could be anywhere
+    finish();
+    EXPECT_EQ(backend.frame.instances.size(), 11u);
+    auto& casters = shadows().casters;
+    ASSERT_EQ(casters.size(), 7u);
+    for (uint32_t i = 0; i < 6; i++) {
+        EXPECT_EQ(casters[i < 5 ? i : 6].mesh, NoMesh);
+        EXPECT_EQ(casters[i < 5 ? i : 6].view, i);
+    }
+    EXPECT_EQ(casters[5].firstInstance, 0u);
+    EXPECT_EQ(casters[5].instanceCount, 10u);
+    EXPECT_EQ(casters[5].view, 5u);
+}
+
+TEST_F(CanvasRendererShadowTest, NoViewMissesAPartOfAMesh)
+{
+    std::mt19937 random{1};
+    std::uniform_real_distribution<float> any{-1, 1};
+    size_t numDrawn = 0;
+    for (int i = 0; i < 300; i++) {
+        Vec3d light{any(random) * 5, any(random) * 5, any(random) * 5 - 5};
+        canvas->beginFrame(200, 100);
+        canvas->setLightParams(light, WHITE);
+        StaticMesh mesh{loader, triangle()};
+        for (int copy = 0; copy < 10; copy++) {
+            mat4x4_translate(model, any(random) * 15, any(random) * 15, any(random) * 15);
+            mat4x4_rotate_X(model, model, any(random) * 3);
+            mat4x4_rotate_Y(model, model, any(random) * 3);
+            mat4x4_scale_aniso(model, model, any(random) * 2, any(random) * 2, any(random) * 2);
+            canvas->drawMesh(mesh, model);
+        }
+        finish();
+        // Each copy has its own matrix, which tells where it is drawn
+        std::map<std::vector<float>, std::set<int>> viewsOf;
+        for (auto& caster : shadows().casters) {
+            for (uint32_t copy = 0; copy < caster.instanceCount; copy++) {
+                auto& matrix = backend.frame.instances.at(caster.firstInstance + copy).model;
+                viewsOf[{&matrix[0][0], &matrix[0][0] + 16}].insert(static_cast<int>(caster.view));
+                numDrawn++;
             }
         }
-        EXPECT_LE(shadows().pixelSize * ShadowMapSize, 5.01);
+        ASSERT_EQ(viewsOf.size(), 10u);
+        for (auto& [numbers, views] : viewsOf) {
+            mat4x4 matrix;
+            std::copy(numbers.begin(), numbers.end(), &matrix[0][0]);
+            for (auto [x, y] : {std::pair{0.0f, 0.0f}, {5.0f, 0.0f}, {0.0f, 5.0f}, {1.5f, 1.5f}, {2.5f, 2.5f}}) {
+                const vec4 corner = {x, y, 0, 1};
+                vec4 place;
+                mat4x4_mul_vec4(place, matrix, corner);
+                int view = inSixViews(shadows(), light, {place[0], place[1], place[2]}).first;
+                ASSERT_TRUE(views.contains(view)) << view;
+            }
+        }
     }
+    EXPECT_LT(numDrawn, 3000 * 3); // instead of 6 for each
 }
 
 TEST_F(CanvasRendererShadowTest, CopiesThatCastShareADraw)

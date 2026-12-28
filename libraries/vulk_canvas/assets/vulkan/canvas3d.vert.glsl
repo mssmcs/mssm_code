@@ -10,7 +10,9 @@ layout(set = 1, binding = 0) uniform Settings {
     vec3 lightPosition;
     float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
-    mat4 lightView; // from the world to the shadow map
+    float shadowViewSize; // how many of the map's pixels each view is wide and high
+    int numLightViews; // 1 or 6
+    mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 
 layout(location = 0) in vec3 position;

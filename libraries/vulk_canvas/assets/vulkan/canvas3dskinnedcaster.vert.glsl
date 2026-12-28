@@ -10,7 +10,9 @@ layout(set = 1, binding = 0) uniform Settings {
     vec3 lightPosition;
     float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
-    mat4 lightView; // from the world to the shadow map
+    float shadowViewSize; // how many of the map's pixels each view is wide and high
+    int numLightViews; // 1 or 6
+    mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 
 // The matrices of every mesh in the frame
@@ -35,6 +37,6 @@ void main() {
               + weights.z * bone(boneNumbers.z) + weights.w * bone(boneNumbers.w);
 
     // The matrix has y going up, and Vulkan has it going down
-    gl_Position = settings.lightView * instanceModel * bent * vec4(position, 1.0);
+    gl_Position = settings.viewProjection * instanceModel * bent * vec4(position, 1.0);
     gl_Position.y = -gl_Position.y;
 }

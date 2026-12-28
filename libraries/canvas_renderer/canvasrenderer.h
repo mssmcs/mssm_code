@@ -17,6 +17,7 @@
 namespace mssm {
 
 struct MeshBox;
+class CanvasMesh;
 
 // A Canvas2d and Canvas3d for any graphics back end that implements CanvasBackend.
 //
@@ -57,6 +58,7 @@ private:
     // The shadows are for the camera and light of the first shape that has them
     struct HiddenCaster { // what isn't in view, but its shadow can be
         MeshId mesh;
+        const MeshBox* box;
         std::vector<CanvasInstance> instances;
     };
     double       shadowDistance{0};
@@ -67,11 +69,17 @@ private:
     std::vector<HiddenCaster> hiddenCasters;
     std::unordered_map<MeshId, size_t> hiddenCasterOf; // index into hiddenCasters
 
+    // For lights with six views. The first two are only kept to use their memory again.
+    std::vector<CanvasCaster>   sortedCasters;
+    std::vector<uint8_t>        viewsOfInstances;
+    std::vector<const MeshBox*> casterBoxes; // of CanvasShadows::casters. Null if it isn't known.
+
     // Copies of a mesh join its last draw, even if other shapes came after that. Depth decides
     // what is in front, so the order only matters for see-through shapes. Those that cast a
     // shadow and those that don't have different draws.
     std::unordered_map<MeshId, uint32_t> lastDraws[2];  // index into CanvasFrame::draws3d
     std::vector<bool>           drawsCast;              // whether each draw casts a shadow
+    std::vector<const MeshBox*> drawBoxes;              // the box of each draw's mesh, or null if it isn't known
     std::vector<uint32_t>       instanceDraws;          // which draw each instance belongs to
     std::vector<CanvasInstance> sortedInstances;        // only kept to use its memory again
     bool                        instancesAreSorted{true};
@@ -101,8 +109,8 @@ private:
     // Points along an ellipse. Angles are in radians and go counterclockwise.
     static std::vector<Vec2d> arcPoints(Vec2d center, double w, double h, double a, double alen);
 
-    // Returns null if everything is clipped, so there is nothing to draw
-    CanvasDraw3d* startDraw3d(bool castsShadow);
+    // Returns null if everything is clipped, so there is nothing to draw. The box is that of the mesh.
+    CanvasDraw3d* startDraw3d(bool castsShadow, const MeshBox* box = nullptr);
     void addInstance(size_t drawIndex, const CanvasInstance& instance);
     void sortInstances(); // puts those of each draw together
     void sharedSettingsChanged3d(); // those that all copies in a draw have in common
@@ -115,8 +123,10 @@ private:
 
     bool updateShadows();       // returns whether new shapes have shadows
     bool startShadows();        // for the current camera and light. Returns false if there can't be any.
+    void setLightViews(const Vec3d& center, double radius); // to see a ball
     void collectCasters();      // at the end of the frame
-    void addHiddenCaster(const StaticMesh& mesh, MeshId id, const CanvasInstance& instance);
+    void sortCastersByView();
+    void addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, const CanvasInstance& instance);
 
     class TriangleWriter;
 

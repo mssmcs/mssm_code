@@ -128,9 +128,11 @@ struct CanvasCaster {
     uint32_t vertexCount{0};
     uint32_t firstInstance{0}; // index into CanvasFrame::instances
     uint32_t instanceCount{0};
+    uint32_t view{0}; // index into CanvasShadows::lightViews
 };
 
-// How many pixels wide and high the shadow map is: a picture of how far the light gets
+// How many pixels wide and high the light's view is in the shadow map, which is a picture of how
+// far the light gets. If the light has six views, each of them is half as wide and high.
 constexpr int ShadowMapSize = 2048;
 
 // A back end first draws the casters' depth into a shadow map as the light sees them, both their
@@ -138,12 +140,30 @@ constexpr int ShadowMapSize = 2048;
 struct CanvasShadows {
     float distance{0}; // from the camera. There are no shadows after that. 0 for no shadows at all.
 
-    // From the world's coordinates to the shadow map, like CanvasDraw3d::viewProjection. But the
-    // depths go from 1 (near) to 0 (far), because small numbers are the most precise ones.
-    mat4x4 lightView;
+    // A light outside of the part with shadows has one view of it. A light inside has six. They
+    // look along the x, -x, y, -y, z and -z axes, and a point belongs to the one whose direction
+    // from the light is the closest.
+    int numViews{1};
+
+    // From the world's coordinates to a view, like CanvasDraw3d::viewProjection. But the depths
+    // go from 1 (near) to 0 (far), because small numbers are the most precise ones.
+    mat4x4 lightViews[6];
     float  pixelSize{0}; // how large the map's pixels are at a distance of 1 from the light
 
-    std::vector<CanvasCaster> casters;
+    std::vector<CanvasCaster> casters; // those of the first view, then those of the next one
+
+    // In pixels. A larger map works too.
+    int viewSize() const { return numViews == 1 ? ShadowMapSize : ShadowMapSize / 2; }
+    int mapWidth() const { return numViews == 1 ? viewSize() : 3 * viewSize(); }
+    int mapHeight() const { return ShadowMapSize; }
+
+    // Where a view is in the map. The first three are next to each other, and the others are below.
+    CanvasRect viewRect(uint32_t view) const
+    {
+        int column = static_cast<int>(view % 3);
+        int row = static_cast<int>(view / 3);
+        return {column * viewSize(), row * viewSize(), viewSize(), viewSize()};
+    }
 };
 
 // Everything there is to draw in one frame

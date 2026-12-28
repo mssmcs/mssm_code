@@ -12,7 +12,9 @@ layout(set = 1, binding = 0) uniform Settings {
     vec3 lightPosition;
     float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
-    mat4 lightView; // from the world to the shadow map
+    float shadowViewSize; // how many of the map's pixels each view is wide and high
+    int numLightViews; // 1 or 6
+    mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 
 layout(set = 1, binding = 2) uniform sampler2DShadow shadowMap;
@@ -30,6 +32,18 @@ vec3 direction(vec3 v) {
     return v / max(length(v), 1e-15);
 }
 
+// Which of the light's six views has a point. See CanvasShadows in canvasbackend.h.
+int lightViewOf(vec3 fromLight) {
+    vec3 size = abs(fromLight);
+    if (size.x >= size.y && size.x >= size.z) {
+        return fromLight.x > 0.0 ? 0 : 1;
+    }
+    if (size.y >= size.z) {
+        return fromLight.y > 0.0 ? 2 : 3;
+    }
+    return fromLight.z > 0.0 ? 4 : 5;
+}
+
 // How much of the light reaches a point, from 0 to 1. The WebGPU shader does the same.
 float lightAt(vec3 position, vec3 normal, vec3 toLight) {
     if (settings.shadowDistance <= 0.0) {
@@ -37,12 +51,18 @@ float lightAt(vec3 position, vec3 normal, vec3 toLight) {
     }
     // The lookups are up to 3 of the map's pixels away, where the surface itself can be nearer to
     // the light. So this uses a point far enough above the surface that it can't be in its shadow.
-    float pixelSize = settings.shadowPixelSize * (settings.lightView * vec4(position, 1.0)).w;
-    vec3 forward = vec3(settings.lightView[0].w, settings.lightView[1].w, settings.lightView[2].w); // where the map looks
+    int view = 0;
+    mat4 lightView = settings.lightViews[0];
+    if (settings.numLightViews > 1) {
+        view = lightViewOf(-toLight);
+        lightView = settings.lightViews[view];
+    }
+    float pixelSize = settings.shadowPixelSize * (lightView * vec4(position, 1.0)).w;
+    vec3 forward = vec3(lightView[0].w, lightView[1].w, lightView[2].w); // where the view looks
     float slope = length(cross(normal, forward));
     vec3 above = position + pixelSize * (3.0 * slope * normal + 0.5 * toLight);
 
-    vec4 inLight = settings.lightView * vec4(above, 1.0);
+    vec4 inLight = lightView * vec4(above, 1.0);
     vec3 place = inLight.xyz / inLight.w;
     float toEdge = 1.0 - max(abs(place.x), abs(place.y));
     if (inLight.w <= 0.0 || toEdge <= 0.0 || place.z <= 0.0) {
@@ -50,8 +70,9 @@ float lightAt(vec3 position, vec3 normal, vec3 toLight) {
     }
 
     // The average of 9 lookups makes the edges soft
-    vec2 uv = vec2(0.5 + 0.5 * place.x, 0.5 - 0.5 * place.y);
+    vec2 inView = vec2(0.5 + 0.5 * place.x, 0.5 - 0.5 * place.y);
     vec2 pixel = 1.0 / vec2(textureSize(shadowMap, 0));
+    vec2 uv = (vec2(view % 3, view / 3) + inView) * settings.shadowViewSize * pixel;
     float sum = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
@@ -59,9 +80,12 @@ float lightAt(vec3 position, vec3 normal, vec3 toLight) {
         }
     }
 
-    // Shadows fade out where they end
+    // Shadows fade out where they end. With six views, another view follows at the edge.
     float farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
-    float strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0) * clamp(toEdge * 20.0, 0.0, 1.0);
+    float strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0);
+    if (settings.numLightViews == 1) {
+        strength *= clamp(toEdge * 20.0, 0.0, 1.0);
+    }
     return mix(1.0, sum / 9.0, strength);
 }
 

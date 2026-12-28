@@ -40,9 +40,12 @@ function(mssm_add_gtest target)
         mssm_copy_library_dll(${target} ${library})
     endforeach()
 
+    # Listing the tests is the first time that the program starts. On Windows, that can take longer
+    # than the usual 5 seconds while other programs are still being built.
+    set(discovery_timeout 60)
     if(ARG_SERIAL)
-        gtest_discover_tests(${target} PROPERTIES RUN_SERIAL TRUE)
+        gtest_discover_tests(${target} DISCOVERY_TIMEOUT ${discovery_timeout} PROPERTIES RUN_SERIAL TRUE)
     else()
-        gtest_discover_tests(${target})
+        gtest_discover_tests(${target} DISCOVERY_TIMEOUT ${discovery_timeout})
     endif()
 endfunction()

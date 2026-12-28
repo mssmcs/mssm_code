@@ -74,7 +74,8 @@ private:
     WebGpuSampler    shadowSampler;
     WebGpuTexture    shadowMap;
     WebGpuTextureView shadowMapView;
-    uint32_t         shadowMapSize{0};
+    uint32_t         shadowMapWidth{0};
+    uint32_t         shadowMapHeight{0};
     WebGpuBindGroup  settingsBindGroup;
     FrameBuffer      settingsBuffer;
     FrameBuffer      boneBuffer;
@@ -110,7 +111,7 @@ private:
     Pipelines2d createPipelines2d(bool hasDepth);
     void prepare3d();
     void createCopyPipeline();
-    void createShadowMap(uint32_t size); // a square
+    void createShadowMap(uint32_t width, uint32_t height);
     WebGpuPipeline createCasterPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction);
 
     void createSamples();

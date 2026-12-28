@@ -64,6 +64,60 @@ bool isInView(const MeshBox& box, const mat4x4& model, const mat4x4& viewProject
     return true;
 }
 
+// How far to the sides each of a light's six views sees at a distance of 1. With 1 they would just
+// touch, but looking up a shadow at the edge of a view also needs some pixels around it.
+constexpr double SixViewsSlope = 1.02;
+
+// What a light sees in one direction, up to far. See CanvasShadows::lightViews.
+void viewFromLight(mat4x4& result, const Vec3d& light, const Vec3d& forward, double slope, double far)
+{
+    double near = far / 1000;
+    Vec3d ahead = light + forward;
+    const vec3 eye = {static_cast<float>(light.x), static_cast<float>(light.y), static_cast<float>(light.z)};
+    const vec3 target = {static_cast<float>(ahead.x), static_cast<float>(ahead.y), static_cast<float>(ahead.z)};
+    const vec3 up = {std::abs(forward.y) > 0.9 ? 1.0f : 0.0f, std::abs(forward.y) > 0.9 ? 0.0f : 1.0f, 0}; // any other direction
+    mat4x4 view;
+    mat4x4_look_at(view, eye, target, up);
+    const mat4x4 projection = {
+        {static_cast<float>(1 / slope), 0, 0, 0},
+        {0, static_cast<float>(1 / slope), 0, 0},
+        {0, 0, static_cast<float>(near / (far - near)), -1},
+        {0, 0, static_cast<float>(near * far / (far - near)), 0},
+    };
+    mat4x4_mul(result, projection, view);
+}
+
+// Which of a light's six views any of the box could be in, with a bit for each view. This runs for
+// every copy of every mesh, so it uses the smallest box along x, y and z around the turned one.
+uint8_t viewsWith(const MeshBox& box, const mat4x4& model, const Vec3f& light)
+{
+    const float centers[] = {box.center.x, box.center.y, box.center.z};
+    const float halfSizes[] = {box.halfSize.x, box.halfSize.y, box.halfSize.z};
+    const float lights[] = {light.x, light.y, light.z};
+    float center[3]; // from the light
+    float halfSize[3];
+    for (int axis = 0; axis < 3; axis++) {
+        center[axis] = model[3][axis] - lights[axis];
+        halfSize[axis] = 0;
+        for (int i = 0; i < 3; i++) {
+            center[axis] += model[i][axis] * centers[i];
+            halfSize[axis] += std::abs(model[i][axis]) * halfSizes[i];
+        }
+    }
+
+    float nearestSide[3]; // the least that it is to the side of the light
+    for (int axis = 0; axis < 3; axis++) {
+        nearestSide[axis] = std::abs(center[axis]) - halfSize[axis];
+    }
+    uint32_t views = 0;
+    for (int axis = 0; axis < 3; axis++) {
+        float side = std::max({nearestSide[(axis + 1) % 3], nearestSide[(axis + 2) % 3], 0.0f}) / static_cast<float>(SixViewsSlope);
+        views |= static_cast<uint32_t>(halfSize[axis] + center[axis] >= side) << (2 * axis);
+        views |= static_cast<uint32_t>(halfSize[axis] - center[axis] >= side) << (2 * axis + 1);
+    }
+    return static_cast<uint8_t>(views);
+}
+
 bool isSame(const Vec3d& a, const Vec3d& b)
 {
     return a.x == b.x && a.y == b.y && a.z == b.z;
@@ -164,43 +218,47 @@ bool CanvasRenderer::startShadows()
     radius += step * std::sqrt(3) / 2;
     center = {std::round(center.x / step) * step, std::round(center.y / step) * step, std::round(center.z / step) * step};
 
-    // The light sees all of the ball if it's far enough away. Otherwise it sees as much as it can
-    // without making the shadows much less sharp.
-    constexpr double MaxSlope = 2.5;
-    Vec3d light{lightPosition.x, lightPosition.y, lightPosition.z};
-    double distance = (center - light).magnitude();
-    if (!(distance > radius * 1e-6)) {
-        return false; // it has no direction
+    if (!std::isfinite((center - Vec3d{lightPosition}).magnitude())) {
+        return false;
     }
-    double slope = distance > radius ? std::min(MaxSlope, radius / std::sqrt(distance * distance - radius * radius)) : MaxSlope;
-    double far = distance + radius;
-    double near = far / 1000;
-
-    Vec3d forward = (center - light) / distance;
-    const vec3 eye = {static_cast<float>(light.x), static_cast<float>(light.y), static_cast<float>(light.z)};
-    const vec3 target = {static_cast<float>(center.x), static_cast<float>(center.y), static_cast<float>(center.z)};
-    const vec3 up = {std::abs(forward.y) > 0.9 ? 1.0f : 0.0f, std::abs(forward.y) > 0.9 ? 0.0f : 1.0f, 0}; // any other direction
-    mat4x4 view;
-    mat4x4_look_at(view, eye, target, up);
-    const mat4x4 projection = {
-        {static_cast<float>(1 / slope), 0, 0, 0},
-        {0, static_cast<float>(1 / slope), 0, 0},
-        {0, 0, static_cast<float>(near / (far - near)), -1},
-        {0, 0, static_cast<float>(near * far / (far - near)), 0},
-    };
-    mat4x4_mul(frame.shadows.lightView, projection, view);
-    frame.shadows.pixelSize = static_cast<float>(2 * slope / ShadowMapSize);
+    setLightViews(center, radius);
     frame.shadows.distance = static_cast<float>(shadowDistance);
     shadowCamera = camera;
     shadowLight = lightPosition;
     return true;
 }
 
-void CanvasRenderer::addHiddenCaster(const StaticMesh& mesh, MeshId id, const CanvasInstance& instance)
+void CanvasRenderer::setLightViews(const Vec3d& center, double radius)
 {
-    auto [found, isNew] = hiddenCasterOf.try_emplace(id, hiddenCasters.size());
+    // One view is enough if the light is so far away that it sees all of the ball without looking
+    // very far to the sides, which would make the shadows much less sharp
+    constexpr double MaxSlope = 2.5;
+    auto& shadows = frame.shadows;
+    Vec3d light{lightPosition};
+    double distance = (center - light).magnitude();
+    double far = distance + radius;
+    double slope = distance > radius ? radius / std::sqrt(distance * distance - radius * radius) : MaxSlope;
+    if (slope < MaxSlope) {
+        shadows.numViews = 1;
+        viewFromLight(shadows.lightViews[0], light, (center - light) / distance, slope, far);
+    }
+    else {
+        shadows.numViews = 6;
+        slope = SixViewsSlope;
+        for (int view = 0; view < 6; view++) {
+            double along = view % 2 == 0 ? 1 : -1;
+            int axis = view / 2;
+            viewFromLight(shadows.lightViews[view], light, {axis == 0 ? along : 0, axis == 1 ? along : 0, axis == 2 ? along : 0}, slope, far);
+        }
+    }
+    shadows.pixelSize = static_cast<float>(2 * slope / shadows.viewSize());
+}
+
+void CanvasRenderer::addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, const CanvasInstance& instance)
+{
+    auto [found, isNew] = hiddenCasterOf.try_emplace(canvasMesh.id(), hiddenCasters.size());
     if (isNew) {
-        hiddenCasters.push_back({id, {}});
+        hiddenCasters.push_back({canvasMesh.id(), &canvasMesh.getBox(), {}});
         meshesInUse.push_back(mesh.internal);
     }
     hiddenCasters[found->second].instances.push_back(instance);
@@ -209,27 +267,74 @@ void CanvasRenderer::addHiddenCaster(const StaticMesh& mesh, MeshId id, const Ca
 void CanvasRenderer::collectCasters()
 {
     auto& casters = frame.shadows.casters;
+    casterBoxes.clear();
     for (size_t i = 0; i < frame.draws3d.size(); i++) {
         if (drawsCast[i]) {
             auto& draw = frame.draws3d[i];
             casters.push_back({draw.mesh, draw.firstVertex, draw.vertexCount, draw.firstInstance, draw.instanceCount});
+            casterBoxes.push_back(drawBoxes[i]);
         }
     }
     for (auto& hidden : hiddenCasters) {
         casters.push_back({hidden.mesh, 0, 0, static_cast<uint32_t>(frame.instances.size()), static_cast<uint32_t>(hidden.instances.size())});
+        casterBoxes.push_back(hidden.box);
         frame.instances.insert(frame.instances.end(), hidden.instances.begin(), hidden.instances.end());
     }
+    if (frame.shadows.numViews > 1) {
+        sortCastersByView();
+    }
+}
+
+// Most copies are only in one or two of the six views, so drawing all of them in each view would
+// take several times as long
+void CanvasRenderer::sortCastersByView()
+{
+    auto& shadows = frame.shadows;
+    constexpr uint8_t AllViews = 0b111111;
+    viewsOfInstances.clear();
+    for (size_t i = 0; i < shadows.casters.size(); i++) {
+        auto& caster = shadows.casters[i];
+        for (uint32_t copy = 0; copy < caster.instanceCount; copy++) {
+            auto& instance = frame.instances[caster.firstInstance + copy];
+            viewsOfInstances.push_back(casterBoxes[i] ? viewsWith(*casterBoxes[i], instance.model, shadowLight) : AllViews);
+        }
+    }
+
+    sortedCasters.clear();
+    for (uint32_t view = 0; view < 6; view++) {
+        const uint8_t* views = viewsOfInstances.data();
+        for (auto& caster : shadows.casters) {
+            auto isInThis = [view](uint8_t bits) { return (bits >> view & 1) != 0; };
+            auto numInThis = static_cast<uint32_t>(std::count_if(views, views + caster.instanceCount, isInThis));
+            if (numInThis > 0) {
+                auto& sorted = sortedCasters.emplace_back(caster);
+                sorted.view = view;
+                sorted.instanceCount = numInThis;
+                if (numInThis < caster.instanceCount) { // otherwise they are already together
+                    sorted.firstInstance = static_cast<uint32_t>(frame.instances.size());
+                    for (uint32_t copy = 0; copy < caster.instanceCount; copy++) {
+                        if (isInThis(views[copy])) {
+                            frame.instances.push_back(frame.instances[caster.firstInstance + copy]);
+                        }
+                    }
+                }
+            }
+            views += caster.instanceCount;
+        }
+    }
+    shadows.casters.swap(sortedCasters);
 }
 
 // ------------------------------------------------------------------- draws
 
-CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow)
+CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow, const MeshBox* box)
 {
     CanvasRect visible = intersect(clip, viewport);
     if (visible.width <= 0 || visible.height <= 0) {
         return nullptr;
     }
     drawsCast.push_back(castsShadow);
+    drawBoxes.push_back(box);
     auto& draw = frame.draws3d.emplace_back();
     draw.hasShadows = updateShadows();
     draw.draws2dBefore = static_cast<uint32_t>(frame.draws.size());
@@ -384,8 +489,9 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     bool isOpaque = look.tint.a == 255 && canvasMesh->isOpaque();
     bool castsShadow = isOpaque && !look.glows && updateShadows();
     if (canvasMesh->getBoneCount() == 0 && !canSee(canvasMesh->getBox(), model)) {
-        if (castsShadow && isInView(canvasMesh->getBox(), model, frame.shadows.lightView, {})) {
-            addHiddenCaster(mesh, canvasMesh->id(), instance);
+        auto& shadows = frame.shadows;
+        if (castsShadow && (shadows.numViews > 1 || isInView(canvasMesh->getBox(), model, shadows.lightViews[0], {}))) {
+            addHiddenCaster(mesh, *canvasMesh, instance);
         }
         return;
     }
@@ -399,7 +505,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
                    && frame.draws3d[index].draws2dBefore == frame.draws.size()
                    && (index + 1 == frame.draws3d.size() || (isOpaque && index >= firstOpenDraw3d));
     if (!canJoin) {
-        auto* draw = startDraw3d(castsShadow);
+        auto* draw = startDraw3d(castsShadow, canvasMesh->getBoneCount() == 0 ? &canvasMesh->getBox() : nullptr);
         if (!draw) {
             return;
         }
