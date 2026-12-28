@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <map>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace mssm {
@@ -68,7 +69,7 @@ void addTriangle(TriangularMesh<TVertex>& triangles, const TVertex (&corners)[3]
 
 // ---------------------------------------------------------------------- OBJ
 
-std::vector<ModelPart> readObj(const fs::path& path)
+ModelFile readObj(const fs::path& path)
 {
     tinyobj::attrib_t                attributes;
     std::vector<tinyobj::shape_t>    shapes;
@@ -80,21 +81,29 @@ std::vector<ModelPart> readObj(const fs::path& path)
         throw problem(path, error);
     }
 
-    std::vector<ModelPart> parts;
-    auto partWith = [&](const std::string& pictureFile) -> ModelPart& {
-        for (auto& part : parts) {
-            if (part.pictureFile == pictureFile) {
+    ModelFile model;
+    auto partWith = [&](std::optional<size_t> picture) -> ModelPart& {
+        for (auto& part : model.parts) {
+            if (part.picture == picture) {
                 return part;
             }
         }
-        parts.emplace_back().pictureFile = pictureFile;
-        return parts.back();
+        model.parts.emplace_back().picture = picture;
+        return model.parts.back();
+    };
+    auto pictureOf = [&](const std::string& file) {
+        auto found = std::ranges::find(model.pictures, file, &ModelPicture::file);
+        if (found == model.pictures.end()) {
+            model.pictures.push_back({file, {}});
+            return model.pictures.size() - 1;
+        }
+        return static_cast<size_t>(found - model.pictures.begin());
     };
 
     // The picture and color of each material, and of having none, which is last
     struct Look {
-        std::string picture;
-        Vec4f       color{1, 1, 1, 1};
+        std::optional<size_t> picture;
+        Vec4f                 color{1, 1, 1, 1};
     };
     std::vector<Look> looks;
     for (const auto& material : materials) {
@@ -103,7 +112,7 @@ std::vector<ModelPart> readObj(const fs::path& path)
             look.color = Vec4f{material.diffuse[0], material.diffuse[1], material.diffuse[2], 1.0f};
         }
         else {
-            look.picture = findPicture(path, material.diffuse_texname);
+            look.picture = pictureOf(findPicture(path, material.diffuse_texname));
         }
         looks.push_back(look);
     }
@@ -137,7 +146,7 @@ std::vector<ModelPart> readObj(const fs::path& path)
             addTriangle(partWith(look.picture).triangles, corners);
         }
     }
-    return parts;
+    return model;
 }
 
 // --------------------------------------------------------------------- glTF
@@ -159,12 +168,40 @@ PictureData decodePicture(const fs::path& path, const void* bytes, size_t numByt
     }
 }
 
+// A glTF file can say that its bumps are lower or higher than in the picture
+void changeBumps(PictureData& picture, float scale)
+{
+    for (int i = 0; i < picture.width * picture.height; i++) {
+        Color& c = picture.pixels[i];
+        Vec3d  normal{(c.r / 127.5 - 1) * scale, (c.g / 127.5 - 1) * scale, c.b / 127.5 - 1};
+        double length = normal.magnitude();
+        if (length > 0) {
+            auto toByte = [length](double v) { return static_cast<int>(std::lround((v / length + 1) * 127.5)); };
+            c = Color(toByte(normal.x), toByte(normal.y), toByte(normal.z));
+        }
+    }
+}
+
+// Whether two pictures lie on a surface in the same way. A corner only has one place in a picture.
+bool hasSamePlaces(const cgltf_texture_view& a, const cgltf_texture_view& b)
+{
+    // Without a transform, it has no scale either
+    auto placesOf = [](const cgltf_texture_view& view) {
+        const auto& t = view.transform;
+        int         uvSet = view.has_transform && t.has_texcoord ? t.texcoord : view.texcoord;
+        return view.has_transform ? std::array<float, 6>{static_cast<float>(uvSet), t.offset[0], t.offset[1], t.rotation, t.scale[0], t.scale[1]}
+                                  : std::array<float, 6>{static_cast<float>(uvSet), 0, 0, 0, 1, 1};
+    };
+    return placesOf(a) == placesOf(b);
+}
+
 class GltfReader
 {
     fs::path                                          path;
     std::unique_ptr<cgltf_data, decltype(&cgltf_free)> data{nullptr, cgltf_free};
     std::vector<ModelPart>                            parts;
-    std::vector<const cgltf_image*>                   images; // the one of each part
+    std::vector<ModelPicture>                         pictures;
+    std::map<std::pair<const cgltf_image*, float>, size_t> pictureNumbers; // for bumps, with their scale. Otherwise it's 1.
 
     Skeleton                                          skeleton;
     std::map<const cgltf_node*, int>                  jointNumbers;
@@ -220,9 +257,9 @@ public:
         }
         if (skeleton.animations.empty()) {
             stopMoving();
-            return {std::move(parts), {}};
+            return {std::move(parts), std::move(pictures), {}};
         }
-        return {std::move(parts), std::move(skeleton)};
+        return {std::move(parts), std::move(pictures), std::move(skeleton)};
     }
 
 private:
@@ -374,26 +411,60 @@ private:
 
     // ----------------------------------------------------- pictures and triangles
 
-    // Two materials with the same picture each have their own copy of it
-    ModelPart& partWith(const cgltf_image* image, std::optional<double> roughness, std::optional<double> metal)
+    // The part that looks the same as this one, which has no triangles yet
+    ModelPart& partLike(ModelPart look)
     {
-        for (size_t i = 0; i < parts.size(); i++) {
-            if (images[i] == image && parts[i].roughness == roughness && parts[i].metal == metal) {
-                return parts[i];
+        auto lookOf = [](const ModelPart& part) { return std::tie(part.picture, part.bumps, part.roughnessAndMetal, part.roughness, part.metal); };
+        for (auto& part : parts) {
+            if (lookOf(part) == lookOf(look)) {
+                return part;
             }
         }
-        ModelPart part;
-        part.roughness = roughness;
-        part.metal = metal;
-        if (image) {
-            loadPicture(*image, part);
-        }
-        images.push_back(image);
-        parts.push_back(std::move(part));
+        parts.push_back(std::move(look));
         return parts.back();
     }
 
-    void loadPicture(const cgltf_image& image, ModelPart& part) const
+    size_t numberOf(const cgltf_image& image)
+    {
+        auto found = pictureNumbers.find({&image, 1.0f});
+        if (found != pictureNumbers.end()) {
+            return found->second;
+        }
+        pictures.push_back(readPictureOf(image));
+        pictureNumbers[{&image, 1.0f}] = pictures.size() - 1;
+        return pictures.size() - 1;
+    }
+
+    // A model still works without its maps, so this leaves out the ones that are missing or that
+    // it can't read, instead of throwing an error
+    std::optional<size_t> numberOfMap(const cgltf_texture_view& view, float bumpScale = 1)
+    {
+        const cgltf_image* image = view.texture ? view.texture->image : nullptr;
+        if (!image) {
+            return {};
+        }
+        auto found = pictureNumbers.find({image, bumpScale});
+        if (found != pictureNumbers.end()) {
+            return found->second;
+        }
+        try {
+            ModelPicture picture = readPictureOf(*image);
+            if (!picture.data) {
+                picture = {"", readPictureFile(picture.file)};
+            }
+            if (bumpScale != 1) {
+                changeBumps(*picture.data, bumpScale);
+            }
+            pictures.push_back(std::move(picture));
+        }
+        catch (const std::runtime_error&) {
+            return {};
+        }
+        pictureNumbers[{image, bumpScale}] = pictures.size() - 1;
+        return pictures.size() - 1;
+    }
+
+    ModelPicture readPictureOf(const cgltf_image& image) const
     {
         std::string uri = image.uri ? image.uri : "";
         if (image.buffer_view) {
@@ -401,9 +472,9 @@ private:
             if (!bytes) {
                 throw problem(path, "one of its pictures is missing");
             }
-            part.picture = decodePicture(path, bytes, image.buffer_view->size);
+            return {"", decodePicture(path, bytes, image.buffer_view->size)};
         }
-        else if (uri.starts_with("data:")) {
+        if (uri.starts_with("data:")) {
             // The picture is written as letters, 4 for every 3 bytes
             size_t start = uri.find(";base64,");
             if (start == std::string::npos) {
@@ -419,12 +490,32 @@ private:
             void*         bytes{};
             check(cgltf_load_buffer_base64(&options, numBytes, letters.c_str(), &bytes));
             std::unique_ptr<void, decltype(&std::free)> owned{bytes, std::free};
-            part.picture = decodePicture(path, bytes, numBytes);
+            return {"", decodePicture(path, bytes, numBytes)};
         }
-        else {
-            uri.resize(cgltf_decode_uri(uri.data())); // %20 is a space
-            part.pictureFile = findPicture(path, uri);
+        uri.resize(cgltf_decode_uri(uri.data())); // %20 is a space
+        return {findPicture(path, uri), {}};
+    }
+
+    // Without a color picture, the first map decides where the corners are in the pictures
+    void addMaps(const cgltf_material& material, ModelPart& look, const cgltf_texture_view*& view)
+    {
+        auto add = [&](std::optional<size_t>& map, const cgltf_texture_view& mapView, float bumpScale = 1) {
+            if (mapView.texture && (!view || hasSamePlaces(*view, mapView))) {
+                map = numberOfMap(mapView, bumpScale);
+                view = map ? &mapView : view;
+            }
+        };
+        if (material.has_pbr_metallic_roughness) {
+            const auto& metallicRoughness = material.pbr_metallic_roughness;
+            add(look.roughnessAndMetal, metallicRoughness.metallic_roughness_texture);
+            // If there is a picture that can't be used, these numbers alone would be wrong. Such files
+            // often say that everything is metal, and the picture says where it isn't.
+            if (look.roughnessAndMetal || !metallicRoughness.metallic_roughness_texture.texture) {
+                look.roughness = metallicRoughness.roughness_factor;
+                look.metal = metallicRoughness.metallic_factor;
+            }
         }
+        add(look.bumps, material.normal_texture, material.normal_texture.scale);
     }
 
     void addPrimitive(const cgltf_primitive& primitive, const cgltf_node& node)
@@ -441,20 +532,13 @@ private:
 
         // The look
         Vec4f                     color{1, 1, 1, 1};
-        const cgltf_texture_view* view{};
-        std::optional<double>     roughness;
-        std::optional<double>     metal;
+        const cgltf_texture_view* view{}; // says where each corner is in the pictures
+        ModelPart                 look;
         if (const cgltf_material* material = primitive.material) {
             const float* factor{};
             if (material->has_pbr_metallic_roughness) {
                 factor = material->pbr_metallic_roughness.base_color_factor;
                 view = &material->pbr_metallic_roughness.base_color_texture;
-                // With a picture of them, these numbers alone would be wrong. Such files often say
-                // that everything is metal, and the picture says where it isn't.
-                if (!material->pbr_metallic_roughness.metallic_roughness_texture.texture) {
-                    roughness = material->pbr_metallic_roughness.roughness_factor;
-                    metal = material->pbr_metallic_roughness.metallic_factor;
-                }
             }
             else if (material->has_pbr_specular_glossiness) { // in older files
                 factor = material->pbr_specular_glossiness.diffuse_factor;
@@ -464,13 +548,20 @@ private:
                 color = Vec4f{toScreenColor(factor[0]), toScreenColor(factor[1]), toScreenColor(factor[2]), 1.0f};
             }
         }
-        const cgltf_image* image{};
-        int                uvSet = 0;
         if (view && view->texture) {
-            image = view->texture->image;
-            if (!image) {
+            if (!view->texture->image) {
                 throw problem(path, "its pictures aren't PNG or JPEG. Export it again with one of those");
             }
+            look.picture = numberOf(*view->texture->image);
+        }
+        else {
+            view = nullptr;
+        }
+        if (primitive.material) {
+            addMaps(*primitive.material, look, view);
+        }
+        int uvSet = 0;
+        if (view) {
             uvSet = view->has_transform && view->transform.has_texcoord ? view->transform.texcoord : view->texcoord;
         }
 
@@ -536,7 +627,7 @@ private:
         }
 
         // The triangles
-        auto&  triangles = partWith(image, roughness, metal).skinned;
+        auto&  triangles = partLike(std::move(look)).skinned;
         size_t count = primitive.indices ? primitive.indices->count : vertices.size();
         auto   corner = [&](size_t i) { return vertices.at(primitive.indices ? cgltf_accessor_read_index(primitive.indices, i) : i); };
         for (size_t i = 0; i + 2 < count; i += isStrip || isFan ? 1 : 3) {
@@ -575,7 +666,7 @@ ModelFile readModelFile(const std::string& file)
 
     ModelFile model;
     if (type == ".obj") {
-        model.parts = readObj(path);
+        model = readObj(path);
     }
     else if (type == ".glb" || type == ".gltf") {
         model = GltfReader(path).read();
