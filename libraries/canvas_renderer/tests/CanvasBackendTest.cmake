@@ -13,8 +13,6 @@ function(mssm_add_canvas_backend_tests target)
     endif()
     target_include_directories(${target} PRIVATE "${tests}")
 
-    # In a folder of its own, because each back end can have different assets
-    set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}_program")
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${tests}/../../fonts/assets/fonts" "$<TARGET_FILE_DIR:${target}>/assets/fonts"
         VERBATIM
