@@ -212,6 +212,41 @@ g.addSpotLight(player.pos, player.forward(), 0.4, WHITE, 25); // a flashlight
 
 The `night_street` example has street lamps and a car with headlights.
 
+## Metal, polish and bumps
+
+An object can be made of metal, or be polished or dull. In the program above, add these lines after the loop that makes the crates and coins:
+
+```cpp
+for (Object3d& coin : coins) {
+    coin.roughness = 0.2; // from 0 for a mirror to 1 for something dull
+    coin.metal = 1;       // 1 for metal, and 0 for everything else
+}
+```
+
+If you added the lamps from the section before, remove `coin.glows = true;`, because light doesn't change things that glow.
+
+A `Material` covers a shape with several pictures that belong together, so a flat side can look like real bricks. You can download such pictures for free from [ambientCG](https://ambientcg.com) or [Poly Haven](https://polyhaven.com/textures). Download them as JPG or PNG, look for the ones named color, normal and roughness, and put them in the `assets` folder of your program. Then replace the line that makes `crateModel`:
+
+```cpp
+Material bricks{
+    .picture = Image(g, "bricks_color.png"),
+    .bumps = Image(g, "bricks_normal.png"),
+    .roughness = Image(g, "bricks_roughness.png")
+};
+Model crateModel = Model::box(g, {2, 1.5, 2}, bricks);
+```
+
+![The same game with crates made of raised bricks, and coins made of shiny metal](images/materials3d.png)
+
+- **Every picture is optional.** There is also `.metal`, which is white where there is metal, and `.color`, for when you don't have a color picture.
+- **Keep them in this order:** `.color`, `.picture`, `.bumps`, `.roughness`, `.metal`. Otherwise the program doesn't compile.
+- **If bumps look like dents,** you have a normal map for DirectX. Use the one with "GL" in its name, for OpenGL.
+- **Bumps are only light and shadow.** The shape stays flat, so you can see that at its edges.
+- **Metal is dark where there is nothing bright to reflect.** It doesn't reflect other objects, only lights and a simple sky and ground.
+- **Models from glTF files** bring their own materials, so you don't have to do anything.
+
+The `night_street` example has a wet road with puddles that reflect the lamps, and makes its pictures in the program.
+
 ## Use a model from a file
 
 Models can be glTF files (`.glb` or `.gltf`) or OBJ files. To try the knight from the `gem_hunt` example, type this in the `mssm_code` folder:
