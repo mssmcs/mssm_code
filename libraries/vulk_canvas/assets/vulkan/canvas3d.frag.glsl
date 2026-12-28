@@ -15,10 +15,16 @@ layout(set = 1, binding = 0) uniform Settings {
     float shadowViewSize; // how many of the map's pixels each view is wide and high
     int numLightViews; // 1 or 6
     int numLights; // besides the one above
+    int maps; // which ones there are, as in CanvasMaps::bits
     mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 
 layout(set = 1, binding = 2) uniform sampler2DShadow shadowMap;
+
+// The ones in CanvasMaps
+layout(set = 2, binding = 0) uniform sampler2D bumps;
+layout(set = 2, binding = 1) uniform sampler2D roughnessMap;
+layout(set = 2, binding = 2) uniform sampler2D metalMap;
 
 // The same as CanvasLight in canvasbackend.h
 struct Light {
@@ -172,8 +178,38 @@ vec3 otherLights(Surface surface) {
     return sum;
 }
 
+// The normal of a surface with bumps. The WebGPU shader does the same.
+//
+// The bumps' picture says how far to lean to its right and to its top. How the position and uv change
+// from one pixel to the next tells where those are, so meshes don't need to have them.
+vec3 withBumps(vec3 normal, vec3 position, vec2 uv) {
+    vec3 bump = texture(bumps, uv).xyz * 2.0 - 1.0;
+    vec2 uvX = dFdx(uv);
+    vec2 uvY = dFdy(uv);
+    vec3 acrossX = cross(dFdy(position), normal);
+    vec3 acrossY = cross(normal, dFdx(position));
+    float side = sign(dot(dFdx(position), acrossX)); // -1 if the screen's y goes down
+    vec3 right = side * (acrossX * uvX.x + acrossY * uvY.x);
+    vec3 down = side * (acrossX * uvX.y + acrossY * uvY.y);
+    float size = max(max(length(right), length(down)), 1e-15);
+    return direction((bump.x * right - bump.y * down) / size + bump.z * normal);
+}
+
 void main() {
     vec4 color = fragColor * texture(image, fragUv);
+    vec3 flatNormal = direction(worldNormal);
+    vec3 normal = flatNormal;
+    float roughness = material.x;
+    float metal = material.y;
+    if ((settings.maps & 1) != 0) {
+        normal = withBumps(flatNormal, worldPosition, fragUv);
+    }
+    if ((settings.maps & 2) != 0) {
+        roughness *= texture(roughnessMap, fragUv).g;
+    }
+    if ((settings.maps & 4) != 0) {
+        metal *= texture(metalMap, fragUv).b;
+    }
     if (glows != 0.0) {
         outColor = color;
         return;
@@ -181,13 +217,12 @@ void main() {
 
     Surface surface;
     surface.position = worldPosition;
-    surface.normal = direction(worldNormal);
+    surface.normal = normal;
     surface.toCamera = direction(settings.cameraPosition - worldPosition);
     surface.color = color.rgb;
     surface.shine = vec3(0.0);
-    surface.roughness = material.x;
+    surface.roughness = roughness;
     if (surface.roughness >= 0.0) {
-        float metal = material.y;
         surface.roughness = max(surface.roughness, 0.08); // otherwise the reflection of a light is too small to see
         surface.color = color.rgb * (1.0 - metal);
         surface.shine = mix(vec3(0.04), color.rgb, metal);
@@ -197,7 +232,7 @@ void main() {
     vec3 toLight = direction(settings.lightPosition - surface.position);
     vec3 direct = reflected(surface, toLight);
     if (direct != vec3(0.0)) {
-        direct *= lightAt(surface.position, surface.normal, toLight);
+        direct *= lightAt(surface.position, flatNormal, toLight);
     }
     vec3 ambient = 0.1 * surface.color;
     if (surface.roughness >= 0.0) {

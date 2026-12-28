@@ -2,6 +2,7 @@
 //
 // vulkan_benchmark uses this file too.
 
+#include "game3d.h"
 #include "graphics3d.h"
 #include "modelshapes.h"
 #include "staticmesh.h"
@@ -190,6 +191,24 @@ int main(int argc, char** argv)
         mat4x4_identity(matrix);
         g.drawMesh(wall, matrix, look);
     };
+
+    // The same wall with only a color picture, and with all of the pictures that a Material can have
+    auto grain = [&](Color a, Color b) {
+        Image image(g, 1024, 1024, a, true);
+        for (int y = 0; y < 1024; y++) {
+            for (int x = 0; x < 1024; x++) {
+                image.setPixel(x, y, (x * y / 64) % 2 ? a : b);
+            }
+        }
+        image.updatePixels();
+        return image;
+    };
+    Object3d paintedWall(Model::box(g, {200, 200, 1}, grain(ORANGE, RED)));
+    Object3d bumpyWall(Model::box(g, {200, 200, 1},
+                                  Material{.picture = grain(ORANGE, RED),
+                                           .bumps = grain(Color(128, 128, 255), Color(180, 128, 240)),
+                                           .roughness = grain(WHITE, GREY),
+                                           .metal = grain(BLACK, WHITE)}));
     auto addLamps = [&](int count) {
         const Color colors[] = {RED, GREEN, BLUE};
         for (int i = 0; i < count; i++) {
@@ -217,6 +236,8 @@ int main(int argc, char** argv)
         {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
         {"a wall", [&] { drawWall(); }},
         {"a wall of metal", [&] { drawWall({.roughness = 0.5, .metal = 1}); }},
+        {"a wall with a picture", [&] { paintedWall.draw(g); }},
+        {"a wall with a picture and maps", [&] { bumpyWall.draw(g); }},
         {"a wall with 16 more lights", [&] { addLamps(16); drawWall(); }},
         {"a wall with 64 more lights", [&] { addLamps(64); drawWall(); }},
         {"20,000 boxes, 16 more lights", [&] { addLamps(16); drawManyBoxes(box, box); }},
@@ -248,10 +269,10 @@ int main(int argc, char** argv)
             continue;
         }
         if (scene == scenes.size()) {
-            g.text({40, 580}, 16, "Hold the space bar to see a picture with one of each kind of thing", GREY);
+            g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 46 + 22.0 * i;
+                double y = 46 + 21.0 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;

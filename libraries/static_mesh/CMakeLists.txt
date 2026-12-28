@@ -1,5 +1,5 @@
 set(NAME "static_mesh")
-# DEPENDS_ON: color half_edge triangularmesh
+# DEPENDS_ON: color half_edge image triangularmesh
 
 add_library(${NAME} STATIC
     staticmesh.h
@@ -14,6 +14,7 @@ set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
 
 target_link_libraries(${NAME} PUBLIC
     half_edge
+    image_base
     mssm_color
     triangularmesh
 )

@@ -428,6 +428,155 @@ TEST_F(CanvasBackend3dTest, MaterialsWorkWithAddedLightsAndBones)
     EXPECT_LT(at(56, 30).g, at(50, 30).g / 2);
 }
 
+// A picture with one color
+static Image plain(ImageLoader& images, Color color)
+{
+    return Image{images, 4, 4, color};
+}
+
+TEST_F(CanvasBackend3dTest, BumpsLeanTheSurface)
+{
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    // These lean 0.6 to the right and to the top of the picture
+    StaticMesh right{loader, square(-10, -10, 20, 0, WHITE), plain(images, WHITE), {.bumps = plain(images, Color(204, 128, 230))}};
+    StaticMesh up{loader, square(-10, -10, 20, 0, WHITE), plain(images, WHITE), {.bumps = plain(images, Color(128, 204, 230))}};
+    auto swapped = square(-10, -10, 20, 0, WHITE);
+    for (auto& vertex : swapped.vertices) {
+        vertex.uv = {-vertex.uv.x, vertex.uv.y}; // the picture is mirrored
+    }
+    StaticMesh left{loader, swapped, plain(images, WHITE), {.bumps = plain(images, Color(204, 128, 230))}};
+    mat4x4 turned; // a quarter to the left, so its right is up
+    mat4x4_rotate_Z(turned, model, static_cast<float>(std::acos(0.0)));
+
+    const Vec3d toRight{1, 0, 0};
+    const Vec3d toLeft{-1, 0, 0};
+    const Vec3d toTop{0, 1, 0};
+    const Vec3d toBottom{0, -1, 0};
+    auto brightnessOf = [&](const StaticMesh& mesh, const mat4x4& matrix, Vec3d toLight) {
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams(toLight * 100000, WHITE);
+        canvas->drawMesh(mesh, matrix);
+        finish();
+        return static_cast<int>(at(50, 30).r);
+    };
+    // A surface that leans 0.6 toward the light reflects it mostly to the camera, but 0.28 back
+    // from there. The middle of the pixel is at 0.5, -0.5, 0.
+    auto lit = [](Vec3d toLight) {
+        Vec3d  reflected = Vec3d{0, 0, 0.96} - toLight * 0.28;
+        Vec3d  toCamera = Vec3d{-0.5, 0.5, 10}.unit();
+        double shine = std::pow(reflected.x * toCamera.x + reflected.y * toCamera.y + reflected.z * toCamera.z, 32);
+        return 255 * (0.1 + 0.7 * 0.6 + shine);
+    };
+    EXPECT_NEAR(brightnessOf(right, model, toRight), lit(toRight), 5);
+    EXPECT_NEAR(brightnessOf(right, model, toLeft), 25, 1);
+    EXPECT_NEAR(brightnessOf(right, model, toTop), 25, 2);
+    EXPECT_NEAR(brightnessOf(up, model, toTop), lit(toTop), 5);
+    EXPECT_NEAR(brightnessOf(up, model, toBottom), 25, 1);
+    EXPECT_NEAR(brightnessOf(left, model, toLeft), lit(toLeft), 5);
+    EXPECT_NEAR(brightnessOf(left, model, toRight), 25, 1);
+    EXPECT_NEAR(brightnessOf(right, turned, toTop), lit(toTop), 5);
+    EXPECT_NEAR(brightnessOf(right, turned, toRight), 25, 2);
+}
+
+TEST_F(CanvasBackend3dTest, PicturesOfRoughnessAndMetalAreLikeTheNumbers)
+{
+    canvas->setLightParams({5, 3, 10}, WHITE);
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    const Color brown(200, 120, 60);
+    auto shape = square(-15, -15, 30, 0, brown);
+    auto draw = [&](const SurfaceMaps& maps, const MeshLook& look) {
+        StaticMesh mesh{loader, shape, plain(images, WHITE), maps};
+        canvas->beginFrame(100, 60);
+        canvas->drawMesh(mesh, model, look);
+        finish();
+        std::vector<Color> pixels;
+        for (int y = 20; y < 40; y++) {
+            for (int x = 40; x < 60; x++) {
+                pixels.push_back(at(x, y));
+            }
+        }
+        return pixels;
+    };
+    auto expectSame = [](const std::vector<Color>& a, const std::vector<Color>& b, const char* what) {
+        for (size_t i = 0; i < a.size(); i++) {
+            ASSERT_NEAR(a[i].r, b[i].r, 1) << what << i;
+            ASSERT_NEAR(a[i].g, b[i].g, 1) << what << i;
+            ASSERT_NEAR(a[i].b, b[i].b, 1) << what << i;
+        }
+    };
+    const Color gray(102, 102, 102); // 0.4
+    expectSame(draw({.roughness = plain(images, gray)}, {}), draw({}, {.roughness = 0.4}), "roughness ");
+    expectSame(draw({.metal = plain(images, gray)}, {}), draw({}, {.roughness = 0.5, .metal = 0.4}), "metal ");
+    expectSame(draw({.roughness = plain(images, gray)}, {.roughness = 0.5, .metal = 1}), draw({}, {.roughness = 0.2, .metal = 1}), "times ");
+    // One picture for both, as in glTF files
+    Image both = plain(images, Color(255, 102, 153));
+    expectSame(draw({.roughness = both, .metal = both}, {}), draw({}, {.roughness = 0.4, .metal = 0.6}), "both ");
+}
+
+TEST_F(CanvasBackend3dTest, MapsInTheDistanceAreAveragesAndCanChange)
+{
+    canvas->setLightParams({0, 0, 1000}, WHITE);
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    Image checkered(images, 256, 256, BLACK, true);
+    fillCheckerboard(checkered, WHITE, BLACK);
+    StaticMesh withMap{loader, square(-10, -10, 20, 0, ORANGE), plain(images, WHITE), {.metal = checkered}};
+    StaticMesh withNumber{loader, square(-10, -10, 20, 0, ORANGE)};
+    for (double metal : {0.5, 1.0, 0.0}) {
+        if (metal != 0.5) {
+            Color color = metal == 1 ? WHITE : BLACK;
+            fillCheckerboard(checkered, color, color);
+        }
+        canvas->beginFrame(100, 60);
+        canvas->drawMesh(withMap, model);
+        finish();
+        Color mapped = at(50, 30);
+        canvas->beginFrame(100, 60);
+        canvas->drawMesh(withNumber, model, {.metal = metal});
+        finish();
+        EXPECT_NEAR(mapped.r, at(50, 30).r, 2) << metal;
+        EXPECT_NEAR(mapped.g, at(50, 30).g, 2) << metal;
+        EXPECT_NEAR(mapped.b, at(50, 30).b, 2) << metal;
+    }
+}
+
+TEST_F(CanvasBackend3dTest, MapsStayWithTheirOwnMesh)
+{
+    canvas->setLightParams({100000, 0, 0}, WHITE);
+    CanvasImageLoader images{backend()};
+    CanvasMeshLoader loader{backend()};
+    TriangularMesh<SkinnedVertex> bent;
+    auto shape = square(-5, -5, 10, 0, WHITE);
+    for (const auto& corner : shape.vertices) {
+        bent.vertices.push_back({corner, {0, 0, 0, 0}, {1, 0, 0, 0}});
+    }
+    bent.indices = shape.indices;
+    const BoneMatrix bones[] = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 20, 0, 0, 1}}; // 20 to the right
+    StaticMesh without{loader, shape};
+
+    // The pictures are new in each round, and the old ones are gone
+    for (int round = 0; round < 5; round++) {
+        Color lean = round % 2 == 0 ? Color(204, 128, 230) : Color(52, 128, 230); // to the right, or to the left
+        StaticMesh bumpy{loader, shape, plain(images, WHITE), {.bumps = plain(images, lean)}};
+        StaticMesh bumpyWithBones{loader, bent, plain(images, WHITE), {.bumps = plain(images, lean)}};
+        canvas->beginFrame(100, 60);
+        canvas->drawMesh(bumpy, model);
+        canvas->rect({0, 0}, 10, 10, TRANSPARENT, BLUE);
+        canvas->drawMesh(bumpyWithBones, model, {.bones = bones});
+        mat4x4 left;
+        mat4x4_translate(left, -20, 0, 0);
+        canvas->drawMesh(without, left);
+        canvas->line3d({-20, 20, 0}, {20, 20, 0}, GREEN);
+        finish();
+        EXPECT_EQ(at(50, 30).r > 100, round % 2 == 0) << round;
+        EXPECT_EQ(at(70, 30).r > 100, round % 2 == 0) << round;
+        EXPECT_NEAR(at(30, 30).r, 25, 1) << round;
+        EXPECT_EQ(at(5, 5), BLUE);
+    }
+}
+
 TEST_F(CanvasBackend3dTest, LookChangesAMeshButNotLaterShapes)
 {
     CanvasMeshLoader loader{backend()};

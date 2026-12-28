@@ -47,6 +47,7 @@ enum class MeshType {
 namespace mssm {
     class Graphics3d;
     class Image;
+    struct SurfaceMaps;
 }
 
 class StaticMeshInternal {
@@ -61,8 +62,8 @@ public:
 class MeshLoader {
 public:
     virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV> &triMesh) = 0;
-    virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV> &triMesh, const mssm::Image& texture) = 0;
-    virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex> &triMesh, const mssm::Image& texture) = 0;
+    virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV> &triMesh, const mssm::Image& texture, const mssm::SurfaceMaps& maps) = 0;
+    virtual std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex> &triMesh, const mssm::Image& texture, const mssm::SurfaceMaps& maps) = 0;
     virtual std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) = 0;
 };
 
@@ -75,6 +76,8 @@ public:
     StaticMesh(MeshLoader& meshLoader, const TriangularMesh<Vertex3dUV> &triMesh);
     StaticMesh(MeshLoader& meshLoader, const TriangularMesh<Vertex3dUV> &triMesh, const mssm::Image& texture);
     StaticMesh(MeshLoader& meshLoader, const TriangularMesh<SkinnedVertex> &triMesh, const mssm::Image& texture);
+    StaticMesh(MeshLoader& meshLoader, const TriangularMesh<Vertex3dUV> &triMesh, const mssm::Image& texture, const mssm::SurfaceMaps& maps);
+    StaticMesh(MeshLoader& meshLoader, const TriangularMesh<SkinnedVertex> &triMesh, const mssm::Image& texture, const mssm::SurfaceMaps& maps);
     StaticMesh(MeshLoader& meshLoader, const std::string& filepath);
 };
 

@@ -7,6 +7,7 @@
 #include "canvasbackend.h"
 #include "image.h"
 #include "staticmesh.h"
+#include "surfacemaps.h"
 
 namespace mssm {
 
@@ -23,12 +24,13 @@ private:
     uint32_t                     indexCount;
     uint32_t                     boneCount;
     std::optional<Image>         texture;
+    SurfaceMaps                  maps;
     MeshBox                      box;
     bool                         hasOpaqueColors;
 
 public:
     template <typename TVertex>
-    CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture);
+    CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture, const SurfaceMaps& maps);
     ~CanvasMesh() override;
 
     CanvasMesh(const CanvasMesh&) = delete;
@@ -45,6 +47,7 @@ public:
         return boneCount > 0 ? MeshType::Skinned : texture ? MeshType::Textured : MeshType::Standard;
     }
     const Image* getTexture() const override { return texture ? &*texture : nullptr; }
+    const SurfaceMaps& getMaps() const { return maps; }
 };
 
 // Meshes for any graphics back end that implements CanvasBackend. CanvasRenderer draws them.
@@ -57,8 +60,8 @@ public:
     explicit CanvasMeshLoader(CanvasBackend& backend) : backend{backend} {}
 
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh) override;
-    std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const Image& texture) override;
-    std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image& texture) override;
+    std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const Image& texture, const SurfaceMaps& maps) override;
+    std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image& texture, const SurfaceMaps& maps) override;
 
     // Not implemented for any back end yet. Use loadTriangularMesh() from triangularmesh.h.
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override;

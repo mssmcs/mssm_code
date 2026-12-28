@@ -63,6 +63,7 @@ private:
     // These are made when the first 3D frame needs them
     Pipelines2d      pipelines2dWithDepth;
     WebGpuBindLayout settingsLayout; // 3D group 0: Settings3d, different for each draw
+    WebGpuBindLayout mapsLayout;     // 3D group 2: CanvasMaps
     WebGpuPipeline   trianglePipeline;
     WebGpuPipeline   linePipeline;
     WebGpuPipeline   skinnedPipeline; // for meshes with bones
@@ -85,6 +86,7 @@ private:
 
     std::map<TextureId, Texture> textures;
     TextureId nextTextureId{1};
+    std::map<CanvasMaps, WebGpuBindGroup> mapsBindGroups; // made when they are first drawn
     std::map<MeshId, Mesh> meshes;
     MeshId nextMeshId{1};
     TextureId white{NoTexture}; // one white pixel, for drawing plain colors
@@ -103,6 +105,7 @@ private:
 
     WebGpuShader createShader(const char* code);
     WebGpuBindGroup createTextureBindGroup(WGPUTextureView view, WGPUSampler sampler);
+    WGPUBindGroup bindGroupOf(const CanvasMaps& maps);
     WebGpuBuffer createBuffer(WGPUBufferUsage usage, const void* data, uint64_t numBytes);
     template <typename TVertex>
     MeshId addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices);
@@ -121,6 +124,7 @@ private:
     bool upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes);
     void upload3d(const CanvasFrame& frame);
     void makeSmallerCopies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of textures that changed
+    void makeSmallerCopies(WGPUCommandEncoder encoder, Texture& texture);
 
     void drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame);
     void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame);

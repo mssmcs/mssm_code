@@ -149,6 +149,40 @@ TEST_F(Object3dTest, KeepsItsPictureAlive)
     EXPECT_EQ(finish().at(0).texture, texture);
 }
 
+TEST_F(Object3dTest, CanHaveAMaterialWithSeveralPictures)
+{
+    Material bricks{.color = GREEN,
+                    .picture = Image(loader, 2, 2, ORANGE),
+                    .bumps = Image(loader, 2, 2, BLUE),
+                    .roughness = Image(loader, 2, 2, WHITE)};
+    Object3d wall(Model::box(loader, {4, 3, 1}, bricks));
+    Object3d copy(wall);
+    copy.roughness = 0.5;
+    wall.draw(*canvas);
+    copy.draw(*canvas);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_EQ(draws[0].instanceCount, 2u);
+    EXPECT_EQ(draws[0].texture, bricks.picture->textureIndex());
+    const CanvasMaps maps{.bumps = bricks.bumps->textureIndex(), .roughness = bricks.roughness->textureIndex()};
+    EXPECT_EQ(draws[0].maps, maps);
+    EXPECT_EQ(backend.frame.instances.at(0).roughness, 1);
+    EXPECT_EQ(backend.frame.instances.at(1).roughness, 0.5f);
+    EXPECT_EQ(backend.meshes.at(draws[0].mesh).vertices.at(0).color.x, 0);
+    EXPECT_EQ(backend.meshes.at(draws[0].mesh).vertices.at(0).color.y, 1);
+}
+
+TEST_F(Object3dTest, MapsWorkWithoutAPicture)
+{
+    Object3d ball(Model::sphere(loader, 1, Material{.color = RED, .metal = Image(loader, 2, 2, WHITE)}));
+    ball.draw(*canvas);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_EQ(backend.textures.at(draws[0].texture).pixels, std::vector<unsigned char>(4, 255));
+    EXPECT_NE(draws[0].maps.metal, NoTexture);
+    EXPECT_EQ(draws[0].maps.bumps, NoTexture);
+}
+
 TEST_F(Object3dTest, MakesAModelFromTriangles)
 {
     TriangularMesh<Vertex3dUV> triangle;

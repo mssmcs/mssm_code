@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -98,6 +99,21 @@ struct CanvasInstance {
     float metal{0};
 };
 
+// The pictures of a mesh's SurfaceMaps. Any of them can be NoTexture. They repeat like the texture,
+// and are also drawn as averages if they're smaller on the screen.
+struct CanvasMaps {
+    TextureId bumps{NoTexture};
+    TextureId roughness{NoTexture}; // in the green part. The instance's roughness is multiplied by it.
+    TextureId metal{NoTexture};     // in the blue part. The instance's metal is multiplied by it.
+
+    auto operator<=>(const CanvasMaps&) const = default;
+
+    bool has(TextureId texture) const { return texture == bumps || texture == roughness || texture == metal; }
+
+    // Which of them there are, for the shaders: 1 for bumps, plus 2 for roughness, plus 4 for metal
+    int32_t bits() const { return (bumps != NoTexture ? 1 : 0) + (roughness != NoTexture ? 2 : 0) + (metal != NoTexture ? 4 : 0); }
+};
+
 // Copies of one mesh, or a run of triangles or lines in 3D. The front of a triangle is the side that
 // shows its corners counterclockwise, and only the front is drawn.
 struct CanvasDraw3d {
@@ -109,6 +125,7 @@ struct CanvasDraw3d {
     bool       isLines{false};   // 2 vertices each, and light doesn't change their color
 
     TextureId  texture{NoTexture}; // repeats outside of 0 to 1
+    CanvasMaps maps;
     CanvasRect clip;               // always inside the canvas, and never empty
     bool       hasShadows{false};  // whether CanvasFrame::shadows fall on it
 
