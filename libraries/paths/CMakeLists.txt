@@ -3,7 +3,7 @@ set(NAME "mssm_paths")
 CPMAddPackage(
     NAME  platform_folders
     GIT_REPOSITORY  https://github.com/sago007/PlatformFolders.git
-    GIT_TAG 4.2.0
+    GIT_TAG 4.3.0
     GIT_SHALLOW     TRUE
     EXCLUDE_FROM_ALL TRUE
 )
