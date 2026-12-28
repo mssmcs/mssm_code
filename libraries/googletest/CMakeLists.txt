@@ -16,6 +16,13 @@ if(NOT TARGET gtest AND NOT TARGET GTest::gtest)
     )
 endif()
 
+# GoogleTest calls _Exit. In MinGW 15.1 for msvcrt.dll (the compiler in Qt 6.13's MinGW kit), the
+# linker finds it first in libmingw32, where it needs functions that only the newer UCRT has.
+# The one in libmingwex works with both.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND TARGET gtest)
+    target_link_libraries(gtest PUBLIC mingwex)
+endif()
+
 if(NOT TARGET ${NAME})
     add_library(${NAME} INTERFACE)
 endif()

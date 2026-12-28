@@ -46,7 +46,8 @@ if (WIN32)
 
     add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 
-    target_sources(${NAME} PUBLIC
+    # PRIVATE, or every program that uses the library compiles these files again
+    target_sources(${NAME} PRIVATE
         ${camera_SOURCE_DIR}/win/platformcontext.cpp
         ${camera_SOURCE_DIR}/win/platformstream.cpp
     )
@@ -80,7 +81,7 @@ endif()
 
 if (LINUX)
     include_directories(${camera_SOURCE_DIR}/linux/contrib/libjpeg-turbo-dev)
-    target_sources(${NAME} PUBLIC
+    target_sources(${NAME} PRIVATE
         ${camera_SOURCE_DIR}/linux/platformcontext.cpp
         ${camera_SOURCE_DIR}/linux/platformstream.cpp
         ${camera_SOURCE_DIR}/linux/mjpeghelper.cpp
@@ -91,15 +92,15 @@ if (LINUX)
     # add pthreads library
     set(THREADS_PREFER_PTHREAD_FLAG ON)
     find_package(Threads REQUIRED)
-    target_link_libraries(${PROJECT_NAME}  Threads::Threads)
+    target_link_libraries(${NAME} PUBLIC Threads::Threads)
 
     # add turbojpeg library
     find_package(PkgConfig REQUIRED)
     pkg_search_module(TurboJPEG libturbojpeg)
     if( TurboJPEG_FOUND )
         link_directories(${TurboJPEG_LIBDIR})
-        target_include_directories(${PROJECT_NAME}  ${TurboJPEG_INCLUDE_DIRS})
-        target_link_libraries(${PROJECT_NAME}  ${TurboJPEG_LIBRARIES})
+        target_include_directories(${NAME} PRIVATE ${TurboJPEG_INCLUDE_DIRS})
+        target_link_libraries(${NAME} PUBLIC ${TurboJPEG_LIBRARIES})
     else()
         # compile libjpeg-turbo for MJPEG decoding support
         # right now, we need to disable SIMD because it
@@ -109,7 +110,7 @@ if (LINUX)
         set(WITH_SIMD OFF)
         set(TurboJPEG_LIBRARIES turbojpeg-static)
         add_subdirectory(${camera_SOURCE_DIR}/linux/contrib/libjpeg-turbo-dev)
-        target_link_libraries(${PROJECT_NAME}  ${TurboJPEG_LIBRARIES})
+        target_link_libraries(${NAME} PUBLIC ${TurboJPEG_LIBRARIES})
     endif()
 endif()
 

@@ -40,6 +40,12 @@ jobs:
             cxx: g++
             toolchain: https://github.com/niXman/mingw-builds-binaries/releases/download/13.1.0-rt_v11-rev1/x86_64-13.1.0-release-posix-seh-msvcrt-rt_v11-rev1.7z
             sha256: 6b41fdf246756c04d2ac413d8835e347ffc18fdeda265f5310ac6aeb3c1dbbcf
+          - name: Windows (MinGW 15.1) # the compiler in Qt 6.13's MinGW kit
+            os: windows-latest
+            cc: gcc
+            cxx: g++
+            toolchain: https://github.com/niXman/mingw-builds-binaries/releases/download/15.1.0-rt_v12-rev0/x86_64-15.1.0-release-posix-seh-msvcrt-rt_v12-rev0.7z
+            sha256: ba447149a73cab43fdaf3352d1164f2bd5e96bc01ae6564fbaebd62f1b8eb435
           - name: Windows (LLVM) # the compiler in Qt 6.12's llvm-mingw kit
             os: windows-latest
             cc: clang
