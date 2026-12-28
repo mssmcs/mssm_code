@@ -168,12 +168,15 @@ TEST_F(ModelFileTest, ObjFindsItsPicture)
     write("a.mtl", "newmtl wood\nKd 0 0 0\nmap_Kd C:\\Users\\someone\\wood.png\nnewmtl plain\nKd 0 0 1\n");
     auto file = write("a.OBJ", "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 0.75\n"
                                "usemtl wood\nf 1/1 2/2 3/3\nusemtl plain\nf 1 2 3 4\n");
-    auto parts = readModelFile(file).parts;
+    auto model = readModelFile(file);
+    auto& parts = model.parts;
     ASSERT_EQ(parts.size(), 2u);
-    EXPECT_EQ(fs::path(parts[0].pictureFile), folder / "wood.png");
+    ASSERT_EQ(model.pictures.size(), 1u);
+    EXPECT_EQ(parts[0].picture, 0u);
+    EXPECT_EQ(fs::path(model.pictures[0].file), folder / "wood.png");
     expectColor(parts[0].triangles.vertices[2].color, 1, 1, 1);
     EXPECT_FLOAT_EQ(parts[0].triangles.vertices[2].uv.y, 0.25f); // from the top
-    EXPECT_EQ(parts[1].pictureFile, "");
+    EXPECT_FALSE(parts[1].picture);
     EXPECT_EQ(parts[1].triangles.indices.size(), 6u); // a face with 4 corners
 
     fs::remove(folder / "wood.png");
@@ -221,13 +224,95 @@ TEST_F(ModelFileTest, GltfHasMaterials)
     part = partOf("{}");
     EXPECT_FALSE(part.roughness);
     EXPECT_FALSE(part.metal);
+}
 
-    // The picture says what is metal, but nothing reads it yet
+TEST_F(ModelFileTest, GltfHasMaps)
+{
+    writePicture("wood.png");
     writePicture("rust.png");
-    part = partOf(R"({"pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}}})",
-                  R"(, "textures": [{"source": 0}], "images": [{"uri": "rust.png"}])");
-    EXPECT_FALSE(part.roughness);
-    EXPECT_FALSE(part.metal);
+    const Color lean(204, 128, 230); // to the right
+    ASSERT_TRUE(stbi_write_png((folder / "bumps.png").string().c_str(), 1, 1, 4, &lean, 4));
+    const string files = R"(, "extensionsUsed": ["KHR_texture_transform"], "textures": [{"source": 0}, {"source": 1}, {"source": 2}],
+                             "images": [{"uri": "wood.png"}, {"uri": "rust.png"}, {"uri": "bumps.png"}])";
+    auto read = [&](const string& material) { return readModelFile(write("a.gltf", gltf(R"([{"mesh": 0}])", material, files))); };
+    const string all = R"({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "roughnessFactor": 0.5,
+                          "metallicRoughnessTexture": {"index": 1}}, "normalTexture": {"index": 2}})";
+    auto model = read(all);
+    ASSERT_EQ(model.pictures.size(), 3u);
+    auto& part = model.parts.at(0);
+    EXPECT_EQ(fs::path(model.pictures.at(part.picture.value()).file), folder / "wood.png");
+    EXPECT_EQ(model.pictures.at(part.roughnessAndMetal.value()).data->width, 3);
+    EXPECT_EQ(model.pictures.at(part.bumps.value()).data->pixels[0], lean);
+    EXPECT_EQ(part.roughness, 0.5);
+    EXPECT_EQ(part.metal, 1);
+
+    // They're drawn, and one picture can have the roughness and the metal
+    copyFonts();
+    CanvasRenderer canvas{backend};
+    Object3d object{Model::load(loader, (folder / "a.gltf").string())};
+    canvas.beginFrame(200, 100);
+    object.draw(canvas);
+    canvas.endFrame();
+    auto maps = backend.frame.draws3d.at(0).maps;
+    EXPECT_EQ(backend.textures.at(maps.bumps).pixels[0], 204);
+    EXPECT_EQ(backend.textures.at(maps.roughness).pixels[1], 0); // the first pixel is red
+    EXPECT_EQ(maps.metal, maps.roughness);
+
+    // The file can make bumps lower. Half of 0.6 / 0.8 is 0.351 / 0.936.
+    model = read(R"({"normalTexture": {"index": 2, "scale": 0.5}})");
+    ASSERT_EQ(model.pictures.size(), 1u);
+    EXPECT_NEAR(model.pictures[0].data->pixels[0].r, 172, 1);
+    EXPECT_NEAR(model.pictures[0].data->pixels[0].g, 128, 1);
+    EXPECT_NEAR(model.pictures[0].data->pixels[0].b, 247, 1);
+
+    // Without a color picture, another one says where the corners are in it
+    model = read(R"({"normalTexture": {"index": 2, "extensions": {"KHR_texture_transform": {"scale": [3, 3]}}}})");
+    EXPECT_TRUE(model.parts.at(0).bumps);
+    EXPECT_FALSE(model.parts.at(0).picture);
+    EXPECT_FLOAT_EQ(model.parts.at(0).triangles.vertices.at(1).uv.x, 3);
+}
+
+TEST_F(ModelFileTest, GltfLeavesOutMapsThatDontWork)
+{
+    writePicture("wood.png");
+    writePicture("rust.png");
+    auto partOf = [&](const string& material, const string& map) {
+        const string files = R"(, "extensionsUsed": ["KHR_texture_transform"], "textures": [{"source": 0}, {"source": 1}],
+                                 "images": [{"uri": "wood.png"}, {"uri": ")" + map + "\"}]";
+        return std::move(readModelFile(write("a.gltf", gltf(R"([{"mesh": 0}])", material, files))).parts.at(0));
+    };
+    write("bad.png", "not a picture");
+    const string material = R"({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}},
+                               "normalTexture": {"index": 1}})";
+    EXPECT_TRUE(partOf(material, "rust.png").bumps);
+    for (const char* file : {"missing.png", "bad.png"}) {
+        auto part = partOf(material, file);
+        EXPECT_TRUE(part.picture) << file;
+        EXPECT_FALSE(part.bumps) << file;
+        EXPECT_FALSE(part.roughnessAndMetal) << file;
+        EXPECT_FALSE(part.roughness) << file; // the numbers alone would say that it's all metal
+        EXPECT_FALSE(part.metal) << file;
+    }
+    // This one lies on the surface in another way than the color
+    auto part = partOf(R"({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}},
+                          "normalTexture": {"index": 1, "extensions": {"KHR_texture_transform": {"scale": [3, 3]}}}})", "rust.png");
+    EXPECT_FALSE(part.bumps);
+    EXPECT_FLOAT_EQ(part.triangles.vertices.at(1).uv.x, 1);
+}
+
+TEST_F(ModelFileTest, GltfPartsShareTheirPictures)
+{
+    writePicture("wood.png");
+    string text = gltf(R"([{"mesh": 0}])", R"({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "roughnessFactor": 0.25}},
+                                              {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "roughnessFactor": 0.75}})",
+                       R"(, "textures": [{"source": 0}], "images": [{"uri": "wood.png"}])");
+    const string only = R"("material": 0})";
+    text.replace(text.find(only), only.size(), only + R"(, {"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 1})");
+    auto file = write("a.gltf", text);
+    EXPECT_EQ(readModelFile(file).parts.size(), 2u);
+    auto model = Model::load(loader, file);
+    EXPECT_EQ(backend.meshes.size(), 2u);
+    EXPECT_EQ(backend.textures.size(), 1u);
 }
 
 TEST_F(ModelFileTest, GltfPartsWithDifferentMaterialsStayApart)
@@ -288,19 +373,22 @@ TEST_F(ModelFileTest, GltfReadsPicturesInsideAndBesideIt)
     const string material = R"({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}})";
     auto images = [](const string& uri) { return R"(, "textures": [{"source": 0}], "images": [{"uri": ")" + uri + "\"}]"; };
 
-    auto parts = readModelFile(write("inside.gltf", gltf(R"([{"mesh": 0}])", material, images("data:image/png;base64," + base64(png))))).parts;
-    ASSERT_EQ(parts.size(), 1u);
-    ASSERT_TRUE(parts[0].picture);
-    EXPECT_EQ(parts[0].picture->width, 3);
-    EXPECT_EQ(parts[0].picture->height, 2);
-    EXPECT_EQ(parts[0].picture->pixels[1], GREEN);
-    EXPECT_EQ(parts[0].picture->pixels[5], YELLOW);
-    EXPECT_FLOAT_EQ(parts[0].triangles.vertices[0].uv.y, 1);
+    auto model = readModelFile(write("inside.gltf", gltf(R"([{"mesh": 0}])", material, images("data:image/png;base64," + base64(png)))));
+    ASSERT_EQ(model.parts.size(), 1u);
+    ASSERT_EQ(model.pictures.size(), 1u);
+    EXPECT_EQ(model.parts[0].picture, 0u);
+    ASSERT_TRUE(model.pictures[0].data);
+    EXPECT_EQ(model.pictures[0].data->width, 3);
+    EXPECT_EQ(model.pictures[0].data->height, 2);
+    EXPECT_EQ(model.pictures[0].data->pixels[1], GREEN);
+    EXPECT_EQ(model.pictures[0].data->pixels[5], YELLOW);
+    EXPECT_FLOAT_EQ(model.parts[0].triangles.vertices[0].uv.y, 1);
 
-    parts = readModelFile(write("beside.gltf", gltf(R"([{"mesh": 0}])", material, images("my%20wood.png")))).parts;
-    ASSERT_EQ(parts.size(), 1u);
-    EXPECT_FALSE(parts[0].picture);
-    EXPECT_EQ(fs::path(parts[0].pictureFile), folder / "my wood.png");
+    model = readModelFile(write("beside.gltf", gltf(R"([{"mesh": 0}])", material, images("my%20wood.png"))));
+    ASSERT_EQ(model.parts.size(), 1u);
+    ASSERT_EQ(model.pictures.size(), 1u);
+    EXPECT_FALSE(model.pictures[0].data);
+    EXPECT_EQ(fs::path(model.pictures[0].file), folder / "my wood.png");
 }
 
 TEST_F(ModelFileTest, GltfWithBonesStandsWhereItsBonesAre)
@@ -314,7 +402,7 @@ TEST_F(ModelFileTest, GltfWithBonesStandsWhereItsBonesAre)
 
 TEST_F(ModelFileTest, GltfWithAnimationsKeepsItsBones)
 {
-    auto [parts, skeleton] = readModelFile(write("a.gltf", animatedGltf()));
+    auto [parts, pictures, skeleton] = readModelFile(write("a.gltf", animatedGltf()));
     ASSERT_TRUE(skeleton);
     ASSERT_EQ(skeleton->animations.size(), 1u);
     EXPECT_EQ(skeleton->animations[0].name, "Slide");

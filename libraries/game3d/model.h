@@ -123,6 +123,9 @@ public:
     // The file goes in the assets folder, together with any .mtl, .bin and picture files that
     // came with it. longestSide resizes the model. If the file has animations,
     // an Object3d can play them.
+    //
+    // glTF files can also have pictures for bumps, roughness and metal, as in a Material. Pictures
+    // of these that are missing or aren't PNG or JPEG are left out.
     static Model load(Loader3d g, const std::string& file);
     static Model load(Loader3d g, const std::string& file, double longestSide);
 

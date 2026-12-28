@@ -138,8 +138,9 @@ class Model::LoadingFile : public LoadingJobOf<Model>
 
     std::vector<ModelPart>       fileParts;
     std::shared_ptr<Parts>       made;
-    std::optional<Image>         picture; // of the first part that isn't in made yet
-    std::optional<PictureSender> sender;  // of that picture
+    std::vector<ModelPicture>    pictures;
+    std::vector<Image>           images; // the pictures that are sent, or that sender is working on
+    std::optional<PictureSender> sender; // of the last one of them
 
     void read() override;
     bool send(int64_t& bytesLeft) override;
@@ -158,6 +159,7 @@ void Model::LoadingFile::read()
     {
         ModelFile model = readModelFile(path);
         fileParts = std::move(model.parts);
+        pictures = std::move(model.pictures);
         skeleton = std::move(model.skeleton);
     }
     if (!startOf.empty() && !skeleton) {
@@ -203,9 +205,9 @@ void Model::LoadingFile::read()
         made->skeleton = std::make_shared<const Skeleton>(std::move(*skeleton));
     }
 
-    for (auto& part : fileParts) {
-        if (!part.pictureFile.empty()) {
-            part.picture = readPictureFile(part.pictureFile);
+    for (auto& picture : pictures) {
+        if (!picture.data) {
+            picture.data = readPictureFile(picture.file);
         }
     }
     result = Model(made); // this measures it, and the meshes are added later
@@ -213,42 +215,48 @@ void Model::LoadingFile::read()
 
 bool Model::LoadingFile::send(int64_t& bytesLeft)
 {
+    while (images.size() < pictures.size() || sender) {
+        if (bytesLeft <= 0) {
+            return false;
+        }
+        if (!sender) {
+            PictureData picture = std::move(*pictures[images.size()].data);
+            auto& image = images.emplace_back(g.images);
+            image.img = g.images.createEmptyImg(picture.width, picture.height, picture.isOpaque, false, ImageStyle::smooth);
+            sender.emplace(std::move(picture), image.img);
+        }
+        if (!sender->send(bytesLeft)) {
+            return false;
+        }
+        sender.reset();
+    }
     while (made->parts.size() < fileParts.size()) {
         if (bytesLeft <= 0) {
             return false;
         }
         ModelPart& part = fileParts[made->parts.size()];
-        if (part.picture) {
-            picture.emplace(g.images);
-            picture->img = g.images.createEmptyImg(part.picture->width, part.picture->height, part.picture->isOpaque, false, ImageStyle::smooth);
-            sender.emplace(std::move(*part.picture), picture->img);
-            part.picture.reset();
-        }
-        if (sender) {
-            if (!sender->send(bytesLeft)) {
-                return false;
-            }
-            sender.reset();
-        }
         addMesh(part);
         bytesLeft -= part.triangles.vertices.size() * sizeof(Vertex3dUV) + part.skinned.vertices.size() * sizeof(SkinnedVertex);
         part = {}; // free the memory
-        picture.reset();
     }
+    images.clear(); // the meshes have them
     return true;
 }
 
 void Model::LoadingFile::addMesh(const ModelPart& part)
 {
+    auto imageOf = [&](std::optional<size_t> picture) { return picture ? std::optional<Image>{images.at(*picture)} : std::nullopt; };
+    const SurfaceMaps maps{imageOf(part.bumps), imageOf(part.roughnessAndMetal), imageOf(part.roughnessAndMetal)};
+    std::optional<Image> picture = imageOf(part.picture);
+    if (!picture && (made->skeleton || maps.bumps || maps.roughness)) {
+        picture.emplace(g.images, 1, 1, WHITE); // meshes with bones or maps always have one
+    }
     std::unique_ptr<const StaticMesh> mesh;
     if (made->skeleton) {
-        if (!picture) {
-            picture.emplace(g.images, 1, 1, WHITE); // meshes with bones always have one
-        }
-        mesh = std::make_unique<const StaticMesh>(g.meshes, part.skinned, *picture);
+        mesh = std::make_unique<const StaticMesh>(g.meshes, part.skinned, *picture, maps);
     }
     else if (picture) {
-        mesh = std::make_unique<const StaticMesh>(g.meshes, part.triangles, *picture);
+        mesh = std::make_unique<const StaticMesh>(g.meshes, part.triangles, *picture, maps);
     }
     else {
         mesh = std::make_unique<const StaticMesh>(g.meshes, part.triangles);
