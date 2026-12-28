@@ -36,6 +36,7 @@ These are in the [examples](https://github.com/mssmcs/mssm_examples). [Start a p
 | `solar_system` | 3D shapes, and a camera to look around with |
 | `gem_hunt` | 3D models from files, an animated character, walls and jumping |
 | `maze` | A first-person camera, and clicking on things in 3D |
+| `planet_tour` | A loading screen for large files |
 
 ## Finding out more
 
