@@ -211,6 +211,33 @@ else {
 
 The names come from the file. If you use a wrong one, the error lists the right ones. There are free characters at [KayKit](https://kaylousberg.itch.io) and [Quaternius](https://quaternius.com).
 
+## Show a loading screen
+
+The window freezes while `Model::load` or `Image(g, "castle.png")` reads a file. You won't notice that with small files, but large ones can take half a second. With `startLoading`, the program keeps drawing.
+
+To try it, replace the line that makes the knight:
+
+```cpp
+auto knightFile = Model::startLoading(g, "knight.glb", 1.6, "Idle"); // doesn't wait for the file
+
+while (g.numLoading() > 0 && g.draw()) {
+    g.text({400, 380}, 40, "Loading...");
+}
+
+Object3d player(knightFile.get(), {0, 0.8, 8});
+```
+
+The knight is a small file, so its loading screen is gone almost at once. The `planet_tour` example has larger ones, and a bar that shows how much is loaded.
+
+![A loading screen with a bar that is half full](images/loading3d.png)
+
+- **Start all of the files first,** and then draw the loading screen. Several files load at the same time.
+- **Pictures work the same way:** `auto skyFile = Image::startLoading(g, "sky.png");`
+- **`g.numLoading()`** is how many files aren't loaded yet.
+- **`get()`** gives you the model or picture. If it isn't loaded yet, `get()` waits for it. If the file is missing, the error comes from here.
+
+You can also load something during the game, such as the next level. Then `nextLevel.isReady()` tells you when `nextLevel.get()` won't wait. The files only load while you keep calling `g.draw()`.
+
 ## Other cameras
 
 | Camera | What it's for |
@@ -232,6 +259,6 @@ for (Object3d& crate : crates) {
 
 A `tint` multiplies the model's own colors, and `WHITE` leaves them as they are.
 
-See `solar_system`, `gem_hunt` and `maze` in the examples for complete programs.
+See `solar_system`, `gem_hunt`, `maze` and `planet_tour` in the examples for complete programs.
 
 Back to the [student guide](README.md)
