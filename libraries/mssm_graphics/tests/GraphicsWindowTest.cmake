@@ -19,9 +19,6 @@ function(mssm_add_graphics_window_test target library)
             X11::X11
     )
 
-    # In a folder of its own, because each back end has different assets
-    set(folder "${CMAKE_CURRENT_BINARY_DIR}/${target}_program")
-    set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${folder}")
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${tests}/../../fonts/assets/fonts" "$<TARGET_FILE_DIR:${target}>/assets/fonts"
         VERBATIM

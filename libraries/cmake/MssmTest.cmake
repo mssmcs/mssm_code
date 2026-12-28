@@ -34,6 +34,12 @@ function(mssm_add_gtest target)
         CXX_STANDARD_REQUIRED ON
     )
 
+    # In a folder of its own. Windows can't replace a DLL while a program uses it, so copying the
+    # DLLs would fail if another test program in the same folder was running.
+    set_target_properties(${target} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/${target}_program"
+    )
+
     # These have to come before gtest_discover_tests, which runs the test after the build
     mssm_copy_mingw_runtime_dlls(${target})
     foreach(library IN LISTS ARG_LIBRARY_DLLS)

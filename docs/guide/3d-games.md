@@ -167,9 +167,20 @@ g.setShadowDistance(40);
 
 The number is how far from the camera there are shadows. Smaller numbers make them sharper, so use one that is just large enough for what the player looks at.
 
-- **Put the light above or beside everything,** like a sun. A light in the middle, like the one in `solar_system`, only makes shadows on one side.
 - **Set the camera and the light before you draw.** If you change one of them in the middle of a frame, what you draw after that has no shadows.
 - **Some things don't make shadows:** glowing ones, see-through ones and lines.
+
+The light can also be in the middle of everything, like a lamp. Then the shadows go in every direction. To try it, replace the line with `g.setLightParams` with these:
+
+```cpp
+Object3d lamp(Model::sphere(g, 0.3, YELLOW), {0, 4, 2});
+lamp.glows = true; // so it doesn't block its own light
+g.setLightParams(lamp.pos, WHITE);
+```
+
+Then add `lamp.draw(g);` after `ground.draw(g);`.
+
+![The same game with a glowing lamp in the middle, and shadows that point away from it](images/lamp3d.png)
 
 ## Use a model from a file
 
