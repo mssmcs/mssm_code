@@ -48,8 +48,9 @@ protected:
     static void copyFonts()
     {
         fs::path assets = fs::path(Paths::executablePath()).parent_path() / "assets";
+        fs::remove_all(assets);
         fs::create_directories(assets);
-        fs::copy(SHARED_FONTS_DIR, assets / "fonts", fs::copy_options::skip_existing | fs::copy_options::recursive);
+        fs::copy(SHARED_FONTS_DIR, assets / "fonts");
     }
 
     static string messageOf(auto function)
