@@ -34,12 +34,6 @@ jobs:
             os: windows-latest
             cc: gcc
             cxx: g++
-          - name: Windows (MinGW 13.1) # the compiler in Qt 6.11's MinGW kit, without C++23 <print>
-            os: windows-latest
-            cc: gcc
-            cxx: g++
-            toolchain: https://github.com/niXman/mingw-builds-binaries/releases/download/13.1.0-rt_v11-rev1/x86_64-13.1.0-release-posix-seh-msvcrt-rt_v11-rev1.7z
-            sha256: 6b41fdf246756c04d2ac413d8835e347ffc18fdeda265f5310ac6aeb3c1dbbcf
           - name: Windows (MinGW 15.1) # the compiler in Qt 6.13's MinGW kit
             os: windows-latest
             cc: gcc
