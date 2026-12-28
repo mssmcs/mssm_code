@@ -17,15 +17,36 @@
 
 namespace mssm {
 
-// What a shape is covered with. You never have to type this: pass a color or an Image.
+// Pictures that make a shape look like something real. All of them are optional:
+//
+//     Material bricks{
+//         .picture = Image(g, "bricks.png"),
+//         .bumps = Image(g, "bricks_normal.png"),
+//         .roughness = Image(g, "bricks_roughness.png")
+//     };
+//     Object3d wall{Model::box(g, {4, 3, 0.2}, bricks), {0, 1.5, 0}};
+//
+// They work best if they belong together, and they usually do if you download them. If there are
+// two pictures for bumps, take the one for OpenGL. With the one for DirectX, bumps look like dents.
+//
+// An object's own roughness and metal still work. They're multiplied by the pictures.
+struct Material {
+    Color                color{WHITE}; // the picture is multiplied by this
+    std::optional<Image> picture{};
+    std::optional<Image> bumps{};      // the "normal map". The shape stays flat, but light shows bumps.
+    std::optional<Image> roughness{};  // black for a mirror, and white for something dull
+    std::optional<Image> metal{};      // white for metal, and black for everything else
+};
+
+// What a shape is covered with. You never have to type this: pass a color, an Image or a Material.
 class Paint
 {
-    Color                color{WHITE};
-    std::optional<Image> picture;
+    Material material;
     friend class Model;
 public:
-    Paint(Color color) : color{color} {}
-    Paint(const Image& picture) : picture{picture} {}
+    Paint(Color color) : material{.color = color} {}
+    Paint(const Image& picture) : material{.picture = picture} {}
+    Paint(const Material& material) : material{material} {}
 };
 
 // What makes meshes and images. You never have to type this either: pass g.
@@ -51,7 +72,7 @@ public:
 // Make models before the loop, not in it, because making one is slow.
 //
 // Every shape is centered on its object's position, and has to be larger than 0. Pass a color
-// or an Image as its paint.
+// or an Image as its paint, or a Material with several pictures.
 class Model
 {
     // Copies share this

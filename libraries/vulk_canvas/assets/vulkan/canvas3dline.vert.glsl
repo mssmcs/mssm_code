@@ -13,6 +13,7 @@ layout(set = 1, binding = 0) uniform Settings {
     float shadowViewSize; // how many of the map's pixels each view is wide and high
     int numLightViews; // 1 or 6
     int numLights; // besides the one above
+    int maps; // which ones there are, as in CanvasMaps::bits
     mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 

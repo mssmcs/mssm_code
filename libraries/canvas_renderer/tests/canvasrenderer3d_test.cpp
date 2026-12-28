@@ -250,6 +250,48 @@ TEST_F(CanvasRenderer3dTest, MeshKeepsItsTexture)
     EXPECT_EQ(finish().at(0).texture, texture);
 }
 
+TEST_F(CanvasRenderer3dTest, MeshKeepsItsMaps)
+{
+    mat4x4 model;
+    mat4x4_identity(model);
+    CanvasImageLoader images{backend};
+    std::optional<Image> bumps{std::in_place, images, 2, 2, WHITE};
+    std::optional<Image> metal{std::in_place, images, 2, 2, WHITE};
+    const CanvasMaps ids{.bumps = bumps->textureIndex(), .metal = metal->textureIndex()};
+    StaticMesh mesh{loader, triangle(), Image{images, 1, 1, WHITE}, {.bumps = bumps, .metal = metal}};
+    bumps.reset();
+    metal.reset();
+    canvas->drawMesh(mesh, model);
+    canvas->drawMesh(mesh, model, {.roughness = 0.25});
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_EQ(draws[0].maps, ids);
+    EXPECT_EQ(draws[0].maps.bits(), 5);
+    EXPECT_EQ(backend.textures.count(ids.bumps), 1u);
+    EXPECT_EQ(backend.textures.count(ids.metal), 1u);
+    EXPECT_EQ(instance(draws[0], 0).roughness, 0.5f);
+    EXPECT_EQ(instance(draws[0], 0).metal, 1);
+    EXPECT_EQ(instance(draws[0], 1).roughness, 0.25f);
+    EXPECT_EQ(instance(draws[0], 1).metal, 1);
+}
+
+TEST_F(CanvasRenderer3dTest, PicturesDecideWhatTheDefaultMaterialIs)
+{
+    mat4x4 model;
+    mat4x4_identity(model);
+    CanvasImageLoader images{backend};
+    Image image{images, 1, 1, WHITE};
+    StaticMesh bumpy{loader, triangle(), image, {.bumps = image}};
+    StaticMesh rough{loader, triangle(), image, {.roughness = image}};
+    canvas->drawMesh(bumpy, model);
+    canvas->drawMesh(rough, model);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_LT(instance(draws[0]).roughness, 0); // none
+    EXPECT_EQ(instance(draws[1]).roughness, 1);
+    EXPECT_EQ(instance(draws[1]).metal, 0);
+}
+
 TEST_F(CanvasRenderer3dTest, EachCopyHasItsOwnBones)
 {
     TriangularMesh<SkinnedVertex> bent;

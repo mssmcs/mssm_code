@@ -24,8 +24,8 @@ public:
     mssm::Loading<mssm::Image> startLoadingImg(const mssm::Image& image, std::string file, bool cachePixels, mssm::ImageStyle style) override { return images.startLoadingImg(image, file, cachePixels, style); }
 
     MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles) override { return meshes.createMesh(triangles); }
-    MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles, const mssm::Image& texture) override { return meshes.createMesh(triangles, texture); }
-    MeshPtr createMesh(const TriangularMesh<SkinnedVertex>& triangles, const mssm::Image& texture) override { return meshes.createMesh(triangles, texture); }
+    MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles, const mssm::Image& texture, const mssm::SurfaceMaps& maps) override { return meshes.createMesh(triangles, texture, maps); }
+    MeshPtr createMesh(const TriangularMesh<SkinnedVertex>& triangles, const mssm::Image& texture, const mssm::SurfaceMaps& maps) override { return meshes.createMesh(triangles, texture, maps); }
     MeshPtr loadMesh(const std::string& file) override { return meshes.loadMesh(file); }
 };
 

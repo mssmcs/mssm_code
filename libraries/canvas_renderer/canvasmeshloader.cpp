@@ -28,8 +28,8 @@ MeshBox findBox(const std::vector<TVertex>& vertices)
 } // namespace
 
 template <typename TVertex>
-CanvasMesh::CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture)
-    : weakBackend{backend.weak()}, indexCount{static_cast<uint32_t>(triMesh.indices.size())}, boneCount{countBones(triMesh.vertices)}, texture{std::move(texture)}
+CanvasMesh::CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture, const SurfaceMaps& maps)
+    : weakBackend{backend.weak()}, indexCount{static_cast<uint32_t>(triMesh.indices.size())}, boneCount{countBones(triMesh.vertices)}, texture{std::move(texture)}, maps{maps}
 {
     if (triMesh.indices.empty() || triMesh.indices.size() % 3 != 0) {
         throw std::runtime_error("A mesh needs 3 indices for each triangle, and at least one triangle");
@@ -53,20 +53,20 @@ CanvasMesh::~CanvasMesh()
 
 std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<Vertex3dUV>& triMesh)
 {
-    return std::make_shared<CanvasMesh>(backend, triMesh, std::nullopt);
+    return std::make_shared<CanvasMesh>(backend, triMesh, std::nullopt, SurfaceMaps{});
 }
 
-std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const Image& texture)
+std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const Image& texture, const SurfaceMaps& maps)
 {
     if (!texture.img) {
         return createMesh(triMesh);
     }
-    return std::make_shared<CanvasMesh>(backend, triMesh, texture);
+    return std::make_shared<CanvasMesh>(backend, triMesh, texture, maps);
 }
 
-std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image& texture)
+std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image& texture, const SurfaceMaps& maps)
 {
-    return std::make_shared<CanvasMesh>(backend, triMesh, texture);
+    return std::make_shared<CanvasMesh>(backend, triMesh, texture, maps);
 }
 
 std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::loadMesh(const std::string& /*filepath*/)

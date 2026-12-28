@@ -9,6 +9,7 @@ find_package(Threads REQUIRED)
 add_library(${NAME} STATIC
 image.h
 image.cpp
+surfacemaps.h
 loading.h
 loading.cpp
 picturedata.h

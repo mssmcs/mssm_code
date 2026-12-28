@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 
 #include "canvasmeshloader.h"
@@ -539,9 +540,10 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     mat4x4_dup(instance.model, model);
     instance.tint = look.tint;
     instance.glows = look.glows ? 1.0f : 0.0f;
-    if (look.roughness || look.metal) {
-        instance.roughness = zeroToOne(look.roughness.value_or(0.5));
-        instance.metal = zeroToOne(look.metal.value_or(0));
+    auto& maps = canvasMesh->getMaps();
+    if (look.roughness || look.metal || maps.roughness || maps.metal) {
+        instance.roughness = zeroToOne(look.roughness.value_or(maps.roughness ? 1 : 0.5));
+        instance.metal = zeroToOne(look.metal.value_or(maps.metal ? 1 : 0));
     }
 
     bool isOpaque = look.tint.a == 255 && canvasMesh->isOpaque();
@@ -571,6 +573,8 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         if (auto* texture = canvasMesh->getTexture()) {
             draw->texture = texture->textureIndex();
         }
+        auto idOf = [](const std::optional<Image>& map) { return map && map->img ? map->textureIndex() : NoTexture; };
+        draw->maps = {idOf(maps.bumps), idOf(maps.roughness), idOf(maps.metal)};
         meshesInUse.push_back(mesh.internal);
         index = frame.draws3d.size() - 1;
         lastDrawOf[canvasMesh->id()] = static_cast<uint32_t>(index);

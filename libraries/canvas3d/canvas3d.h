@@ -57,6 +57,8 @@ struct MeshLook {
     bool  glows{false}; // true shows its full color without any light, for a lamp or the sun
 
     // Its material. With neither of them, it's a bit glossy, and its shine has its own color.
+    // If the mesh has a picture for one of them, the number is multiplied by the picture, and is 1
+    // if it isn't set.
     std::optional<double> roughness{}; // from 0 for a mirror to 1 for something dull. 0.5 if there is only metal.
     std::optional<double> metal{};     // 1 for metal, and 0 for everything else. 0 if there is only roughness.
 
