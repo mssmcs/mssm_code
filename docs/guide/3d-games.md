@@ -182,6 +182,36 @@ Then add `lamp.draw(g);` after `ground.draw(g);`.
 
 ![The same game with a glowing lamp in the middle, and shadows that point away from it](images/lamp3d.png)
 
+## Lamps and headlights
+
+`g.setLightParams` sets the main light, like the sun or the moon. You can add more lights, such as lamps. To make it night in the program above, replace the line with `g.setLightParams` with these:
+
+```cpp
+g.setLightParams({20, 40, 30}, Color{60, 70, 110}); // the moon: weak and blue
+g.setBackground(Color{8, 10, 25});
+```
+
+Then add these after `g.setCameraParams(camera);`, inside the loop:
+
+```cpp
+for (Object3d& coin : coins) {
+    coin.glows = true;
+    g.addLight(coin.pos, YELLOW, 5); // shines up to 5 away
+}
+g.addSpotLight(player.pos, player.forward(), 0.4, WHITE, 25); // a flashlight
+```
+
+![The same game at night, with glowing coins that light up the crates, and the light of a flashlight on the ground](images/lights3d.png)
+
+- **`g.addLight(position, color, distance)`** shines in every direction. It gets weaker farther away, and ends at the distance.
+- **`g.addSpotLight(position, direction, angle, color, distance)`** shines in a cone. The angle is from the middle of the cone to its edge, in radians.
+- **Add them in every frame,** because they are only for one frame. When you collect a coin, its light is gone too.
+- **You can't see a light itself,** only what it shines on. `glows` makes the coins look bright.
+- **Added lights don't make shadows,** so they also shine through walls. A shorter distance helps. Only the main light has shadows.
+- **Use tens of lights, not hundreds.** Each one makes drawing a little slower.
+
+The `night_street` example has street lamps and a car with headlights.
+
 ## Use a model from a file
 
 Models can be glTF files (`.glb` or `.gltf`) or OBJ files. To try the knight from the `gem_hunt` example, type this in the `mssm_code` folder:
@@ -259,6 +289,6 @@ for (Object3d& crate : crates) {
 
 A `tint` multiplies the model's own colors, and `WHITE` leaves them as they are.
 
-See `solar_system`, `gem_hunt`, `maze` and `planet_tour` in the examples for complete programs.
+See `solar_system`, `gem_hunt`, `maze`, `planet_tour` and `night_street` in the examples for complete programs.
 
 Back to the [student guide](README.md)
