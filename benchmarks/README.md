@@ -41,6 +41,18 @@ The console says which graphics card both benchmarks use. If the computer has se
 
 If OBS Studio is installed, it adds itself to every Vulkan program. `set DISABLE_VULKAN_OBS_CAPTURE=1` stops that.
 
+## loading_benchmark
+
+Loads a 4096 x 4096 picture and a model with 300,000 triangles and eight pictures, with `mssm_graphics_webgpu`. First it uses `startLoading`, and then it loads them at once. `vulkan_loading_benchmark` is the same program with `mssm_graphics_vulk`. Use a Release build. It makes the files itself, which takes a few seconds.
+
+| Column | Meaning |
+|--------|---------|
+| `typical` | The time of a frame in the middle: half of them were shorter |
+| `longest` | The longest frame. This is what a player notices. |
+| `together` | All of the frames together, so how long that part took |
+
+The longest frame while it loads in the background should be close to the one before loading, and much shorter than when it loads at once.
+
 ## frame_pacing
 
 For when programs sometimes run slower than the screen. It draws a simple 3D scene with Vulkan. Leave it running for a few minutes, and then close its window. It prints a line every 10 seconds, and compares the late frames with the others at the end. All times are medians, in milliseconds.

@@ -13,7 +13,8 @@ namespace mssm {
 // colors or pixels keep sharp square pixels.
 class CanvasImageLoader final : public ImageLoader {
 private:
-    CanvasBackend& backend;
+    CanvasBackend&                    backend;
+    std::shared_ptr<BackgroundLoader> loader{std::make_shared<BackgroundLoader>()};
 
 public:
     // The back end must outlive the loader. Images can outlive both, but then they are empty.
@@ -30,6 +31,10 @@ public:
 
     // Writes a PNG file
     void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) override;
+
+    std::shared_ptr<BackgroundLoader> background() override { return loader; }
+    std::shared_ptr<ImageInternal> createEmptyImg(int width, int height, bool isOpaque, bool cachePixels, ImageStyle style) override;
+    Loading<Image> startLoadingImg(const Image& image, std::string filename, bool cachePixels, ImageStyle style) override;
 };
 
 } // namespace mssm

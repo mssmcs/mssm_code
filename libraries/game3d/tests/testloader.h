@@ -19,6 +19,10 @@ public:
     ImagePtr initImg(int w, int h, mssm::Color* pixels, bool cachePixels) override { return images.initImg(w, h, pixels, cachePixels); }
     void saveImg(ImagePtr img, std::string file) override { images.saveImg(img, file); }
 
+    std::shared_ptr<mssm::BackgroundLoader> background() override { return images.background(); }
+    ImagePtr createEmptyImg(int w, int h, bool isOpaque, bool cachePixels, mssm::ImageStyle style) override { return images.createEmptyImg(w, h, isOpaque, cachePixels, style); }
+    mssm::Loading<mssm::Image> startLoadingImg(const mssm::Image& image, std::string file, bool cachePixels, mssm::ImageStyle style) override { return images.startLoadingImg(image, file, cachePixels, style); }
+
     MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles) override { return meshes.createMesh(triangles); }
     MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles, const mssm::Image& texture) override { return meshes.createMesh(triangles, texture); }
     MeshPtr createMesh(const TriangularMesh<SkinnedVertex>& triangles, const mssm::Image& texture) override { return meshes.createMesh(triangles, texture); }

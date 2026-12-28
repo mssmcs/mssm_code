@@ -5,6 +5,7 @@ mssm_add_gtest(canvas_renderer_tests
         canvasimageloader_test.cpp
         canvasrenderer3d_test.cpp
         frametimes_test.cpp
+        loading_test.cpp
         softwarebackend.h
     LINK_LIBS
         canvas_renderer

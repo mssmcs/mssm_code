@@ -3,6 +3,8 @@
 #include "modelfile.h"
 #include "modelshapes.h"
 #include "paths.h"
+#include "picturedata.h"
+#include "picturefile.h"
 #include "rotation.h"
 
 #include <algorithm>
@@ -112,33 +114,45 @@ Model Model::fromTriangles(Loader3d g, const TriangularMesh<Vertex3dUV>& triangl
     return Model(g, painted, paint);
 }
 
-Model Model::load(Loader3d g, const std::string& file)
+// Reads a model file, and then sends its pictures and meshes to the graphics card
+class Model::LoadingFile : public LoadingJobOf<Model>
 {
-    return Model(loadParts(g, file, {}));
-}
+    Loader3d              g;
+    std::string           file;
+    std::string           path;
+    std::optional<double> longestSide;
+    std::string           startOf; // the name of an animation, or empty
 
-Model Model::load(Loader3d g, const std::string& file, double longestSide)
-{
-    checkSizes("load", {longestSide});
-    return Model(loadParts(g, file, longestSide));
-}
+    std::vector<ModelPart>       fileParts;
+    std::shared_ptr<Parts>       made;
+    std::optional<Image>         picture; // of the first part that isn't in made yet
+    std::optional<PictureSender> sender;  // of that picture
 
-Model Model::load(Loader3d g, const std::string& file, double longestSide, const std::string& animation)
-{
-    checkSizes("load", {longestSide});
-    return Model(loadParts(g, file, longestSide, animation));
-}
+    void read() override;
+    bool send(int64_t& bytesLeft) override;
+    void addMesh(const ModelPart& part);
+public:
+    LoadingFile(Loader3d g, const std::string& file, std::optional<double> longestSide, const std::string& startOf)
+        : g{g}, file{file}, path{Paths::findAsset(file)}, longestSide{longestSide}, startOf{startOf}
+    {
+    }
+    std::shared_ptr<BackgroundLoader> background() const { return g.images.background(); }
+};
 
-std::shared_ptr<const Model::Parts> Model::loadParts(Loader3d g, const std::string& file, std::optional<double> longestSide,
-                                                     const std::string& startOf)
+void Model::LoadingFile::read()
 {
-    auto [fileParts, skeleton] = readModelFile(Paths::findAsset(file));
+    std::optional<Skeleton> skeleton;
+    {
+        ModelFile model = readModelFile(path);
+        fileParts = std::move(model.parts);
+        skeleton = std::move(model.skeleton);
+    }
     if (!startOf.empty() && !skeleton) {
         throw std::invalid_argument("Model::load can't use " + startOf + ", because " + file + " has no animations");
     }
 
     // Where all of the corners are when nothing is playing
-    auto           made = std::make_shared<Parts>();
+    made = std::make_shared<Parts>();
     Skeleton::Pose pose;
     if (skeleton) {
         pose = startOf.empty() ? skeleton->rest : skeleton->poseAt(skeleton->findAnimation(startOf), 0);
@@ -177,29 +191,96 @@ std::shared_ptr<const Model::Parts> Model::loadParts(Loader3d g, const std::stri
     }
 
     for (auto& part : fileParts) {
-        std::optional<Image> picture;
         if (!part.pictureFile.empty()) {
-            picture.emplace(g.images, part.pictureFile);
-        }
-        else if (part.picture) {
-            picture.emplace(g.images);
-            picture->img = g.images.initImg(part.picture->width, part.picture->height, part.picture->pixels.release(), false);
-        }
-
-        if (made->skeleton) {
-            if (!picture) {
-                picture.emplace(g.images, 1, 1, WHITE); // meshes with bones always have one
-            }
-            made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.skinned, *picture));
-        }
-        else if (picture) {
-            made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles, *picture));
-        }
-        else {
-            made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles));
+            part.picture = readPictureFile(part.pictureFile);
         }
     }
-    return made;
+    result = Model(made); // this measures it, and the meshes are added later
+}
+
+bool Model::LoadingFile::send(int64_t& bytesLeft)
+{
+    while (made->meshes.size() < fileParts.size()) {
+        if (bytesLeft <= 0) {
+            return false;
+        }
+        ModelPart& part = fileParts[made->meshes.size()];
+        if (part.picture) {
+            picture.emplace(g.images);
+            picture->img = g.images.createEmptyImg(part.picture->width, part.picture->height, part.picture->isOpaque, false, ImageStyle::smooth);
+            sender.emplace(std::move(*part.picture), picture->img);
+            part.picture.reset();
+        }
+        if (sender) {
+            if (!sender->send(bytesLeft)) {
+                return false;
+            }
+            sender.reset();
+        }
+        addMesh(part);
+        bytesLeft -= part.triangles.vertices.size() * sizeof(Vertex3dUV) + part.skinned.vertices.size() * sizeof(SkinnedVertex);
+        part = {}; // free the memory
+        picture.reset();
+    }
+    return true;
+}
+
+void Model::LoadingFile::addMesh(const ModelPart& part)
+{
+    if (made->skeleton) {
+        if (!picture) {
+            picture.emplace(g.images, 1, 1, WHITE); // meshes with bones always have one
+        }
+        made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.skinned, *picture));
+    }
+    else if (picture) {
+        made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles, *picture));
+    }
+    else {
+        made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles));
+    }
+}
+
+std::shared_ptr<Model::LoadingFile> Model::openFile(Loader3d g, const std::string& file, std::optional<double> longestSide,
+                                                    const std::string& animation)
+{
+    if (longestSide) {
+        checkSizes("load", {*longestSide});
+    }
+    return std::make_shared<LoadingFile>(g, file, longestSide, animation);
+}
+
+Model Model::load(Loader3d g, const std::string& file)
+{
+    return Loading<Model>(openFile(g, file), nullptr).get();
+}
+
+Model Model::load(Loader3d g, const std::string& file, double longestSide)
+{
+    return Loading<Model>(openFile(g, file, longestSide), nullptr).get();
+}
+
+Model Model::load(Loader3d g, const std::string& file, double longestSide, const std::string& animation)
+{
+    return Loading<Model>(openFile(g, file, longestSide, animation), nullptr).get();
+}
+
+Loading<Model> Model::startLoading(Loader3d g, const std::string& file)
+{
+    auto job = openFile(g, file);
+    return {job, job->background()};
+}
+
+Loading<Model> Model::startLoading(Loader3d g, const std::string& file, double longestSide)
+{
+    auto job = openFile(g, file, longestSide);
+    return {job, job->background()};
+}
+
+Loading<Model> Model::startLoading(Loader3d g, const std::string& file, double longestSide, const std::string& animation)
+{
+    auto job = openFile(g, file, longestSide, animation);
+    return {job, job->background()};
 }
 
 std::vector<std::string> Model::animations() const

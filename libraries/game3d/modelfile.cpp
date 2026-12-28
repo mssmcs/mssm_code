@@ -2,13 +2,13 @@
 
 #include "cgltf.h"
 #include "matrix3d.h"
-#include "stb_image.h"
+#include "picturefile.h"
 #include "tiny_obj_loader.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <stdexcept>
@@ -151,19 +151,12 @@ float toScreenColor(float light)
 
 PictureData decodePicture(const fs::path& path, const void* bytes, size_t numBytes)
 {
-    int width{};
-    int height{};
-    int channels{};
-    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels{
-        stbi_load_from_memory(static_cast<const stbi_uc*>(bytes), static_cast<int>(numBytes), &width, &height, &channels, 4), stbi_image_free};
-    if (!pixels) {
+    try {
+        return readPicture(bytes, numBytes);
+    }
+    catch (const std::exception&) {
         throw problem(path, "one of its pictures isn't a PNG or JPEG");
     }
-    static_assert(sizeof(Color) == 4, "stb_image gives 4 bytes per pixel");
-    size_t count = size_t{1} * width * height;
-    PictureData picture{width, height, std::make_unique<Color[]>(count)};
-    std::memcpy(picture.pixels.get(), pixels.get(), count * 4);
-    return picture;
 }
 
 class GltfReader
