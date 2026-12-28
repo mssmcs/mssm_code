@@ -320,6 +320,114 @@ TEST_F(CanvasBackend3dTest, NumberOfLightsCanChange)
     }
 }
 
+// What a gray, white or metal point should look like, with the usual formulas (GGX). The point
+// faces the camera's side, and has light from the main light and the surroundings.
+double brightnessWithMaterial(double color, double roughness, double metal, Vec3d point, Vec3d camera, Vec3d light)
+{
+    auto   mix = [](double a, double b, double t) { return a + (b - a) * t; };
+    Vec3d  toCamera = (camera - point).unit();
+    Vec3d  toLight = (light - point).unit();
+    Vec3d  halfway = (toCamera + toLight).unit();
+    double shine = mix(0.04, color, metal);
+    double a2 = std::pow(roughness, 4);
+    double highlight = a2 / std::pow(halfway.z * halfway.z * (a2 - 1) + 1, 2);
+    auto   hidden = [&](double cosine) { return (std::sqrt(1 + a2 * (1 / (cosine * cosine) - 1)) - 1) / 2; }; // by its own bumps
+    double visible = 1 / (1 + hidden(toLight.z) + hidden(toCamera.z)) / (4 * toLight.z * toCamera.z);
+    double cosine = toCamera.x * halfway.x + toCamera.y * halfway.y + toCamera.z * halfway.z;
+    double fresnel = shine + (1 - shine) * std::pow(1 - cosine, 5);
+    double scattered = color * (1 - metal);
+    double direct = 0.7 * toLight.z * (scattered + highlight * visible * fresnel);
+
+    double up = -toCamera.y; // a mirror that faces z turns x and y around
+    double blur = mix(0.04, 1, roughness);
+    double t = std::clamp((up + blur) / (2 * blur), 0.0, 1.0);
+    double around = mix(0.15, mix(0.95, 0.5, std::max(up, 0.0)), t * t * (3 - 2 * t));
+    double x = 1 - roughness;
+    double edge = std::min(x * x, std::exp2(-9.28 * toCamera.z)) * x + 0.0425 - 0.0275 * roughness;
+    double amount = shine * (1.04 - 0.572 * roughness - 1.04 * edge) + 0.022 * roughness - 0.04 + 1.04 * edge;
+    return std::min(1.0, 0.1 * scattered + direct + around * amount);
+}
+
+TEST_F(CanvasBackend3dTest, MaterialsChangeHowTheLightIsReflected)
+{
+    // The light is where the camera is in a mirror near the middle of the picture
+    const Vec3d light{8, 6, 10};
+    canvas->setLightParams(light, WHITE);
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-50, -30, 100, 0, Color(204, 204, 204))};
+    for (auto [roughness, metal] : {std::pair{0.0, 0.0}, {0.2, 0.0}, {0.5, 0.0}, {1.0, 0.0}, {0.2, 1.0}, {0.5, 1.0}, {1.0, 1.0}, {0.4, 0.5}}) {
+        canvas->beginFrame(100, 60);
+        canvas->drawMesh(mesh, model, {.roughness = roughness, .metal = metal});
+        finish();
+        for (auto [x, y] : {std::pair{4, 3}, {8, 5}, {-20, -10}, {-5, 12}, {30, -25}}) {
+            double expected = 255 * brightnessWithMaterial(0.8, std::max(roughness, 0.08), metal, {x + 0.5, y + 0.5, 0}, {0, 0, 10}, light);
+            // Where a smooth surface reflects the light, each part of a pixel is very different
+            if (roughness > 0.1 || x != 4) {
+                EXPECT_NEAR(at(50 + x, 29 - y).r, expected, 2) << roughness << " " << metal << " at " << x << " " << y;
+            }
+        }
+    }
+}
+
+TEST_F(CanvasBackend3dTest, MaterialsReflectMoreFromALowAngle)
+{
+    const Vec3d light{-90, 0, 10};
+    canvas->setLightParams(light, WHITE);
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-50, -30, 100, 0, Color(51, 51, 51))};
+    canvas->drawMesh(mesh, model, {.roughness = 1});
+    finish();
+    EXPECT_NEAR(at(5, 29).r, 255 * brightnessWithMaterial(0.2, 1, 0, {-44.5, 0.5, 0}, {0, 0, 10}, light), 1);
+}
+
+TEST_F(CanvasBackend3dTest, ShineHasTheColorOfMetalButNotOfPlastic)
+{
+    canvas->setLightParams({0, 0, 10}, WHITE);
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-10, -10, 20, 0, RED)};
+    canvas->drawMesh(mesh, model, {.roughness = 0.3});
+    finish();
+    EXPECT_GT(at(50, 30).g, 70);
+
+    canvas->beginFrame(100, 60);
+    canvas->drawMesh(mesh, model, {.roughness = 0.3, .metal = 1});
+    finish();
+    EXPECT_EQ(at(50, 30).r, 255);
+    EXPECT_LT(at(50, 30).g, 10);
+
+    // Without a material, it's as it always was
+    canvas->beginFrame(100, 60);
+    canvas->drawMesh(mesh, model);
+    finish();
+    EXPECT_EQ(at(50, 30), RED);
+}
+
+TEST_F(CanvasBackend3dTest, MaterialsWorkWithAddedLightsAndBones)
+{
+    canvas->setLightParams({0, 0, -100}, BLACK);
+    TriangularMesh<SkinnedVertex> bent;
+    auto flat = square(-10, -10, 20, 0, WHITE);
+    for (const auto& corner : flat.vertices) {
+        bent.vertices.push_back({corner, {0, 0, 0, 0}, {1, 0, 0, 0}});
+    }
+    bent.indices = flat.indices;
+    CanvasMeshLoader loader{backend()};
+    CanvasImageLoader images{backend()};
+    StaticMesh mesh{loader, bent, Image{images, 1, 1, RED}};
+    const BoneMatrix bones[] = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+
+    canvas->drawMesh(mesh, model, {.roughness = 0.4, .metal = 0, .bones = bones});
+    canvas->addLight({0, 0, 10}, GREEN, 1000);
+    finish();
+    EXPECT_EQ(at(50, 30).r, 0);
+    // Red paint only reflects green in its shine. The middle of the pixel is a bit to the side of the light.
+    double a2 = std::pow(0.4, 4);
+    double sideways = 0.5 / 100;
+    EXPECT_NEAR(at(50, 30).g, 255 * 0.7 * 0.04 / 4 * a2 / std::pow(a2 + sideways, 2), 3);
+    EXPECT_EQ(at(50, 30).b, 0);
+    EXPECT_LT(at(56, 30).g, at(50, 30).g / 2);
+}
+
 TEST_F(CanvasBackend3dTest, LookChangesAMeshButNotLaterShapes)
 {
     CanvasMeshLoader loader{backend()};

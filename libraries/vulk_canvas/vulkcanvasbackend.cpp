@@ -748,7 +748,8 @@ void VulkCanvasBackend::prepare3d()
                                              {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex3dUV, normal)},
                                              {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex3dUV, uv)},
                                              {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex3dUV, color)},
-                                             {11, InstanceBinding, VK_FORMAT_R32_SFLOAT, offsetof(CanvasInstance, glows)}},
+                                             {11, InstanceBinding, VK_FORMAT_R32_SFLOAT, offsetof(CanvasInstance, glows)},
+                                             {13, InstanceBinding, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasInstance, roughness)}},
                               .is3d = true};
     settings.attributes.insert(settings.attributes.end(), forEachInstance.begin(), forEachInstance.end());
     createPipeline(trianglePipeline, settings);

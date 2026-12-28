@@ -92,6 +92,10 @@ struct CanvasInstance {
     Color    tint{WHITE};  // the color is multiplied by this
     float    glows{0};     // 1 if light doesn't change the color, otherwise 0
     uint32_t firstBone{0}; // of a mesh with bones: index into CanvasFrame::bones
+
+    // From 0 to 1. A negative roughness means that it has no material.
+    float roughness{-1};
+    float metal{0};
 };
 
 // Copies of one mesh, or a run of triangles or lines in 3D. The front of a triangle is the side that

@@ -55,8 +55,13 @@ public:
 class Model
 {
     // Copies share this
+    struct Part {
+        std::unique_ptr<const StaticMesh> mesh;
+        std::optional<double>             roughness; // from the file
+        std::optional<double>             metal;
+    };
     struct Parts {
-        std::vector<std::unique_ptr<const StaticMesh>> meshes; // one for each picture
+        std::vector<Part>                              parts; // one for each picture and material
         std::vector<Vec3f>                             corners;
         std::shared_ptr<const Skeleton>                skeleton; // empty if the model has no animations
         std::vector<BoneMatrix>                        bones;    // for when nothing is playing

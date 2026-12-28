@@ -11,12 +11,16 @@
 
 namespace mssm {
 
-// The triangles of a model that have the same picture, or none
+// The triangles of a model that have the same picture, or none, and the same material
 struct ModelPart {
     Triangles                     triangles; // empty if they're in skinned
     TriangularMesh<SkinnedVertex> skinned;   // for the skeleton to move
     std::string                   pictureFile; // empty if there is none, or if it's in picture
     std::optional<PictureData>    picture;     // one that's stored in the model file
+
+    // The material, if the file has one. See MeshLook.
+    std::optional<double> roughness;
+    std::optional<double> metal;
 };
 
 struct ModelFile {

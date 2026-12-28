@@ -47,8 +47,8 @@ struct BoxAround {
 Model::Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint)
 {
     auto made = std::make_shared<Parts>();
-    made->meshes.push_back(paint.picture ? std::make_unique<const StaticMesh>(g.meshes, triangles, *paint.picture)
-                                         : std::make_unique<const StaticMesh>(g.meshes, triangles));
+    made->parts.push_back({paint.picture ? std::make_unique<const StaticMesh>(g.meshes, triangles, *paint.picture)
+                                         : std::make_unique<const StaticMesh>(g.meshes, triangles), {}, {}});
     for (const auto& vertex : triangles.vertices) {
         made->corners.push_back(vertex.pos);
     }
@@ -200,11 +200,11 @@ void Model::LoadingFile::read()
 
 bool Model::LoadingFile::send(int64_t& bytesLeft)
 {
-    while (made->meshes.size() < fileParts.size()) {
+    while (made->parts.size() < fileParts.size()) {
         if (bytesLeft <= 0) {
             return false;
         }
-        ModelPart& part = fileParts[made->meshes.size()];
+        ModelPart& part = fileParts[made->parts.size()];
         if (part.picture) {
             picture.emplace(g.images);
             picture->img = g.images.createEmptyImg(part.picture->width, part.picture->height, part.picture->isOpaque, false, ImageStyle::smooth);
@@ -227,18 +227,20 @@ bool Model::LoadingFile::send(int64_t& bytesLeft)
 
 void Model::LoadingFile::addMesh(const ModelPart& part)
 {
+    std::unique_ptr<const StaticMesh> mesh;
     if (made->skeleton) {
         if (!picture) {
             picture.emplace(g.images, 1, 1, WHITE); // meshes with bones always have one
         }
-        made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.skinned, *picture));
+        mesh = std::make_unique<const StaticMesh>(g.meshes, part.skinned, *picture);
     }
     else if (picture) {
-        made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles, *picture));
+        mesh = std::make_unique<const StaticMesh>(g.meshes, part.triangles, *picture);
     }
     else {
-        made->meshes.push_back(std::make_unique<const StaticMesh>(g.meshes, part.triangles));
+        mesh = std::make_unique<const StaticMesh>(g.meshes, part.triangles);
     }
+    made->parts.push_back({std::move(mesh), part.roughness, part.metal});
 }
 
 std::shared_ptr<Model::LoadingFile> Model::openFile(Loader3d g, const std::string& file, std::optional<double> longestSide,
@@ -309,8 +311,10 @@ void Model::draw(Canvas3d& g, const mat4x4& modelMatrix, const MeshLook& look) c
     if (look.bones.empty()) {
         meshLook.bones = parts->bones;
     }
-    for (const auto& mesh : parts->meshes) {
-        g.drawMesh(*mesh, matrix, meshLook);
+    for (const auto& part : parts->parts) {
+        meshLook.roughness = look.roughness ? look.roughness : part.roughness;
+        meshLook.metal = look.metal ? look.metal : part.metal;
+        g.drawMesh(*part.mesh, matrix, meshLook);
     }
 }
 

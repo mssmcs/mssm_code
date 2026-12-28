@@ -10,6 +10,7 @@
 #include "skinnedvertex.h"
 #include "vertex3duv.h"
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -54,6 +55,10 @@ public:
 struct MeshLook {
     Color tint{WHITE};  // the mesh's colors are multiplied by this
     bool  glows{false}; // true shows its full color without any light, for a lamp or the sun
+
+    // Its material. With neither of them, it's a bit glossy, and its shine has its own color.
+    std::optional<double> roughness{}; // from 0 for a mirror to 1 for something dull. 0.5 if there is only metal.
+    std::optional<double> metal{};     // 1 for metal, and 0 for everything else. 0 if there is only roughness.
 
     // For a mesh of SkinnedVertex: where its bones are now. They're copied during drawMesh.
     std::span<const BoneMatrix> bones{};

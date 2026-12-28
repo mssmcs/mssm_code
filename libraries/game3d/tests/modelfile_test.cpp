@@ -207,6 +207,70 @@ TEST_F(ModelFileTest, GltfPlacesItsPartsAndHasColors)
     EXPECT_LT(front.z, 0);
 }
 
+TEST_F(ModelFileTest, GltfHasMaterials)
+{
+    auto partOf = [&](const string& material, const string& extra = "") {
+        return std::move(readModelFile(write("a.gltf", gltf(R"([{"mesh": 0}])", material, extra))).parts.at(0));
+    };
+    auto part = partOf(R"({"pbrMetallicRoughness": {"roughnessFactor": 0.25, "metallicFactor": 0}})");
+    EXPECT_EQ(part.roughness, 0.25);
+    EXPECT_EQ(part.metal, 0);
+    part = partOf(R"({"pbrMetallicRoughness": {}})"); // the format says that both are 1 then
+    EXPECT_EQ(part.roughness, 1);
+    EXPECT_EQ(part.metal, 1);
+    part = partOf("{}");
+    EXPECT_FALSE(part.roughness);
+    EXPECT_FALSE(part.metal);
+
+    // The picture says what is metal, but nothing reads it yet
+    writePicture("rust.png");
+    part = partOf(R"({"pbrMetallicRoughness": {"metallicRoughnessTexture": {"index": 0}}})",
+                  R"(, "textures": [{"source": 0}], "images": [{"uri": "rust.png"}])");
+    EXPECT_FALSE(part.roughness);
+    EXPECT_FALSE(part.metal);
+}
+
+TEST_F(ModelFileTest, GltfPartsWithDifferentMaterialsStayApart)
+{
+    string text = gltf(R"([{"mesh": 0}])", R"({"pbrMetallicRoughness": {"roughnessFactor": 0.25, "metallicFactor": 0}},
+                                              {"pbrMetallicRoughness": {"roughnessFactor": 0.75, "metallicFactor": 0}},
+                                              {"pbrMetallicRoughness": {"roughnessFactor": 0.25, "metallicFactor": 1}},
+                                              {"pbrMetallicRoughness": {"roughnessFactor": 0.25, "metallicFactor": 0}})");
+    const string only = R"("material": 0})";
+    string       more = only;
+    for (int material = 1; material < 4; material++) {
+        more += R"(, {"attributes": {"POSITION": 0}, "material": )" + std::to_string(material) + "}";
+    }
+    text.replace(text.find(only), only.size(), more);
+    string file = write("a.gltf", text);
+    auto parts = readModelFile(file).parts;
+    ASSERT_EQ(parts.size(), 3u);
+    EXPECT_EQ(parts[0].triangles.vertices.size(), 6u); // the first and the last one
+    EXPECT_EQ(parts[1].roughness, 0.75);
+    EXPECT_EQ(parts[2].metal, 1);
+
+    // Each is drawn as the file says, unless the object says something else
+    copyFonts();
+    CanvasRenderer canvas{backend};
+    Object3d       object{Model::load(loader, file)};
+    auto materials = [&] {
+        canvas.beginFrame(200, 100);
+        object.draw(canvas);
+        canvas.endFrame();
+        std::vector<std::pair<float, float>> result;
+        for (const auto& instance : backend.frame.instances) {
+            result.emplace_back(instance.roughness, instance.metal);
+        }
+        return result;
+    };
+    using Materials = std::vector<std::pair<float, float>>;
+    EXPECT_EQ(materials(), (Materials{{0.25f, 0.0f}, {0.75f, 0.0f}, {0.25f, 1.0f}}));
+    object.roughness = 0.5;
+    EXPECT_EQ(materials(), (Materials{{0.5f, 0.0f}, {0.5f, 0.0f}, {0.5f, 1.0f}}));
+    object.metal = 0;
+    EXPECT_EQ(materials(), (Materials{{0.5f, 0.0f}, {0.5f, 0.0f}, {0.5f, 0.0f}}));
+}
+
 TEST_F(ModelFileTest, GltfShowsBothSidesOnlyIfItSaysSo)
 {
     auto file = write("a.gltf", gltf(R"([{"mesh": 0}])", R"({"doubleSided": true})"));

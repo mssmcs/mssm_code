@@ -374,14 +374,17 @@ private:
 
     // ----------------------------------------------------- pictures and triangles
 
-    ModelPart& partWith(const cgltf_image* image)
+    // Two materials with the same picture each have their own copy of it
+    ModelPart& partWith(const cgltf_image* image, std::optional<double> roughness, std::optional<double> metal)
     {
         for (size_t i = 0; i < parts.size(); i++) {
-            if (images[i] == image) {
+            if (images[i] == image && parts[i].roughness == roughness && parts[i].metal == metal) {
                 return parts[i];
             }
         }
         ModelPart part;
+        part.roughness = roughness;
+        part.metal = metal;
         if (image) {
             loadPicture(*image, part);
         }
@@ -439,11 +442,19 @@ private:
         // The look
         Vec4f                     color{1, 1, 1, 1};
         const cgltf_texture_view* view{};
+        std::optional<double>     roughness;
+        std::optional<double>     metal;
         if (const cgltf_material* material = primitive.material) {
             const float* factor{};
             if (material->has_pbr_metallic_roughness) {
                 factor = material->pbr_metallic_roughness.base_color_factor;
                 view = &material->pbr_metallic_roughness.base_color_texture;
+                // With a picture of them, these numbers alone would be wrong. Such files often say
+                // that everything is metal, and the picture says where it isn't.
+                if (!material->pbr_metallic_roughness.metallic_roughness_texture.texture) {
+                    roughness = material->pbr_metallic_roughness.roughness_factor;
+                    metal = material->pbr_metallic_roughness.metallic_factor;
+                }
             }
             else if (material->has_pbr_specular_glossiness) { // in older files
                 factor = material->pbr_specular_glossiness.diffuse_factor;
@@ -525,7 +536,7 @@ private:
         }
 
         // The triangles
-        auto&  triangles = partWith(image).skinned;
+        auto&  triangles = partWith(image, roughness, metal).skinned;
         size_t count = primitive.indices ? primitive.indices->count : vertices.size();
         auto   corner = [&](size_t i) { return vertices.at(primitive.indices ? cgltf_accessor_read_index(primitive.indices, i) : i); };
         for (size_t i = 0; i + 2 < count; i += isStrip || isFan ? 1 : 3) {

@@ -556,6 +556,26 @@ TEST_F(CanvasRenderer3dTest, SaysWhatIsWrongWithAMesh)
 
 // ----------------------------------------------------------------- shadows
 
+TEST_F(CanvasRenderer3dTest, CopiesWithDifferentMaterialsShareADraw)
+{
+    StaticMesh mesh{loader, triangle()};
+    mat4x4 model;
+    mat4x4_identity(model);
+    canvas->drawMesh(mesh, model);
+    canvas->drawMesh(mesh, model, {.roughness = 0.25});
+    canvas->drawMesh(mesh, model, {.metal = 0.75});
+    canvas->drawMesh(mesh, model, {.roughness = -3, .metal = 7});
+    canvas->drawMesh(mesh, model, {.roughness = 7, .metal = std::nan("")});
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 1u);
+    ASSERT_EQ(draws[0].instanceCount, 5u);
+    const std::pair<float, float> expected[] = {{-1.0f, 0.0f}, {0.25f, 0.0f}, {0.5f, 0.75f}, {0.0f, 1.0f}, {1.0f, 0.0f}};
+    for (uint32_t i = 0; i < 5; i++) {
+        EXPECT_EQ(instance(draws[0], i).roughness, expected[i].first) << i;
+        EXPECT_EQ(instance(draws[0], i).metal, expected[i].second) << i;
+    }
+}
+
 TEST_F(CanvasRenderer3dTest, LightsAreForOneFrameAndWorkInAnyOrder)
 {
     canvas->line3d({0, 0, 0}, {1, 0, 0}, RED);

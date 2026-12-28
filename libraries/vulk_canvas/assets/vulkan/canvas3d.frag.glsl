@@ -39,6 +39,7 @@ layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 fragUv;
 layout(location = 3) in vec4 fragColor;
 layout(location = 4) flat in float glows; // 1 if light does not change the color
+layout(location = 5) flat in vec2 material; // roughness and metal, as in CanvasInstance
 
 layout(location = 0) out vec4 outColor;
 
@@ -104,48 +105,103 @@ float lightAt(vec3 position, vec3 normal, vec3 toLight) {
     return mix(1.0, sum / 9.0, strength);
 }
 
-// How bright a light makes a surface, if nothing is between them. The WebGPU shader does the same.
-float brightness(vec3 normal, vec3 toLight, vec3 toCamera) {
-    float facing = dot(normal, toLight);
+// What a point of a surface does with light
+struct Surface {
+    vec3 position;
+    vec3 normal;
+    vec3 toCamera;
+    vec3 color;      // of the light that it scatters
+    vec3 shine;      // how much it reflects when it's seen from the front
+    float roughness; // negative without a material
+};
+
+// How much of a light the surface sends to the camera, if nothing is between them. The WebGPU
+// shader does the same.
+vec3 reflected(Surface surface, vec3 toLight) {
+    float facing = dot(surface.normal, toLight);
     if (facing <= 0.0) {
-        return 0.0;
+        return vec3(0.0);
     }
-    float shine = pow(max(dot(toCamera, reflect(-toLight, normal)), 0.0), 32.0);
-    return 0.7 * facing + shine;
+    if (surface.roughness < 0.0) {
+        float shine = pow(max(dot(surface.toCamera, reflect(-toLight, surface.normal)), 0.0), 32.0);
+        return surface.color * (0.7 * facing + shine);
+    }
+
+    // The usual formulas for materials: GGX, with Smith's shadowing and Schlick's Fresnel
+    vec3 halfway = direction(toLight + surface.toCamera);
+    float toViewer = max(dot(surface.normal, surface.toCamera), 0.001);
+    float tilt = max(dot(surface.normal, halfway), 0.0);
+    float a = surface.roughness * surface.roughness;
+    float a2 = a * a;
+    float spread = tilt * tilt * (a2 - 1.0) + 1.0;
+    float highlight = a2 / (spread * spread); // times pi
+    float visible = 0.5 / (facing * sqrt(toViewer * toViewer * (1.0 - a2) + a2) + toViewer * sqrt(facing * facing * (1.0 - a2) + a2));
+    vec3 fresnel = surface.shine + (1.0 - surface.shine) * pow(1.0 - max(dot(surface.toCamera, halfway), 0.0), 5.0);
+    return 0.7 * facing * (surface.color + highlight * visible * fresnel);
+}
+
+// What a surface with a material reflects from around the scene: a bright horizon, a sky that is
+// less bright and a dark ground. Metal would be almost black without it. The WebGPU shader does the same.
+vec3 surroundings(Surface surface) {
+    float up = reflect(-surface.toCamera, surface.normal).y;
+    float sky = mix(0.95, 0.5, max(up, 0.0));
+    float blur = mix(0.04, 1.0, surface.roughness);
+    float brightness = mix(0.15, sky, smoothstep(-blur, blur, up));
+
+    // How much of it is reflected in this direction. This is Karis's approximation for GGX.
+    float toViewer = max(dot(surface.normal, surface.toCamera), 0.0);
+    vec4 r = surface.roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float edge = min(r.x * r.x, exp2(-9.28 * toViewer)) * r.x + r.y;
+    return brightness * (surface.shine * (r.z - 1.04 * edge) + r.w + 1.04 * edge);
 }
 
 // The light from CanvasFrame::lights. The WebGPU shader does the same.
-vec3 otherLights(vec3 position, vec3 normal, vec3 toCamera) {
+vec3 otherLights(Surface surface) {
     vec3 sum = vec3(0.0);
     for (int i = 0; i < settings.numLights; i++) {
         Light light = lights[i];
-        vec3 path = (light.position - position) / light.distance;
+        vec3 path = (light.position - surface.position) / light.distance;
         float fade = 1.0 - dot(path, path);
         if (fade <= 0.0) {
             continue; // too far away
         }
         vec3 toLight = direction(path);
         float cone = smoothstep(light.cosOuter, light.cosInner, dot(-toLight, light.direction));
-        sum += light.color * (fade * fade * cone * brightness(normal, toLight, toCamera));
+        sum += light.color * (fade * fade * cone) * reflected(surface, toLight);
     }
     return sum;
 }
 
 void main() {
     vec4 color = fragColor * texture(image, fragUv);
-    vec3 normal = direction(worldNormal);
-    vec3 toLight = direction(settings.lightPosition - worldPosition);
-    vec3 toCamera = direction(settings.cameraPosition - worldPosition);
+    if (glows != 0.0) {
+        outColor = color;
+        return;
+    }
+
+    Surface surface;
+    surface.position = worldPosition;
+    surface.normal = direction(worldNormal);
+    surface.toCamera = direction(settings.cameraPosition - worldPosition);
+    surface.color = color.rgb;
+    surface.shine = vec3(0.0);
+    surface.roughness = material.x;
+    if (surface.roughness >= 0.0) {
+        float metal = material.y;
+        surface.roughness = max(surface.roughness, 0.08); // otherwise the reflection of a light is too small to see
+        surface.color = color.rgb * (1.0 - metal);
+        surface.shine = mix(vec3(0.04), color.rgb, metal);
+    }
 
     // The WebGPU shader does the same, so a program looks the same with both
-    float ambient = 0.1;
-    vec3 light = vec3(1.0);
-    if (glows == 0.0) {
-        float direct = brightness(normal, toLight, toCamera);
-        if (direct > 0.0) {
-            direct *= lightAt(worldPosition, normal, toLight);
-        }
-        light = settings.lightColor * (ambient + direct) + otherLights(worldPosition, normal, toCamera);
+    vec3 toLight = direction(settings.lightPosition - surface.position);
+    vec3 direct = reflected(surface, toLight);
+    if (direct != vec3(0.0)) {
+        direct *= lightAt(surface.position, surface.normal, toLight);
     }
-    outColor = vec4(color.rgb * light, color.a);
+    vec3 ambient = 0.1 * surface.color;
+    if (surface.roughness >= 0.0) {
+        ambient += surroundings(surface);
+    }
+    outColor = vec4(settings.lightColor * (ambient + direct) + otherLights(surface), color.a);
 }
