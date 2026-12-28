@@ -183,6 +183,20 @@ int main(int argc, char** argv)
         g.setLightParams(lightPosition, WHITE);
     };
 
+    // Lamps in front of a wall that fills the window. Each shines on a part of it.
+    StaticMesh wall(g, boxTriangles({200, 200, 1}, WHITE));
+    auto drawWall = [&] {
+        mat4x4 matrix;
+        mat4x4_identity(matrix);
+        g.drawMesh(wall, matrix);
+    };
+    auto addLamps = [&](int count) {
+        const Color colors[] = {RED, GREEN, BLUE};
+        for (int i = 0; i < count; i++) {
+            g.addLight({i * 37 % 80 - 40.0, i * 53 % 60 - 30.0, 6}, colors[i % 3], 20);
+        }
+    };
+
     vector<Scene> scenes{
         {"nothing", [] {}},
         {"10,000 images, 1 picture", [&] { for (int i = 0; i < 10000; i++) { g.image(place(i), images[0]); } }},
@@ -201,6 +215,10 @@ int main(int argc, char** argv)
         {"20,000 boxes around a light", [&] { drawAroundLight([&] { drawManyBoxes(box, box); }); }},
         {"1,000 detailed balls all around", drawBalls},
         {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
+        {"a wall", drawWall},
+        {"a wall with 16 more lights", [&] { addLamps(16); drawWall(); }},
+        {"a wall with 64 more lights", [&] { addLamps(64); drawWall(); }},
+        {"20,000 boxes, 16 more lights", [&] { addLamps(16); drawManyBoxes(box, box); }},
     };
 
     string build = BUILD_NAME;
@@ -232,14 +250,14 @@ int main(int argc, char** argv)
             g.text({40, 580}, 16, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 60 + 30.0 * i;
+                double y = 50 + 23.0 * i;
                 if (i == 0) {
-                    g.text({40, y}, 20, results[i], YELLOW);
+                    g.text({40, y}, 18, results[i], YELLOW);
                     continue;
                 }
-                g.text({40, y}, 20, results[i].substr(0, 34), WHITE);
-                g.text({500, y}, 20, results[i].substr(34, 12), WHITE, HAlign::right);
-                g.text({640, y}, 20, results[i].substr(46), WHITE, HAlign::right);
+                g.text({40, y}, 18, results[i].substr(0, 34), WHITE);
+                g.text({500, y}, 18, results[i].substr(34, 12), WHITE, HAlign::right);
+                g.text({640, y}, 18, results[i].substr(46), WHITE, HAlign::right);
             }
             continue;
         }

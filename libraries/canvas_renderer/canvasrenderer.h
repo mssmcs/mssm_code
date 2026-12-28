@@ -121,6 +121,8 @@ private:
     // Whether any of the box could show. It can also be true for a box just outside.
     bool canSee(const MeshBox& box, const mat4x4& model);
 
+    void removeHiddenLights();  // those that shine on nothing in view, at the end of the frame
+
     bool updateShadows();       // returns whether new shapes have shadows
     bool startShadows();        // for the current camera and light. Returns false if there can't be any.
     void setLightViews(const Vec3d& center, double radius); // to see a ball
@@ -203,6 +205,8 @@ public:
     void setCameraParams(const CameraParams& params) override;
     void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) override;
     void setLightParams(Vec3d pos, Color color) override;
+    void addLight(Vec3d pos, Color color, double distance) override;
+    void addSpotLight(Vec3d pos, Vec3d direction, double angle, Color color, double distance) override;
     void setShadowDistance(double distance) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it

@@ -76,6 +76,17 @@ public:
     virtual void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) = 0;
     virtual void setLightParams(Vec3d pos, Color color) = 0;
 
+    // Adds another light, such as a lamp, that shines in every direction. It gets weaker farther
+    // away, and ends at this distance. A light can't be seen itself, so draw something that glows there.
+    //
+    // It shines on everything in the frame, even on what was drawn before, and is gone in the next
+    // frame. It has no shadows, so it also shines through walls. Drawing takes longer with many lights.
+    virtual void addLight(Vec3d pos, Color color, double distance) = 0;
+
+    // The same for a light that only shines in a cone, such as a headlight. The angle is between
+    // the direction and the edge of the cone, in radians.
+    virtual void addSpotLight(Vec3d pos, Vec3d direction, double angle, Color color, double distance) = 0;
+
     // Turns on shadows, up to this far from the camera. 0 turns them off, as they are at first.
     // They're sharper with a smaller distance. The light can be outside of the scene, like a sun, or
     // inside, like a lamp. That takes a little longer to draw.
@@ -161,6 +172,8 @@ public:
     void setCameraParams(const mssm::CameraParams& params) override { canvas->setCameraParams(params);}
     void setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far) override { canvas->setCameraParams(eye, target, up, near, far); }
     void setLightParams(Vec3d pos, Color color) override { canvas->setLightParams(pos, color); }
+    void addLight(Vec3d pos, Color color, double distance) override { canvas->addLight(pos, color, distance); }
+    void addSpotLight(Vec3d pos, Vec3d direction, double angle, Color color, double distance) override { canvas->addSpotLight(pos, direction, angle, color, distance); }
     void setShadowDistance(double distance) override { canvas->setShadowDistance(distance); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
