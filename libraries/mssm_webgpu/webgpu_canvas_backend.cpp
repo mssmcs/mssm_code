@@ -124,7 +124,7 @@ fn ellipseColor(fromCenter: vec2f, radius: vec2f, border: vec4f, fill: vec4f, un
     let fillAlpha = fill.a * inside * (1.0 - borderAlpha);
     let alpha = borderAlpha + fillAlpha;
     if (alpha <= 0.0) {
-        discard;
+        return vec4f(0.0); // Direct3D's compiler doesn't allow discard in a function that returns something
     }
     return vec4f((border.rgb * borderAlpha + fill.rgb * fillAlpha) / alpha, alpha);
 }
@@ -134,12 +134,14 @@ fn ellipseColor(fromCenter: vec2f, radius: vec2f, border: vec4f, fill: vec4f, un
 fn fragmentMain(vertex: Vertex) -> @location(0) vec4f {
     let unitsPerPixel = fwidth(vertex.uv.y); // the changes are only known before the code depends on the pixel
     let index = vertex.kind >> 2u;
+    var color = vertex.color;
     switch (vertex.kind & 3u) {
-        case 0u: { return vertex.color; }
-        case 1u: { return vertex.color * colorInTexture(index, vertex.uv); }
-        case 2u: { return vec4f(vertex.color.rgb, vertex.color.a * colorInTexture(index, vertex.uv).r); }
-        default: { return ellipseColor(vertex.uv, vertex.radius, vertex.color, vertex.fill, unitsPerPixel); }
+        case 0u: {}
+        case 1u: { color *= colorInTexture(index, vertex.uv); }
+        case 2u: { color.a *= colorInTexture(index, vertex.uv).r; }
+        default: { color = ellipseColor(vertex.uv, vertex.radius, vertex.color, vertex.fill, unitsPerPixel); }
     }
+    return color;
 }
 )";
 

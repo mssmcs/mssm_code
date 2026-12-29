@@ -54,7 +54,7 @@ vec4 ellipseColor(vec2 fromCenter, vec2 radius, vec4 border, vec4 fill, float un
     float fillAlpha = fill.a * inside * (1.0 - borderAlpha);
     float alpha = borderAlpha + fillAlpha;
     if (alpha <= 0.0) {
-        discard;
+        return vec4(0.0);
     }
     return vec4((border.rgb * borderAlpha + fill.rgb * fillAlpha) / alpha, alpha);
 }
