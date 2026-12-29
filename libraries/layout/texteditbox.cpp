@@ -70,7 +70,12 @@ void TextEditBox::draw(Canvas2d &g, const Theme& theme, bool hasFocus)
 {
     const Vec2d origin = textDrawOrigin();
 
-    drawRoundedRect(g, rect, 0, theme.corners, hasFocus ? theme.accent : theme.controlBorder, theme.control);
+    if (theme.textBoxSkin) {
+        drawSkin(g, rect, theme.textBoxSkin, hasFocus ? HoverTrack::DrawMode::hover : HoverTrack::DrawMode::normal);
+    }
+    else {
+        drawRoundedRect(g, rect, 0, theme.corners, hasFocus ? theme.accent : theme.controlBorder, theme.control);
+    }
 
     // the cursor at either end is 2 pixels wide
     const RectI visible = grown(textRect(), Padding{0, 2});

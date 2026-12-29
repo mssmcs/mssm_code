@@ -186,6 +186,15 @@ void LayoutButton::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
     const bool isOn = checked && type != ButtonType::normal;
     const bool isAccent = (isOn || standsOut) && style == DrawStyle::button;
 
+    const Skin& skin = isAccent ? theme.mainButtonSkin : theme.buttonSkin;
+    if (skin && style == DrawStyle::button) {
+        drawSkin(g, thisRect(), skin, mode);
+        if (child) {
+            child->draw(parentProps, g);
+        }
+        return;
+    }
+
     Color fill = theme.control;
     if (isAccent) {
         fill = theme.accent;
@@ -249,11 +258,17 @@ void LayoutButton::drawCheckMark(mssm::Canvas2d &g)
     if (mode != DrawMode::normal) {
         fill = theme.hovered(fill);
     }
-    drawRoundedRect(g, box, 0, std::min(theme.corners, 5), checked ? fill : theme.controlBorder, fill);
+    const Skin& skin = checked ? theme.mainButtonSkin : theme.textBoxSkin;
+    if (skin) {
+        drawSkin(g, box, skin, mode);
+    }
+    else {
+        drawRoundedRect(g, box, 0, std::min(theme.corners, 5), checked ? fill : theme.controlBorder, fill);
+    }
     if (checked) {
         const Vec2d corner = cast<Vec2d>(box.upperLeft());
         for (double thickness : {0.0, 0.5, 1.0}) {
-            g.polyline({corner + Vec2d{4, 8.5 + thickness}, corner + Vec2d{7.5, 12 + thickness}, corner + Vec2d{14, 5 + thickness}}, theme.textOnAccent());
+            g.polyline({corner + Vec2d{4, 8.5 + thickness}, corner + Vec2d{7.5, 12 + thickness}, corner + Vec2d{14, 5 + thickness}}, skin ? theme.text : theme.textOnAccent());
         }
     }
 }

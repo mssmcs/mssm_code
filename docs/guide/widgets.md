@@ -138,6 +138,39 @@ Widgets ui(g, Corner::topLeft, theme, VStack{
 
 To change it while the game runs, use `ui.setTheme(Theme::light());`.
 
+## Picture skins
+
+These themes draw their frames with pictures. They need `g`, because it loads the pictures:
+
+```cpp
+Widgets ui(g, Corner::topLeft, Theme::wood(g), VStack{
+    Label{"Bounces", &bounces},
+});
+```
+
+![The same widgets with the wood, stone and pixel themes](images/widget-skins.png)
+
+You can also use your own picture. Put `frame.png` in your project's `assets` folder:
+
+```cpp
+Theme theme = Theme::dark();
+theme.panelSkin = Skin{g, "frame.png", 8, 2};
+```
+
+- The 8 is the size of the picture's corners, in its own pixels. The corners keep their shape. The edges and the middle are repeated to fill the rest.
+- The 2 is how large each of its pixels is drawn. Leave it out to draw the picture at its own size.
+
+| Skin | What it is for |
+|------|----------------|
+| `panelSkin` | The panel |
+| `buttonSkin` | A `Button` |
+| `mainButtonSkin` | A `MainButton`, the handle of a slider, and a check box that is on |
+| `textBoxSkin` | A text box, the line of a slider, and an empty check box |
+
+What has no skin keeps the plain colors of the theme. You only need one picture for each skin, because the engine makes it lighter while the mouse is on it, and darker while it's pressed.
+
+[Kenney](https://kenney.nl/assets/ui-pack-adventure) has frames that everyone may use for free. For letters that look like pixel art, use `theme.font = FontFace::Pixel;`.
+
 ## Clicks that aren't for the game
 
 A click on a button is still a click in your game, and typing a name still presses keys. Ask `ui` first:

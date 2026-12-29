@@ -79,11 +79,24 @@ void LayoutSlider::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 
     RectI track = isHorizontal ? RectI{{pos.x, middle.y - trackSize / 2}, width, trackSize}
                                : RectI{{middle.x - trackSize / 2, pos.y}, trackSize, height};
-    drawRoundedRect(g, track, 0, std::min(theme.corners, trackSize / 3), theme.controlBorder, theme.control);
+    if (theme.textBoxSkin) {
+        // around the part that is filled
+        drawSkin(g, isHorizontal ? grown(track, Padding{1, 0}) : grown(track, Padding{0, 1}), theme.textBoxSkin);
+        track = shrunk(track, isHorizontal ? Padding{1, 2} : Padding{2, 1});
+    }
+    else {
+        drawRoundedRect(g, track, 0, std::min(theme.corners, trackSize / 3), theme.controlBorder, theme.control);
+    }
 
     // from the smallest value to the handle
-    (isHorizontal ? track.width : track.height) = isHorizontal ? middle.x - pos.x : middle.y - pos.y;
+    (isHorizontal ? track.width : track.height) = isHorizontal ? middle.x - track.pos.x : middle.y - track.pos.y;
     drawRoundedRect(g, track, 0, std::min(theme.corners, trackSize / 3), theme.accent, theme.accent);
+
+    if (theme.mainButtonSkin) {
+        drawSkin(g, grown(handleRect, isHorizontal ? Padding{2, 0} : Padding{0, 2}), theme.mainButtonSkin,
+                 hovering ? HoverTrack::DrawMode::hover : HoverTrack::DrawMode::normal);
+        return;
+    }
 
     const Color handleColor = hovering ? theme.hovered(theme.accent) : theme.accent;
     if (2 * theme.corners >= handleSize / 2) {
