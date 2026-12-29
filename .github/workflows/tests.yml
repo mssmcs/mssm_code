@@ -108,6 +108,27 @@ jobs:
       - name: Test
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ctest --test-dir tests/build/ci --output-on-failure --no-tests=error
 
+      - name: Test run.bat
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call tests\run_bat\test.bat
+
+      # A window without the compiler that comes with Qt. A junction stands in for Qt's.
+      - name: Test run.bat with Qt's compiler outside of PATH
+        if: runner.os == 'Windows' && matrix.cc != 'cl'
+        shell: cmd
+        run: |
+          for %%g in (g++.exe) do set "GXX=%%~dp$PATH:g"
+          for %%g in (cmake.exe) do set "TOOLS=%%~dp$PATH:g"
+          for %%g in (ninja.exe) do set "TOOLS=%TOOLS%;%%~dp$PATH:g"
+          for %%g in (git.exe) do set "TOOLS=%TOOLS%;%%~dp$PATH:g"
+          mkdir C:\Qt\Tools
+          mklink /J C:\Qt\Tools\mingw1_64 "%GXX%.."
+          rmdir /s /q apps\build\cmd
+          set "PATH=%SystemRoot%\System32;%SystemRoot%;%TOOLS%"
+          call tests\run_bat\test.bat || exit /b 1
+          findstr /b /c:"CMAKE_CXX_COMPILER:" apps\build\cmd\CMakeCache.txt | findstr /c:"C:/Qt/Tools/mingw1_64/bin/g++.exe"
+
       # The benchmarks have code that is only for Windows. This only checks that they
       # compile. The Vulkan one is left out where glslangValidator isn't installed.
       - name: Configure the benchmarks
