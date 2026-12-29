@@ -375,6 +375,36 @@ TEST_F(GraphicsWindowTest, MutedInputStaysWithTheWindow)
 
 #ifdef TEST_TIME_STATS
 
+TEST_F(GraphicsWindowTest, SettingShowsTimeStatsOnTopOfEverything)
+{
+    Graphics g("test", 200, 200);
+    for (bool isShown : {true, false}) {
+        g.settings().showFrameTimes = isShown;
+        for (int i = 0; i < 3; i++) {
+            g.draw();
+            g.rect({0, 0}, 200, 200, BLUE, BLUE);
+            g.setClip(0, 100, 10, 10);
+        }
+        g.draw();
+        EXPECT_TRUE(shows(g, 100, 0, isShown ? YELLOW : BLUE));
+    }
+}
+
+TEST_F(GraphicsWindowTest, KeepsDrawingWhenSmoothEdgesChange)
+{
+    Graphics g("test", 200, 200);
+    for (bool smooth : {false, true, false}) {
+        g.settings().smoothEdges = smooth;
+        const Color color = smooth ? RED : GREEN;
+        for (int i = 0; i < 3; i++) {
+            g.draw();
+            g.rect({0, 0}, 200, 200, color, color);
+        }
+        g.draw();
+        EXPECT_TRUE(shows(g, 100, 100, color));
+    }
+}
+
 TEST_F(GraphicsWindowTest, TimeStatsMeasureEveryPartOfAFrame)
 {
 #ifdef TEST_VULKAN

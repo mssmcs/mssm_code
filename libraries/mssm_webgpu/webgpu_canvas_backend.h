@@ -10,7 +10,7 @@
 namespace mssm {
 
 // Draws a CanvasRenderer's frames with WebGPU.
-// Edges are smoothed by taking 4 samples per pixel (MSAA).
+// Edges are smoothed by taking 4 samples per pixel (MSAA), unless the frame turns that off.
 class WebGpuCanvasBackend : public CanvasBackend {
 private:
     struct Texture {
@@ -68,6 +68,8 @@ private:
 
     // These are made when the first 3D frame needs them
     WebGpuPipeline   pipeline2dWithDepth;
+    WebGpuShader     shader3d;
+    WebGpuPipelineLayout layout3d;
     WebGpuBindLayout settingsLayout; // 3D group 0: Settings3d, different for each draw
     WebGpuBindLayout mapsLayout;     // 3D group 2: CanvasMaps
     WebGpuBindLayout skyLayout;      // 3D group 3: the sky and its blurred copies
@@ -104,7 +106,8 @@ private:
     WGPUTextureView   target{nullptr};
     uint32_t          targetWidth{0};
     uint32_t          targetHeight{0};
-    WebGpuTexture     samples;
+    uint32_t          numSamples{4}; // 1 without smooth edges. The pipelines for the target are made for it.
+    WebGpuTexture     samples;       // null without smooth edges, because then this draws to the target
     WebGpuTextureView samplesView;
     uint32_t          samplesWidth{0};
     uint32_t          samplesHeight{0};
@@ -125,6 +128,8 @@ private:
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d);
     WebGpuPipeline createPipeline2d(bool hasDepth);
     void prepare3d();
+    void createPipelines3d(); // those that draw to the target, and those for casters
+    void setSmoothEdges(bool smooth);
     WebGpuPipeline createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction);
     WebGpuBindGroup createSkyBindGroup(WGPUTextureView sky, WGPUTextureView blurred);
     void createShadowMap(uint32_t width, uint32_t height);

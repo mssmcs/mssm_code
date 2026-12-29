@@ -166,6 +166,12 @@ public:
     void beginFrame(int width, int height);
     void endFrame();
 
+    // These are for the player's settings, so they apply to all of a frame. Call them before beginFrame.
+    // A smaller shadow map is faster, but the edges of shadows are rougher. With 0 there are no
+    // shadows, even if the program turns them on. The size must be even.
+    void setShadowMapSize(int size);
+    void setSmoothEdges(bool smooth) { frame.smoothEdges = smooth; } // of everything but text and ellipses
+
     // Canvas2d interface
     bool isDrawable() override { return frame.width > 0 && frame.height > 0; }
     int  width() override { return frame.width; }

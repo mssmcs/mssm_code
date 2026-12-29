@@ -37,6 +37,17 @@ void VulkCanvasWindow::configure()
     meshLoader = std::make_unique<CanvasMeshLoader>(*canvasBackend);
 }
 
+// For CanvasRenderer::setShadowMapSize
+static int shadowMapSize(ShadowQuality quality)
+{
+    switch (quality) {
+    case ShadowQuality::Off: return 0;
+    case ShadowQuality::Low: return ShadowMapSize / 2;
+    case ShadowQuality::High: break;
+    }
+    return ShadowMapSize;
+}
+
 bool VulkCanvasWindow::beginDrawing(bool /*wasResized*/)
 {
     frameTimes.startFrame();
@@ -44,6 +55,8 @@ bool VulkCanvasWindow::beginDrawing(bool /*wasResized*/)
     frameTimes.finish(FrameTimes::GpuWait);
 
     // Do this even if there is no frame to draw to, because the app draws either way
+    canvas->setShadowMapSize(shadowMapSize(settings().shadows));
+    canvas->setSmoothEdges(settings().smoothEdges);
     canvas->beginFrame(width(), height());
 
     auto size = getExtent(); // in pixels, which can be more than width() and height()
@@ -62,6 +75,11 @@ bool VulkCanvasWindow::beginDrawing(bool /*wasResized*/)
 void VulkCanvasWindow::endDrawing(bool /*isClosing*/)
 {
     frameTimes.finish(FrameTimes::Program);
+    if (settings().showFrameTimes) {
+        canvas->resetClip();
+        canvas->resetViewport();
+        drawFrameTimes(*canvas, frameTimes);
+    }
     canvas->endFrame();
     frameTimes.finish(FrameTimes::Engine);
     surface->present();

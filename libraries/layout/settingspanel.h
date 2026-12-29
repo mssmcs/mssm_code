@@ -16,6 +16,7 @@
 #include "widgets.h"
 
 #include <string>
+#include <vector>
 
 namespace mssm {
 
@@ -27,6 +28,7 @@ class SettingsPanel
     GraphicsSettings saved;
     Key              key{Key::F10};
     bool             open{false};
+    std::vector<LayoutButton*> shadowButtons; // in the order of ShadowQuality. They belong to ui.
     Widgets          ui;
 public:
     // g is the program's Graphics or Graphics3d, and has to outlive this. The settings that it has
@@ -40,7 +42,7 @@ public:
         : window{*g.getWindow()}
         , filename{filename}
         , defaults{window.settings()}
-        , ui{g, Corner::topRight, theme, makeWidgets()}
+        , ui{g, Corner::topRight, theme, makeWidgets(requires { g.setShadowDistance(0.0); })}
     {
         load();
     }
@@ -65,7 +67,8 @@ public:
     static std::string defaultFile();
 
 private:
-    LayoutHelper::Wrapper makeWidgets();
+    LayoutHelper::Wrapper makeWidgets(bool is3d);
+    LayoutHelper::Wrapper makeShadowButton(const std::string& label, ShadowQuality quality);
     void load();
 };
 

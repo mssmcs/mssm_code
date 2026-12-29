@@ -1223,6 +1223,43 @@ TEST_F(CanvasBackendShadowTest, OnlyIfTheProgramTurnsThemOn)
     EXPECT_GT(inShadow(), 60);
 }
 
+TEST_F(CanvasBackendShadowTest, MapSizeCanChange)
+{
+    auto drawShapes = [&] {
+        drawWall();
+        drawSquare(-4, -4, 8, 4, RED);
+    };
+    for (int size : {ShadowMapSize / 2, ShadowMapSize, 0, ShadowMapSize / 2}) {
+        canvas->setShadowMapSize(size);
+        pictureWith(60, drawShapes);
+        if (size > 0) {
+            expectShadow();
+        }
+        else {
+            EXPECT_GT(inShadow(), 60);
+        }
+    }
+}
+
+TEST_F(CanvasBackendShadowTest, WorksWithoutSmoothEdges)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-4, -4, 8, 4, RED)};
+    for (bool smooth : {true, false, true, false}) {
+        canvas->setSmoothEdges(smooth);
+        pictureWith(60, [&] {
+            canvas->rect({0, 0}, 100, 60, TRANSPARENT, BLUE); // the wall is in front of it
+            drawWall();
+            canvas->drawMesh(mesh, model);
+            canvas->rect({0, 0}, 5, 5, TRANSPARENT, GREEN);
+        });
+        expectShadow();
+        EXPECT_GT(at(50, 30).r, 60);
+        EXPECT_EQ(at(50, 30).b, 0);
+        EXPECT_EQ(at(2, 2), GREEN);
+    }
+}
+
 TEST_F(CanvasBackendShadowTest, TheBackOfAShapeBlocksLightToo)
 {
     auto away = square(-4, -4, 8, 4, RED);
