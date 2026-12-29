@@ -184,6 +184,8 @@ while (g.draw()) {
 
 Each widget is tied to a variable, which has to exist for as long as `ui` does. Use `ui.usesMouse()` and `ui.usesKeyboard()` to tell whether a click or key is meant for a widget instead of the game. It works with every graphics back end. See `widgets_example` in the examples repo.
 
+`SettingsPanel` in `settingspanel.h` lets the player change the graphics settings with F10, such as vsync, full screen and shadows. The [student guide](docs/guide/settings.md) shows how to use it.
+
 ## 2D games
 
 Add `game2d` to your app's `set(LIBRARIES ...)`, and include `game2d.h`:

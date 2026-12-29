@@ -126,8 +126,8 @@ public:
     // the player a key that ends it, such as Esc.
     void captureMouse(bool capture) { window->captureMouse(capture); }
 
-    // Vsync and full screen. Changes take effect at the next draw. To let the player change them,
-    // use SettingsPanel in settingspanel.h.
+    // Vsync, full screen, shadows and more. Changes take effect at the next draw. To let the player
+    // change them, use SettingsPanel in settingspanel.h.
     GraphicsSettings& settings() { return window->settings(); }
 
     // The size that the player chose for everything on the monitor: 1.5 for 150% in Windows. Give
