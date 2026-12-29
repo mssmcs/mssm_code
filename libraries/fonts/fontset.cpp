@@ -18,6 +18,8 @@ constexpr std::array<BuiltInFont, FontSet::NumBuiltIn> builtInFonts{{
     {FontFace::Roboto, "sans", "Roboto-Regular.ttf"},
     {FontFace::RobotoBold, "sans-bold", "Roboto-Bold.ttf"},
     {FontFace::RobotoLight, "sans-light", "Roboto-Light.ttf"},
+    {FontFace::Pixel, "pixel", "PixelifySans-Regular.ttf"},
+    {FontFace::PixelBold, "pixel-bold", "PixelifySans-Bold.ttf"},
 }};
 
 bool isBuiltIn(FontFace face)

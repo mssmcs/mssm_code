@@ -7,13 +7,14 @@ using namespace mssm;
 
 namespace {
 
-// The pictures are in assets/skins. panelCorner is how many of their pixels its corners have.
-void addSkins(Theme& theme, ImageLoader& g, const std::string& name, int panelCorner)
+// The pictures are in assets/skins. panelCorner is how many of its pixels the
+// panel's corners have, and each of them is drawn panelPixelSize pixels wide.
+void addSkins(Theme& theme, ImageLoader& g, const std::string& name, int panelCorner, int panelPixelSize)
 {
     constexpr int pixelSize = 2;
     constexpr int corner = 3;
     auto file = [&](const char* part) { return Paths::findAsset("skins/" + name + part); };
-    theme.panelSkin = Skin{g, file("_panel.png"), panelCorner, pixelSize};
+    theme.panelSkin = Skin{g, file("_panel.png"), panelCorner, panelPixelSize};
     theme.buttonSkin = Skin{g, file("_button.png"), corner, pixelSize};
     theme.mainButtonSkin = Skin{g, file("_main.png"), corner, pixelSize};
     theme.textBoxSkin = Skin{g, file("_text.png"), corner, pixelSize};
@@ -73,14 +74,52 @@ Theme Theme::wood(ImageLoader& g)
     theme.controlBorder = Color{36, 22, 12};
     theme.accent = Color{232, 169, 60};
     theme.corners = 2;
-    addSkins(theme, g, "wood", 8);
+    addSkins(theme, g, "wood", 8, 2);
+    return theme;
+}
+
+Theme Theme::stone(ImageLoader& g)
+{
+    Theme theme;
+    theme.background = Color{80, 84, 92};
+    theme.border = Color{134, 140, 151};
+    theme.text = Color{242, 245, 249};
+    theme.mutedText = Color{200, 208, 219};
+    theme.control = Color{46, 49, 55};
+    theme.controlBorder = Color{30, 32, 37};
+    theme.accent = Color{79, 208, 220};
+    theme.corners = 2;
+    addSkins(theme, g, "stone", 8, 2);
+    return theme;
+}
+
+Theme Theme::pixel(ImageLoader& g)
+{
+    Theme theme;
+    theme.background = Color{36, 44, 110};
+    theme.border = Color{112, 128, 204};
+    theme.text = WHITE;
+    theme.mutedText = Color{174, 188, 242};
+    theme.control = Color{22, 24, 62};
+    theme.controlBorder = Color{84, 104, 196};
+    theme.accent = Color{255, 154, 74};
+    theme.corners = 0;
+    theme.font = FontFace::Pixel;
+    theme.textSize = 22;
+    addSkins(theme, g, "pixel", 4, 3);
     return theme;
 }
 
 FontInfo Theme::headingFont() const
 {
-    const bool isRoboto = font == FontFace::Roboto || font == FontFace::RobotoLight;
-    return {isRoboto ? FontFace::RobotoBold : font, textSize + (textSize + 2) / 5};
+    FontFace face = font;
+    if (font == FontFace::Roboto || font == FontFace::RobotoLight) {
+        face = FontFace::RobotoBold;
+    }
+    else if (font == FontFace::Pixel) {
+        face = FontFace::PixelBold;
+    }
+    return {face, textSize + (textSize + 2) / 5};
 }
 
 Color Theme::textOnAccent() const

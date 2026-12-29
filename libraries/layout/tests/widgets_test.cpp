@@ -450,11 +450,12 @@ TEST_F(SkinTest, BuiltInSkinsHaveTheirPictures)
     double speed = 5;
     bool sound = true;
     std::string name = "Al";
-    const Theme theme = Theme::wood(loader);
-    EXPECT_TRUE(theme.panelSkin && theme.buttonSkin && theme.mainButtonSkin && theme.textBoxSkin);
-    Widgets ui(*g, Corner::topLeft, theme, VStack{Slider{"Speed", &speed, 0, 10}, CheckBox{"Sound", &sound}, TextBox{"Name", &name}, Button{"Restart"}});
-    frame(ui);
-    EXPECT_GT(backend.numDrawn(), 0);
+    for (const Theme& theme : {Theme::wood(loader), Theme::stone(loader), Theme::pixel(loader)}) {
+        EXPECT_TRUE(theme.panelSkin && theme.buttonSkin && theme.mainButtonSkin && theme.textBoxSkin);
+        Widgets ui(*g, Corner::topLeft, theme, VStack{Slider{"Speed", &speed, 0, 10}, CheckBox{"Sound", &sound}, TextBox{"Name", &name}, Button{"Restart"}});
+        frame(ui);
+        EXPECT_GT(backend.numDrawn(), 0);
+    }
 }
 
 TEST(ThemeTest, HeadingIsLargerAndBold)
@@ -462,6 +463,8 @@ TEST(ThemeTest, HeadingIsLargerAndBold)
     Theme theme;
     EXPECT_GT(theme.headingFont().getSize(), theme.textSize);
     EXPECT_EQ(theme.headingFont().getFace(), FontFace::RobotoBold);
+    theme.font = FontFace::Pixel;
+    EXPECT_EQ(theme.headingFont().getFace(), FontFace::PixelBold);
     theme.font = FontFace::User1;
     EXPECT_EQ(theme.headingFont().getFace(), FontFace::User1);
 }

@@ -44,13 +44,15 @@ struct Theme
 
     // These have skins. g is the program's Graphics or Graphics3d.
     static Theme wood(ImageLoader& g);
+    static Theme stone(ImageLoader& g);
+    static Theme pixel(ImageLoader& g);
 
     // Between the edge of the panel and its widgets, which stay off the skin's frame
     int panelInset() const { return panelSkin ? std::max(padding, panelSkin.cornerSize() + 4) : padding; }
 
     FontInfo fontInfo() const { return {font, textSize}; }
 
-    // Larger and, with Roboto, bold
+    // Larger, and bold if the font is Roboto or Pixel
     FontInfo headingFont() const;
 
     // Black or white, whichever is easier to read on the accent color

@@ -30,6 +30,8 @@ enum class FontFace {
     Roboto,
     RobotoBold,
     RobotoLight,
+    Pixel,     // looks like pixel art (Pixelify Sans)
+    PixelBold,
     User1,
     User2,
     User3,
