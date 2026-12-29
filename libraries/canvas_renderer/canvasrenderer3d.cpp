@@ -216,11 +216,19 @@ void CanvasRenderer::setShadowDistance(double distance)
     sharedSettingsChanged3d();
 }
 
+void CanvasRenderer::setShadowMapSize(int size)
+{
+    if (size != frame.shadows.mapSize) {
+        frame.shadows.mapSize = size;
+        sharedSettingsChanged3d();
+    }
+}
+
 bool CanvasRenderer::updateShadows()
 {
     if (shadowsChanged) {
         shadowsChanged = false;
-        if (shadowDistance <= 0) {
+        if (shadowDistance <= 0 || frame.shadows.mapSize <= 0) {
             hasShadows = false;
         }
         else if (frame.shadows.distance > 0) {

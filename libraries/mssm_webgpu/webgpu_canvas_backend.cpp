@@ -13,7 +13,6 @@ namespace mssm {
 
 namespace {
 
-constexpr uint32_t NumSamples = 4;
 
 constexpr WGPUTextureFormat DepthFormat = WGPUTextureFormat_Depth32Float;
 
@@ -761,7 +760,7 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     descriptor.primitive.frontFace = WGPUFrontFace_CCW;
     descriptor.primitive.cullMode = is3d && !isLines ? WGPUCullMode_Back : WGPUCullMode_None;
     descriptor.depthStencil = hasDepth ? &depthState : nullptr;
-    descriptor.multisample.count = NumSamples;
+    descriptor.multisample.count = numSamples;
     descriptor.multisample.mask = 0xFFFFFFFF;
     descriptor.fragment = &fragment;
 
@@ -806,8 +805,6 @@ void WebGpuCanvasBackend::prepare3d()
         return;
     }
     WGPUDevice device = context.getDevice();
-
-    pipeline2dWithDepth = createPipeline2d(true);
 
     WGPUBindGroupLayoutEntry entries[5]{};
     entries[0].binding = 0;
@@ -869,7 +866,18 @@ void WebGpuCanvasBackend::prepare3d()
     WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
     pipelineLayoutDesc.bindGroupLayoutCount = 4;
     pipelineLayoutDesc.bindGroupLayouts = layouts;
-    WebGpuPipelineLayout layout{wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc)};
+    layout3d.reset(wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc));
+
+    shader3d = createShader(ShaderCode3d);
+    WebGpuShader copyShader = createShader(CopyShaderCode);
+    copyPipeline = createCopyPipeline(copyShader.get(), "copyMain");
+    blurPipeline = createCopyPipeline(copyShader.get(), "blurMain");
+    createPipelines3d();
+}
+
+void WebGpuCanvasBackend::createPipelines3d()
+{
+    pipeline2dWithDepth = createPipeline2d(true);
 
     WGPUVertexAttribute attributes[6]{};
     attributes[0].format = WGPUVertexFormat_Float32x3;
@@ -932,15 +940,29 @@ void WebGpuCanvasBackend::prepare3d()
 
     const WGPUVertexBufferLayout buffers[] = {vertices, instances};
     const WGPUVertexBufferLayout skinnedBuffers[] = {skinnedVertices, instances};
-    WebGpuShader shader = createShader(ShaderCode3d);
-    linePipeline = createPipeline(buffers, shader.get(), layout.get(), "lineVertexMain", "lineMain", WGPUPrimitiveTopology_LineList, true, true);
-    trianglePipeline = createPipeline(buffers, shader.get(), layout.get(), "vertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
-    skinnedPipeline = createPipeline(skinnedBuffers, shader.get(), layout.get(), "skinnedVertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
-    WebGpuShader copyShader = createShader(CopyShaderCode);
-    copyPipeline = createCopyPipeline(copyShader.get(), "copyMain");
-    blurPipeline = createCopyPipeline(copyShader.get(), "blurMain");
-    casterPipeline = createCasterPipeline(buffers, shader.get(), "shadowVertexMain");
-    skinnedCasterPipeline = createCasterPipeline(skinnedBuffers, shader.get(), "skinnedShadowVertexMain");
+    linePipeline = createPipeline(buffers, shader3d.get(), layout3d.get(), "lineVertexMain", "lineMain", WGPUPrimitiveTopology_LineList, true, true);
+    trianglePipeline = createPipeline(buffers, shader3d.get(), layout3d.get(), "vertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
+    skinnedPipeline = createPipeline(skinnedBuffers, shader3d.get(), layout3d.get(), "skinnedVertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
+    if (!casterPipeline) { // these don't depend on the number of samples
+        casterPipeline = createCasterPipeline(buffers, shader3d.get(), "shadowVertexMain");
+        skinnedCasterPipeline = createCasterPipeline(skinnedBuffers, shader3d.get(), "skinnedShadowVertexMain");
+    }
+}
+
+void WebGpuCanvasBackend::setSmoothEdges(bool smooth)
+{
+    const uint32_t wanted = smooth ? 4 : 1; // WebGPU always allows both, and no others
+    if (numSamples == wanted) {
+        return;
+    }
+    numSamples = wanted;
+    samples.reset();
+    samplesView.reset();
+    depth.reset();
+    pipeline2d = createPipeline2d(false);
+    if (trianglePipeline) {
+        createPipelines3d();
+    }
 }
 
 void WebGpuCanvasBackend::createShadowMap(uint32_t width, uint32_t height)
@@ -1223,7 +1245,7 @@ WebGpuTexture WebGpuCanvasBackend::createTarget(WGPUTextureFormat format)
     descriptor.size = {targetWidth, targetHeight, 1};
     descriptor.format = format;
     descriptor.mipLevelCount = 1;
-    descriptor.sampleCount = NumSamples;
+    descriptor.sampleCount = numSamples;
     return WebGpuTexture{wgpuDeviceCreateTexture(context.getDevice(), &descriptor)};
 }
 
@@ -1552,7 +1574,10 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     if (!target) {
         return;
     }
-    createSamples();
+    setSmoothEdges(frame.smoothEdges);
+    if (frame.smoothEdges) {
+        createSamples();
+    }
     upload(vertexBuffer, WGPUBufferUsage_Vertex, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
     uploadEllipses(frame);
 
@@ -1576,11 +1601,11 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     }
 
     WGPURenderPassColorAttachment color{};
-    color.view = samplesView.get();
-    color.resolveTarget = target;
+    color.view = frame.smoothEdges ? samplesView.get() : target;
+    color.resolveTarget = frame.smoothEdges ? target : nullptr;
     color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
     color.loadOp = WGPULoadOp_Clear;
-    color.storeOp = WGPUStoreOp_Discard; // only the smoothed result in target is needed
+    color.storeOp = frame.smoothEdges ? WGPUStoreOp_Discard : WGPUStoreOp_Store; // of the samples, only the result in target is needed
     color.clearValue = {frame.background.rD(), frame.background.gD(), frame.background.bD(), 1.0};
 
     WGPURenderPassDepthStencilAttachment depthAttachment{};

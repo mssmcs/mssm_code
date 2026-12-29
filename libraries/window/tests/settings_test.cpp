@@ -19,11 +19,13 @@ protected:
 
 TEST_F(SettingsTest, FileKeepsEverySetting)
 {
-    const GraphicsSettings changed{.vsync = false, .fullScreen = true};
-    EXPECT_TRUE(changed.save(file));
-    GraphicsSettings loaded;
-    loaded.load(file);
-    EXPECT_EQ(loaded, changed);
+    for (ShadowQuality shadows : {ShadowQuality::Off, ShadowQuality::Low, ShadowQuality::High}) {
+        const GraphicsSettings changed{.vsync = false, .fullScreen = true, .shadows = shadows, .smoothEdges = false, .showFrameTimes = true};
+        EXPECT_TRUE(changed.save(file));
+        GraphicsSettings loaded;
+        loaded.load(file);
+        EXPECT_EQ(loaded, changed);
+    }
 }
 
 TEST_F(SettingsTest, WhatTheFileDoesNotSayStays)
@@ -32,7 +34,7 @@ TEST_F(SettingsTest, WhatTheFileDoesNotSayStays)
     settings.load(file); // there is none
     EXPECT_EQ(settings, (GraphicsSettings{.vsync = false, .fullScreen = true}));
 
-    std::ofstream(file) << "something = on\n\nvsync = maybe\nfullScreen = off\nvsync on\n";
+    std::ofstream(file) << "something = on\n\nvsync = maybe\nfullScreen = off\nvsync on\nshadows = on\n";
     settings.load(file);
     EXPECT_EQ(settings, (GraphicsSettings{.vsync = false, .fullScreen = false}));
 }

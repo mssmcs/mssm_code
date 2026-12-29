@@ -88,7 +88,11 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     std::unique_ptr<TextureSets> setsForSkies;
     std::unique_ptr<PictureSet> noSky;
 
-    // With 4 samples per pixel, which the GPU then turns into the target's pixels
+    // 4 for smooth edges, or 1. The passes and pipelines for the target are made for it.
+    VkSampleCountFlagBits numSamples{VK_SAMPLE_COUNT_4_BIT};
+
+    // With 4 samples per pixel, which the GPU then turns into the target's pixels. Null without
+    // smooth edges, because then it draws to the target.
     std::shared_ptr<Image> samples;
     std::shared_ptr<Image> depth;
 
@@ -161,6 +165,8 @@ private:
     void createPipeline(VulkHandle<VkPipeline>& pipeline, const PipelineSettings& settings);
     void createPass(Pass& pass, bool hasDepth);
     void prepare3d();
+    void createPipelines3d(); // those that draw to the target
+    void setSmoothEdges(bool smooth);
 
     template <typename TVertex>
     mssm::MeshId addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices);

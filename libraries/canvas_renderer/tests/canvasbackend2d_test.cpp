@@ -41,6 +41,27 @@ TEST_F(CanvasBackendTest, SmoothsSlantedEdges)
     EXPECT_LT(at(30, 29).r, 225);
 }
 
+TEST_F(CanvasBackendTest, SmoothEdgesCanBeTurnedOffAndOn)
+{
+    for (bool smooth : {false, true, false}) {
+        canvas->setSmoothEdges(smooth);
+        for (int i = 0; i < 3; i++) {
+            canvas->beginFrame(100, 60);
+            canvas->polygon({{10, 10}, {50, 10}, {10, 50}}, TRANSPARENT, WHITE);
+            canvas->rect({60, 5}, 20, 10, TRANSPARENT, RED);
+            canvas->ellipse({75, 40}, 20, 20, TRANSPARENT, GREEN);
+            finish();
+        }
+        EXPECT_EQ(at(15, 15), WHITE);
+        EXPECT_EQ(at(5, 5), BLACK);
+        EXPECT_EQ(std::count(pixels.begin(), pixels.end(), RED), 200);
+        auto isGray = [](auto& c) { return c.r == c.b && c.r > 5 && c.r < 250; };
+        auto isDarkGreen = [](auto& c) { return c.r == 0 && c.g > 20 && c.g < 235; };
+        EXPECT_EQ(std::ranges::any_of(pixels, isGray), smooth);
+        EXPECT_GT(std::ranges::count_if(pixels, isDarkGreen), 15); // an ellipse is always smooth
+    }
+}
+
 // How much of the picture has this color, where 1 is a whole pixel
 static double coverage(const std::vector<Color>& pixels, uint8_t Color::*channel)
 {

@@ -22,6 +22,9 @@ constexpr int windowHeight = 300;
 class TestWindow : public CoreWindow
 {
 public:
+    bool hasQuality{false};
+    bool hasQualitySettings() const override { return hasQuality; }
+
     std::vector<Event> nextEvents;
 
     TestWindow() : CoreWindow{"Test", windowWidth, windowHeight} {}
@@ -53,6 +56,11 @@ class TestGraphics : public Canvas2dWrapper
 public:
     TestGraphics(TestWindow& window, Canvas2d& canvas) : Canvas2dWrapper{&canvas}, window{window} {}
     CoreWindow* getWindow() { return &window; }
+};
+
+struct TestGraphics3d : TestGraphics {
+    using TestGraphics::TestGraphics;
+    void setShadowDistance(double) {}
 };
 
 } // namespace
@@ -742,4 +750,31 @@ TEST_F(SettingsPanelTest, DefaultsAreWhatTheProgramChose)
     }
     EXPECT_TRUE(window.settings().vsync);
     EXPECT_TRUE(window.settings().fullScreen);
+}
+
+TEST_F(SettingsPanelTest, ShowsWhatWorksInTheProgram)
+{
+    // Clicks everywhere, except on the last row with the buttons, and returns what has changed
+    auto clickEverywhere = [&](auto& graphics, int lastY) {
+        window.settings() = {};
+        SettingsPanel panel(graphics, {}, file);
+        panel.setOpen(true);
+        frame(panel);
+        bool smoothChanged = false;
+        bool shadowsChanged = false;
+        for (int y = 20; y < lastY; y += 8) {
+            for (int x = 110; x < windowWidth - 15; x += 25) {
+                click(panel, {double(x), double(y)});
+                smoothChanged |= !window.settings().smoothEdges;
+                shadowsChanged |= window.settings().shadows != ShadowQuality::High;
+            }
+        }
+        fs::remove(file);
+        return std::pair{smoothChanged, shadowsChanged};
+    };
+    TestGraphics3d g3d(window, *canvas);
+    EXPECT_EQ(clickEverywhere(*g, 90), (std::pair{false, false}));
+    window.hasQuality = true;
+    EXPECT_EQ(clickEverywhere(*g, 130), (std::pair{true, false}));
+    EXPECT_EQ(clickEverywhere(g3d, 170), (std::pair{true, true}));
 }

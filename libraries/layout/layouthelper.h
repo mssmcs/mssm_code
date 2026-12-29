@@ -138,6 +138,11 @@ public:
             children.push_back(c);
         }
     }
+    explicit VStack(const std::vector<Wrapper>& kids) { // for widgets that aren't always there
+        for (auto& c : kids) {
+            children.push_back(c);
+        }
+    }
     operator Builder() const override;
 };
 

@@ -38,6 +38,8 @@ bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
     frameTimes.startFrame();
 
     // Do this even if there is no frame to draw to, because the app draws either way
+    canvas->setShadowMapSize(static_cast<int>(settings().shadows));
+    canvas->setSmoothEdges(settings().smoothEdges);
     canvas->beginFrame(width(), height());
 
     // The size in pixels, which is larger than width() and height() on some high resolution screens
@@ -60,6 +62,11 @@ bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
 void WebGpuWindow::endDrawing(bool /*isClosing*/)
 {
     frameTimes.finish(FrameTimes::Program);
+    if (settings().showFrameTimes) {
+        canvas->resetClip();
+        canvas->resetViewport();
+        drawFrameTimes(*canvas, frameTimes);
+    }
     canvas->endFrame();
     frameTimes.finish(FrameTimes::Engine);
     surface->present();

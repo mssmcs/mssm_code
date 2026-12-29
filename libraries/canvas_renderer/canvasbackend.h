@@ -185,14 +185,15 @@ struct CanvasCaster {
     uint32_t view{0}; // index into CanvasShadows::lightViews
 };
 
-// How many pixels wide and high the light's view is in the shadow map, which is a picture of how
-// far the light gets. If the light has six views, each of them is half as wide and high.
+// How many pixels wide and high the light's view is in the shadow map at first, which is a picture of
+// how far the light gets. If the light has six views, each of them is half as wide and high.
 constexpr int ShadowMapSize = 2048;
 
 // A back end first draws the casters' depth into a shadow map as the light sees them, both their
 // front and their back. A point is in the shadow if the map has something nearer there.
 struct CanvasShadows {
     float distance{0}; // from the camera. There are no shadows after that. 0 for no shadows at all.
+    int   mapSize{ShadowMapSize}; // like ShadowMapSize, but it can change between frames
 
     // A light outside of the part with shadows has one view of it. A light inside has six. They
     // look along the x, -x, y, -y, z and -z axes, and a point belongs to the one whose direction
@@ -207,9 +208,9 @@ struct CanvasShadows {
     std::vector<CanvasCaster> casters; // those of the first view, then those of the next one
 
     // In pixels. A larger map works too.
-    int viewSize() const { return numViews == 1 ? ShadowMapSize : ShadowMapSize / 2; }
+    int viewSize() const { return numViews == 1 ? mapSize : mapSize / 2; }
     int mapWidth() const { return numViews == 1 ? viewSize() : 3 * viewSize(); }
-    int mapHeight() const { return ShadowMapSize; }
+    int mapHeight() const { return mapSize; }
 
     // Where a view is in the map. The first three are next to each other, and the others are below.
     CanvasRect viewRect(uint32_t view) const
@@ -248,6 +249,9 @@ struct CanvasFrame {
     std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
     std::vector<CanvasLight>  lights;  // these shine on all of draws3d, except for lines
     CanvasShadows shadows;
+
+    // Whether the edges of triangles are smooth. This rarely changes, so it can take a moment then.
+    bool smoothEdges{true};
 };
 
 // A rectangle of the canvas (such as a clip rectangle) in a target's pixels. A target on a high

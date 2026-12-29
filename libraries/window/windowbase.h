@@ -75,6 +75,8 @@ public:
 
     // Changes take effect at the next update
     GraphicsSettings& settings() { return graphicsSettings; }
+    // Whether the settings besides vsync and full screen do something
+    virtual bool hasQualitySettings() const { return false; }
     bool isVsyncForced() const { return forcedVsync.has_value(); } // so the setting does nothing
 
     // For something on top of the game that needs the keyboard and mouse. The program's Graphics

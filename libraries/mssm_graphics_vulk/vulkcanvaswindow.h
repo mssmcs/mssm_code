@@ -43,6 +43,8 @@ public:
     void measureDrawing() { canvasBackend->measureDrawing(); }
     double getDrawingMs() const { return canvasBackend->getDrawingMs(); }
 
+    bool hasQualitySettings() const override { return true; }
+
 protected:
     void configure() override;
     bool beginDrawing(bool wasResized) override;
