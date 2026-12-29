@@ -139,6 +139,15 @@ Button::operator Builder() const
 }
 
 
+MainButton::operator Builder() const
+{
+    return [button = Button::operator Builder()](LayoutContext *context) {
+        LayoutPtr widget = button(context);
+        static_cast<LayoutButton&>(*widget).standsOut = true;
+        return widget;
+    };
+}
+
 CheckBox::operator Builder() const
 {
     std::string txt = label;
@@ -210,6 +219,27 @@ Label::operator Builder() const
         }
         widget->setHAlign(HAlign::left);
         widget->setPadding(Padding{2, 0});
+        config.applyTo(widget);
+        return widget;
+    };
+}
+
+Heading::operator Builder() const
+{
+    return [text = text, config = config](LayoutContext *context) {
+        auto widget = LayoutLabel::make(context, text);
+        widget->setHeading(true);
+        widget->setHAlign(HAlign::left);
+        widget->setPadding(Padding{2, 0});
+        config.applyTo(widget);
+        return widget;
+    };
+}
+
+Separator::operator Builder() const
+{
+    return [config = config](LayoutContext *context) {
+        auto widget = LayoutSeparator::make(context);
         config.applyTo(widget);
         return widget;
     };

@@ -184,7 +184,7 @@ void LayoutButton::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
     const Theme& theme = context->getTheme();
     const bool isTab = style != DrawStyle::button && style != DrawStyle::menu;
     const bool isOn = checked && type != ButtonType::normal;
-    const bool isAccent = isOn && style == DrawStyle::button;
+    const bool isAccent = (isOn || standsOut) && style == DrawStyle::button;
 
     Color fill = theme.control;
     if (isAccent) {

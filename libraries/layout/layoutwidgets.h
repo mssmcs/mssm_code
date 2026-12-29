@@ -14,6 +14,7 @@
 #include "layoutlabel.h"
 #include "layoutimage.h"
 #include "layouttoggle.h"
+#include "layoutseparator.h"
 
 
 

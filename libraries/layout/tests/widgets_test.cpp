@@ -315,6 +315,61 @@ TEST_F(WidgetsTest, DrawsWithTheColorsOfTheTheme)
     EXPECT_LT(count(theme.accent), halfway);
 }
 
+TEST_F(WidgetsTest, MainButtonWorksAndStandsOut)
+{
+    int presses = 0;
+    Theme theme;
+    Widgets plain(*g, Corner::topLeft, theme, VStack{Button{"Start", [&] { presses++; }}});
+    frame(plain, {move(outside)});
+    EXPECT_EQ(std::count(backend.pixels.begin(), backend.pixels.end(), theme.accent), 0);
+
+    Widgets ui(*g, Corner::topLeft, theme, VStack{MainButton{"Start", [&] { presses++; }}});
+    frame(ui, {move(outside)});
+    EXPECT_GT(std::count(backend.pixels.begin(), backend.pixels.end(), theme.accent), 1000);
+    click(ui, firstRow);
+    EXPECT_EQ(presses, 1);
+}
+
+TEST_F(WidgetsTest, SeparatorGoesAcrossAColumnAndDownARow)
+{
+    Theme theme;
+    theme.border = Color{255, 0, 255};
+    auto longestLines = [&] { // across and down, inside the panel's own border
+        std::pair<int, int> longest{0, 0};
+        for (int y = 14; y < windowHeight; y++) {
+            int across = 0;
+            for (int x = 14; x < 200; x++) {
+                across += backend.at(x, y) == theme.border;
+            }
+            longest.first = std::max(longest.first, across);
+        }
+        for (int x = 14; x < 200; x++) {
+            int down = 0;
+            for (int y = 14; y < 45; y++) {
+                down += backend.at(x, y) == theme.border;
+            }
+            longest.second = std::max(longest.second, down);
+        }
+        return longest;
+    };
+    Widgets column(*g, Corner::topLeft, theme, VStack{Separator{}, Button{"A"}});
+    frame(column, {move(outside)});
+    EXPECT_GT(longestLines().first, 150);
+
+    Widgets row(*g, Corner::topLeft, theme, VStack{HStack{Button{"A"}, Separator{}, Button{"B"}}, Label{"x"}});
+    frame(row, {move(outside)});
+    EXPECT_GT(longestLines().second, 20);
+}
+
+TEST(ThemeTest, HeadingIsLargerAndBold)
+{
+    Theme theme;
+    EXPECT_GT(theme.headingFont().getSize(), theme.textSize);
+    EXPECT_EQ(theme.headingFont().getFace(), FontFace::RobotoBold);
+    theme.font = FontFace::User1;
+    EXPECT_EQ(theme.headingFont().getFace(), FontFace::User1);
+}
+
 TEST_F(WidgetsTest, ThemeCanChangeWhileTheProgramRuns)
 {
     std::string name = "Al";

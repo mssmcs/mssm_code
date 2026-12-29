@@ -34,6 +34,9 @@ struct Theme
 
     FontInfo fontInfo() const { return {font, textSize}; }
 
+    // Larger and, with Roboto, bold
+    FontInfo headingFont() const;
+
     // Black or white, whichever is easier to read on the accent color
     Color textOnAccent() const;
 

@@ -81,6 +81,9 @@ What to know about it:
 | `CheckBox{"Sound", &sound}` | `bool` | Turns it on or off |
 | `TextBox{"Name", &name}` | `string` | The player can type in it |
 | `Button{"Restart", [&] { score = 0; }}` | None | Runs the code between the `{ }` when it's clicked |
+| `MainButton{"Start", [&] { ... }}` | None | A button that stands out, for what the player most likely wants |
+| `Heading{"Settings"}` | None | Shows a title for the widgets below it |
+| `Separator{}` | None | Draws a line between widgets |
 
 `VStack` puts them above each other, and `HStack` puts them side by side. One can go inside the other:
 
@@ -125,13 +128,13 @@ Widgets ui(g, Corner::topLeft, theme, VStack{
 
 | Setting | What it is |
 |---------|------------|
-| `accent` | The color of the filled part of a slider, and of a check box that is on |
-| `background`, `border` | The colors of the panel |
+| `accent` | The color of the filled part of a slider, of a check box that is on, and of a `MainButton` |
+| `background`, `border` | The colors of the panel, and of a `Separator` |
 | `text`, `mutedText` | The colors of the text, and of the names of values |
 | `control`, `controlBorder` | The colors of buttons, text boxes and empty check boxes |
 | `corners` | How round the corners are, in pixels. 0 makes them square. |
 | `spacing`, `padding` | The space between the widgets, and around them |
-| `textSize`, `font` | The size and font of the text |
+| `textSize`, `font` | The size and font of the text. A `Heading` is a bit larger. |
 
 To change it while the game runs, use `ui.setTheme(Theme::light());`.
 

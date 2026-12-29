@@ -16,6 +16,7 @@ class LayoutLabel : public LayoutBase {
     VAlign vAlign;
     Padding padding{4};
     bool muted{false};
+    bool heading{false};
 public:
     mssm::Color borderColor{mssm::TRANS};
     mssm::Color backgroundColor{mssm::TRANS};
@@ -30,6 +31,7 @@ public:
     void setValueSource(std::function<std::string()> source) { valueSource = std::move(source); }
     void setHAlign(HAlign align) { hAlign = align; }
     void setMuted(bool muted) { this->muted = muted; } // for the name of something else
+    void setHeading(bool heading) { this->heading = heading; } // with the theme's heading font
     void setPadding(Padding pad) { padding = pad; }
     std::string getTypeStr() const override { return "Label"; }
     void draw(const PropertyBag& parentProps, mssm::Canvas2d& g) override;

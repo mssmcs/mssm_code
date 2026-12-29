@@ -35,6 +35,7 @@ layouttooltipanchor.cpp layouttooltipanchor.h
 layoutlabel.cpp layoutlabel.h
 layoutimage.cpp layoutimage.h
 layouttoggle.cpp layouttoggle.h
+layoutseparator.cpp layoutseparator.h
 windowlayoutcontext.cpp windowlayoutcontext.h
 theme.cpp theme.h
 widgets.cpp widgets.h

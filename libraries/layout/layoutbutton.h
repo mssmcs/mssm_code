@@ -80,6 +80,7 @@ protected:
 public:
     static constexpr int checkMarkWidth{28}; // the child needs this much free space on its left
     bool showCheckMark{false};
+    bool standsOut{false}; // has the accent color
     DrawStyle style{DrawStyle::button};
 public:
     LayoutButton(Private privateTag, LayoutContext* context, LayoutPtr child, ButtonType buttonType = ButtonType::normal, ButtonCallback callback = {}, int buttonId = 0);

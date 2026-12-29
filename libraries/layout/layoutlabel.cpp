@@ -20,6 +20,9 @@ LayoutLabel::~LayoutLabel()
 FontInfo LayoutLabel::font() const
 {
     const Theme& theme = context->getTheme();
+    if (heading) {
+        return theme.headingFont();
+    }
     return {theme.font, fontSize.value_or(theme.textSize)};
 }
 

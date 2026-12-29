@@ -31,8 +31,11 @@ namespace mssm {
 
 using LayoutHelper::Button;
 using LayoutHelper::CheckBox;
+using LayoutHelper::Heading;
 using LayoutHelper::HStack;
 using LayoutHelper::Label;
+using LayoutHelper::MainButton;
+using LayoutHelper::Separator;
 using LayoutHelper::Slider;
 using LayoutHelper::TextBox;
 using LayoutHelper::VStack;

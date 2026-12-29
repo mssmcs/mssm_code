@@ -45,6 +45,12 @@ Theme Theme::arcade()
     return theme;
 }
 
+FontInfo Theme::headingFont() const
+{
+    const bool isRoboto = font == FontFace::Roboto || font == FontFace::RobotoLight;
+    return {isRoboto ? FontFace::RobotoBold : font, textSize + (textSize + 2) / 5};
+}
+
 Color Theme::textOnAccent() const
 {
     const double brightness = 0.299 * accent.r + 0.587 * accent.g + 0.114 * accent.b;

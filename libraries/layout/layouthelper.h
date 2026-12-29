@@ -185,6 +185,13 @@ public:
     operator Builder() const override;
 };
 
+// The button that a user most likely wants. It stands out with the theme's accent color.
+class MainButton : public Button {
+public:
+    using Button::Button;
+    operator Builder() const override;
+};
+
 class CheckBox : public BuilderBase<LayoutButton>  {
 private:
     std::string label;
@@ -256,6 +263,22 @@ public:
     Label(std::string text) : text{std::move(text)} {}
     template <Showable T>
     Label(std::string name, const T* variable) : text{std::move(name)}, value{[variable] { return showValue(*variable); }} {}
+    operator Builder() const override;
+};
+
+// The title of a group of widgets
+class Heading : public BuilderBase<LayoutLabel>  {
+private:
+    std::string text;
+public:
+    Heading(std::string text) : text{std::move(text)} {}
+    operator Builder() const override;
+};
+
+// A line between widgets
+class Separator : public BuilderBase<LayoutSeparator>  {
+public:
+    Separator() {}
     operator Builder() const override;
 };
 
