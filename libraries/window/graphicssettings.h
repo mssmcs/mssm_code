@@ -23,6 +23,10 @@ struct GraphicsSettings
 
     bool fullScreen{false}; // Alt+Enter changes it too
 
+    // How large all Widgets are, on top of their own setScale. 1.5 is one and a half times as large.
+    // Files only have 0.5 to 3.
+    double uiSize{1};
+
     // These only do something with Vulkan and WebGPU. Turning them down makes a slow graphics card
     // faster.
     ShadowQuality shadows{ShadowQuality::High}; // if the program has any. See setShadowDistance.

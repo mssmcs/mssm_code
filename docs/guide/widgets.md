@@ -202,6 +202,8 @@ while (g.draw()) {
 }
 ```
 
+A `SettingsPanel` already has a "UI size" choice, which it saves for the next time. That changes every `Widgets` in the program, on top of its own `setScale`.
+
 The pixels of a skin stay square, so its frame grows in steps. Whatever doesn't fit in the window is cut off, so try the largest size that you allow.
 
 ## Clicks that aren't for the game

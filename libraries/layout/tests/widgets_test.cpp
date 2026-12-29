@@ -746,7 +746,7 @@ TEST_F(SettingsPanelTest, DefaultsAreWhatTheProgramChose)
     frame(panel);
     // From the bottom, so that this gets to the button before the check boxes
     for (int y = windowHeight - 10; y > 0 && !window.settings().vsync; y -= 8) {
-        click(panel, {120, double(y)});
+        click(panel, {60, double(y)});
     }
     EXPECT_TRUE(window.settings().vsync);
     EXPECT_TRUE(window.settings().fullScreen);
@@ -763,8 +763,9 @@ TEST_F(SettingsPanelTest, ShowsWhatWorksInTheProgram)
         bool smoothChanged = false;
         bool shadowsChanged = false;
         for (int y = 20; y < lastY; y += 8) {
-            for (int x = 110; x < windowWidth - 15; x += 25) {
+            for (int x = 40; x < windowWidth - 15; x += 25) {
                 click(panel, {double(x), double(y)});
+                window.settings().uiSize = 1; // so the rows stay where they are
                 smoothChanged |= !window.settings().smoothEdges;
                 shadowsChanged |= window.settings().shadows != ShadowQuality::High;
             }
@@ -773,8 +774,47 @@ TEST_F(SettingsPanelTest, ShowsWhatWorksInTheProgram)
         return std::pair{smoothChanged, shadowsChanged};
     };
     TestGraphics3d g3d(window, *canvas);
-    EXPECT_EQ(clickEverywhere(*g, 90), (std::pair{false, false}));
+    EXPECT_EQ(clickEverywhere(*g, 155), (std::pair{false, false}));
     window.hasQuality = true;
-    EXPECT_EQ(clickEverywhere(*g, 130), (std::pair{true, false}));
-    EXPECT_EQ(clickEverywhere(g3d, 170), (std::pair{true, true}));
+    EXPECT_EQ(clickEverywhere(*g, 222), (std::pair{true, false}));
+    EXPECT_EQ(clickEverywhere(g3d, 262), (std::pair{true, true}));
+}
+
+TEST_F(WidgetsTest, UiSizeSettingChangesEveryPanel)
+{
+    Theme theme;
+    theme.border = Color{255, 0, 255};
+    theme.corners = 0;
+    Widgets ui(*g, Corner::topLeft, theme, VStack{Button{"Restart"}});
+    ui.setScale(1.2);
+    frame(ui);
+    const auto [width, height] = drawnSize(backend, theme.border);
+    window.settings().uiSize = 1.5;
+    frame(ui);
+    const auto [largeWidth, largeHeight] = drawnSize(backend, theme.border);
+    EXPECT_NEAR(largeWidth, 1.5 * width, 3);
+    EXPECT_NEAR(largeHeight, 1.5 * height, 4);
+    EXPECT_EQ(ui.getScale(), 1.2); // what the program chose
+
+    ui.setScale(1.2); // a program can do this in every frame
+    frame(ui);
+    EXPECT_EQ(drawnSize(backend, theme.border), (std::pair{largeWidth, largeHeight}));
+}
+
+TEST_F(SettingsPanelTest, UiSizeCanBeChosenAndIsSaved)
+{
+    SettingsPanel panel(*g, {}, file);
+    panel.setOpen(true);
+    frame(panel);
+    std::set<double> chosen;
+    for (int x = 80; x < windowWidth - 15; x += 10) {
+        window.settings().uiSize = 1;
+        frame(panel);
+        click(panel, {double(x), 135});
+        chosen.insert(window.settings().uiSize);
+        GraphicsSettings loaded;
+        loaded.load(file);
+        EXPECT_EQ(loaded.uiSize, window.settings().uiSize);
+    }
+    EXPECT_EQ(chosen, (std::set{0.75, 1.0, 1.25, 1.5, 2.0}));
 }
