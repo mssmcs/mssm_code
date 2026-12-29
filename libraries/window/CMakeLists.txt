@@ -26,6 +26,8 @@ windowbase.cpp
 windowevents.h windowevents.cpp
 eventmanager.h eventmanager.cpp
 gamepad.h gamepad.cpp
+graphicssettings.h graphicssettings.cpp
+mutedevents.h mutedevents.cpp
 )
 
 target_link_libraries(${NAME} PUBLIC glew glfw mssm_vec)

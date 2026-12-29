@@ -4,8 +4,10 @@
 #include <vector>
 #include <iostream>
 #include <chrono>
+#include <optional>
 
 #include "eventmanager.h"
+#include "graphicssettings.h"
 
 namespace mssm {
 
@@ -21,7 +23,12 @@ class CoreWindow : public EventManager
     int         closeAfterFrames{0}; // 0 means never
     int         framesDrawn{0};
 
-    bool        requestToggleFullScreen{false};
+    GraphicsSettings    graphicsSettings;
+    std::optional<bool> forcedVsync;    // from MSSM_VSYNC
+    bool        hasVsync{true};         // what the window has now. The settings say what it should have.
+    bool        isFullScreen{false};
+
+    bool        inputIsMuted{false};
     bool        requestCapturedMouse{false};
     int         currentWidth{100};
     int         currentHeight{100};
@@ -61,12 +68,23 @@ public:
     // stopping at an edge. Starts or ends at the next update.
     void captureMouse(bool capture) { requestCapturedMouse = capture; }
 
+    // Changes take effect at the next update
+    GraphicsSettings& settings() { return graphicsSettings; }
+    bool isVsyncForced() const { return forcedVsync.has_value(); } // so the setting does nothing
+
+    // For something on top of the game that needs the keyboard and mouse. The program's Graphics
+    // doesn't pass them on to the game, and the mouse isn't captured. This window still has all of
+    // them. Starts or ends at the next update.
+    void muteInput(bool mute) { inputIsMuted = mute; }
+    bool isInputMuted() const { return inputIsMuted; }
+
 protected:
     virtual void configure();
     virtual void lateConfigure();
     virtual bool shouldClose() const = 0;
     virtual void handleToggleFullScreen() = 0;
     virtual void handleCaptureMouse(bool capture) = 0;
+    virtual void handleVsync(bool /*vsync*/) {} // it's on at first
     virtual void pollEvents() = 0;
     // For windows where beginDrawing waits for the monitor. Reads the input that came during the
     // wait, so that the program doesn't have to react to it one frame later.

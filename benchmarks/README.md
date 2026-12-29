@@ -68,4 +68,4 @@ For when programs sometimes run slower than the screen. It draws a simple 3D sce
 - If only `waiting` is longer, the card was done in time, but Windows, the driver or a program such as OBS showed the frame later. With an NVIDIA card, try **Vulkan/OpenGL present method: Prefer native** in the NVIDIA Control Panel, under **Manage 3D settings**.
 - If `program` is longer, something else used the processor.
 
-`set MSSM_VSYNC=0` before you run a program that uses Vulkan or WebGPU makes it run as fast as it can, without waiting for the screen. That is only for measuring. It uses a lot of power, and the picture can have a visible line in it where two frames meet.
+`set MSSM_VSYNC=0` before you run a program makes it run as fast as it can, without waiting for the screen. That is only for measuring. It uses a lot of power, and the picture can have a visible line in it where two frames meet.

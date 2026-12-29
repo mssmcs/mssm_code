@@ -112,7 +112,10 @@ std::ostream& operator<<(std::ostream& os, const Key& k)
 
     default:
     {
-        if (k.keyCode() <= 255 && std::isprint((int)k)) {
+        if (k.keyCode() >= Key::F1 && k.keyCode() <= Key::F12) {
+            os << "Key::F" << (k.keyCode() - Key::F1 + 1);
+        }
+        else if (k.keyCode() <= 255 && std::isprint((int)k)) {
             os << (char)k;
         }
         else {
@@ -310,6 +313,30 @@ void windowContentScaleCallback(GLFWwindow* window, float xArg, float yArg)
     //::cout << "windowContentScaleCallback " << xArg << " " << yArg << endl;
 }
 
+// How many of the monitor's refreshes each frame waits for, in the current OpenGL window
+static void setSwapInterval(int interval)
+{
+    glfwSwapInterval(interval);
+
+#ifdef _WIN32
+    // Set vertical screen sync under Windows.
+    // (I.e. it uses the WGL_EXT_swap_control extension)
+    typedef BOOL (WINAPI *PFNWGLSWAPINTERVALEXTPROC)(int interval);
+    PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT = NULL;
+#ifndef _MSC_VER
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-function-type"
+#endif
+    wglSwapIntervalEXT = reinterpret_cast<PFNWGLSWAPINTERVALEXTPROC>(glfwGetProcAddress("wglSwapIntervalEXT"));
+#ifndef _MSC_VER
+#pragma GCC diagnostic pop
+#endif
+    if(wglSwapIntervalEXT) {
+        wglSwapIntervalEXT(interval);
+    }
+#endif
+}
+
 GLFWwindow *buildWindow(WindowEventSink* owner, int width, int height, string title, bool isOpenGl)
 {
 
@@ -376,25 +403,7 @@ GLFWwindow *buildWindow(WindowEventSink* owner, int width, int height, string ti
     if (isOpenGl) {
         glfwMakeContextCurrent(window);
 
-        glfwSwapInterval(1); // supportTear ? -1 : 1);
-
-#ifdef _WIN32
-        // Turn on vertical screen sync under Windows.
-        // (I.e. it uses the WGL_EXT_swap_control extension)
-        typedef BOOL (WINAPI *PFNWGLSWAPINTERVALEXTPROC)(int interval);
-        PFNWGLSWAPINTERVALEXTPROC wglSwapIntervalEXT = NULL;
-#ifndef _MSC_VER
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wcast-function-type"
-#endif
-        wglSwapIntervalEXT = reinterpret_cast<PFNWGLSWAPINTERVALEXTPROC>(glfwGetProcAddress("wglSwapIntervalEXT"));
-#ifndef _MSC_VER
-#pragma GCC diagnostic pop
-#endif
-        if(wglSwapIntervalEXT) {
-            wglSwapIntervalEXT(1);
-        }
-#endif
+        setSwapInterval(1);
     }
 
 
@@ -448,7 +457,7 @@ void CoreWindowGLFW::handleToggleFullScreen()
         // it was full screen (otherwise glfwGetWindowMonitor would have returned null)
         // switch to windowed mode
         //::cout << "Window Mode: " << windowedX << " " << windowedY << " " << currentWidth << " " << currentHeight << endl;
-        glfwSetWindowMonitor(window, NULL, windowedX, windowedX, width(), height(), 0);
+        glfwSetWindowMonitor(window, NULL, windowedX, windowedY, windowedWidth, windowedHeight, 0);
     }
     else
     {
@@ -467,6 +476,16 @@ void CoreWindowGLFW::handleToggleFullScreen()
 
         //::cout << "FullScreen Mode: " << mode->width << " " << mode->height << endl;
         //::cout << "Refresh: " << mode->refreshRate << endl;
+    }
+}
+
+void CoreWindowGLFW::handleVsync(bool vsync)
+{
+    if (isOpenGL) {
+        GLFWwindow* current = glfwGetCurrentContext();
+        glfwMakeContextCurrent(window);
+        setSwapInterval(vsync ? 1 : 0);
+        glfwMakeContextCurrent(current);
     }
 }
 

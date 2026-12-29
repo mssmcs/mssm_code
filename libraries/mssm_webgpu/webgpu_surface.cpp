@@ -1,10 +1,8 @@
 #include "webgpu_surface.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <span>
 #include <stdexcept>
-#include <string_view>
 
 namespace mssm {
 
@@ -33,12 +31,11 @@ WGPUTextureFormat chooseFormat(WGPUSurface surface, WGPUAdapter adapter)
     return chosen;
 }
 
-// Waits for the monitor, unless MSSM_VSYNC is 0. That is for measuring how fast a program could be.
-WGPUPresentMode choosePresentMode(WGPUSurface surface, WGPUAdapter adapter)
+// The fastest one that doesn't wait for the monitor, if there is one
+WGPUPresentMode choosePresentModeWithoutVsync(WGPUSurface surface, WGPUAdapter adapter)
 {
-    const char* vsync = std::getenv("MSSM_VSYNC");
     WGPUSurfaceCapabilities capabilities{};
-    if (!vsync || std::string_view(vsync) != "0" || wgpuSurfaceGetCapabilities(surface, adapter, &capabilities) != WGPUStatus_Success) {
+    if (wgpuSurfaceGetCapabilities(surface, adapter, &capabilities) != WGPUStatus_Success) {
         return WGPUPresentMode_Fifo;
     }
     std::span modes(capabilities.presentModes, capabilities.presentModeCount);
@@ -58,7 +55,12 @@ WebGpuSurface::WebGpuSurface(WebGpuContext& context, WebGpuSurfaceHandle surface
     : context{context}, surface{std::move(surface)}
 {
     format = chooseFormat(this->surface.get(), context.getAdapter());
-    presentMode = choosePresentMode(this->surface.get(), context.getAdapter());
+}
+
+void WebGpuSurface::setVsync(bool vsync)
+{
+    presentMode = vsync ? WGPUPresentMode_Fifo : choosePresentModeWithoutVsync(surface.get(), context.getAdapter());
+    width = 0; // so the next frame configures it again
 }
 
 void WebGpuSurface::configure(uint32_t newWidth, uint32_t newHeight)

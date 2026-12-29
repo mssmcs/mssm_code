@@ -121,6 +121,18 @@ public:
     static constexpr KeyConst Backspace{fwdDefGLFW_KEY_BACKSPACE};
     static constexpr KeyConst Delete{fwdDefGLFW_KEY_DELETE};
     static constexpr KeyConst Insert{fwdDefGLFW_KEY_INSERT};
+    static constexpr KeyConst F1{fwdDefGLFW_KEY_F1};
+    static constexpr KeyConst F2{fwdDefGLFW_KEY_F2};
+    static constexpr KeyConst F3{fwdDefGLFW_KEY_F3};
+    static constexpr KeyConst F4{fwdDefGLFW_KEY_F4};
+    static constexpr KeyConst F5{fwdDefGLFW_KEY_F5};
+    static constexpr KeyConst F6{fwdDefGLFW_KEY_F6};
+    static constexpr KeyConst F7{fwdDefGLFW_KEY_F7};
+    static constexpr KeyConst F8{fwdDefGLFW_KEY_F8};
+    static constexpr KeyConst F9{fwdDefGLFW_KEY_F9};
+    static constexpr KeyConst F10{fwdDefGLFW_KEY_F10};
+    static constexpr KeyConst F11{fwdDefGLFW_KEY_F11};
+    static constexpr KeyConst F12{fwdDefGLFW_KEY_F12};
     constexpr operator int() const { return code; }
     constexpr int keyCode() const { return code; }
     explicit constexpr operator char() const { return code; }
