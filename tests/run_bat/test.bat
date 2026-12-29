@@ -16,7 +16,8 @@ type "%OUT%"
 call :expect "vsync=0"
 call :expect "folder=run_bat_test_"
 call :expect "argument 1=[two words]"
-call :expect "argument 2=[100%%]"
+rem call reads the percent signs once more
+call :expect "argument 2=[100%%%%]"
 call :expect "argument 3=[a&b]"
 call :expect "typed=[hello]"
 
