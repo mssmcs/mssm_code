@@ -2,7 +2,10 @@
 #define THEME_H
 
 #include "color.h"
+#include "skin.h"
 #include "textinfo.h"
+
+#include <algorithm>
 
 namespace mssm {
 
@@ -27,10 +30,23 @@ struct Theme
     int textSize{20};
     FontFace font{FontFace::Roboto};
 
+    // Pictures of frames, which are drawn instead of the plain shapes above. What has no picture
+    // keeps its plain shape. Text on all of these has the color text.
+    Skin panelSkin{};
+    Skin buttonSkin{};
+    Skin mainButtonSkin{};               // also for a slider's handle, and a check box that is on
+    Skin textBoxSkin{};                  // also for a slider's line, and an empty check box
+
     static Theme dark() { return {}; }
     static Theme light();
     static Theme parchment();
     static Theme arcade();
+
+    // These have skins. g is the program's Graphics or Graphics3d.
+    static Theme wood(ImageLoader& g);
+
+    // Between the edge of the panel and its widgets, which stay off the skin's frame
+    int panelInset() const { return panelSkin ? std::max(padding, panelSkin.cornerSize() + 4) : padding; }
 
     FontInfo fontInfo() const { return {font, textSize}; }
 

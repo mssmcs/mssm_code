@@ -2,6 +2,7 @@
 #define RECTDRAW_H
 
 #include "canvas2d.h"
+#include "skin.h"
 #include "layoutcore.h"
 #include "recti.h"
 #include "vecUtil.h"
@@ -125,6 +126,14 @@ void drawRoundedRect(mssm::Canvas2d& g, const RectBase<V>& rect, const Margins& 
     appendArcPts(pts, ll, radius, pi, 3*pi/2, ptsPerCorner);
     appendArcPts(pts, lr, radius, 3*pi/2, 2*pi, ptsPerCorner);
     g.polygon(pts, border, fill);
+}
+
+// A lighter picture while the mouse is on it, and a darker one while it is pressed
+inline void drawSkin(mssm::Canvas2d& g, const RectI& rect, const mssm::Skin& skin, HoverTrack::DrawMode mode = HoverTrack::DrawMode::normal)
+{
+    using Look = mssm::Skin::Look;
+    skin.draw(g, cast<Vec2d>(rect.upperLeft()), rect.width, rect.height,
+              mode == HoverTrack::DrawMode::hover ? Look::hovered : mode == HoverTrack::DrawMode::pressing ? Look::pressed : Look::normal);
 }
 
 #endif // RECTDRAW_H

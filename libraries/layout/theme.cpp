@@ -1,8 +1,25 @@
 #include "theme.h"
+#include "paths.h"
 
 #include <cmath>
 
 using namespace mssm;
+
+namespace {
+
+// The pictures are in assets/skins. panelCorner is how many of their pixels its corners have.
+void addSkins(Theme& theme, ImageLoader& g, const std::string& name, int panelCorner)
+{
+    constexpr int pixelSize = 2;
+    constexpr int corner = 3;
+    auto file = [&](const char* part) { return Paths::findAsset("skins/" + name + part); };
+    theme.panelSkin = Skin{g, file("_panel.png"), panelCorner, pixelSize};
+    theme.buttonSkin = Skin{g, file("_button.png"), corner, pixelSize};
+    theme.mainButtonSkin = Skin{g, file("_main.png"), corner, pixelSize};
+    theme.textBoxSkin = Skin{g, file("_text.png"), corner, pixelSize};
+}
+
+} // namespace
 
 Theme Theme::light()
 {
@@ -42,6 +59,21 @@ Theme Theme::arcade()
     theme.controlBorder = Color{91, 53, 176};
     theme.accent = Color{39, 224, 255};
     theme.corners = 0;
+    return theme;
+}
+
+Theme Theme::wood(ImageLoader& g)
+{
+    Theme theme;
+    theme.background = Color{90, 58, 34};
+    theme.border = Color{150, 104, 60};
+    theme.text = Color{253, 241, 219};
+    theme.mutedText = Color{226, 196, 148};
+    theme.control = Color{58, 37, 21};
+    theme.controlBorder = Color{36, 22, 12};
+    theme.accent = Color{232, 169, 60};
+    theme.corners = 2;
+    addSkins(theme, g, "wood", 8);
     return theme;
 }
 

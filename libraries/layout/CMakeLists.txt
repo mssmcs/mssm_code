@@ -38,6 +38,7 @@ layouttoggle.cpp layouttoggle.h
 layoutseparator.cpp layoutseparator.h
 windowlayoutcontext.cpp windowlayoutcontext.h
 theme.cpp theme.h
+skin.cpp skin.h
 widgets.cpp widgets.h
 )
 
