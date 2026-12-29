@@ -33,23 +33,12 @@ void WebGpuWindow::configure()
     std::cerr << "WebGPU is using " << context.description() << std::endl;
 }
 
-// For CanvasRenderer::setShadowMapSize
-static int shadowMapSize(ShadowQuality quality)
-{
-    switch (quality) {
-    case ShadowQuality::Off: return 0;
-    case ShadowQuality::Low: return ShadowMapSize / 2;
-    case ShadowQuality::High: break;
-    }
-    return ShadowMapSize;
-}
-
 bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
 {
     frameTimes.startFrame();
 
     // Do this even if there is no frame to draw to, because the app draws either way
-    canvas->setShadowMapSize(shadowMapSize(settings().shadows));
+    canvas->setShadowMapSize(static_cast<int>(settings().shadows));
     canvas->setSmoothEdges(settings().smoothEdges);
     canvas->beginFrame(width(), height());
 

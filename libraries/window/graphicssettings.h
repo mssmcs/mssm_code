@@ -5,10 +5,11 @@
 
 namespace mssm {
 
+// The numbers are for CanvasRenderer::setShadowMapSize
 enum class ShadowQuality {
-    Off,
-    Low, // faster, but the edges of the shadows are rougher
-    High
+    Off = 0,
+    Low = 1024, // faster, but the edges of the shadows are rougher
+    High = 2048
 };
 
 // What the player can choose about the graphics. A program can change them at any time with
@@ -31,8 +32,8 @@ struct GraphicsSettings
 
     bool operator==(const GraphicsSettings&) const = default;
 
-    // A text file with a line like "vsync = on" or "shadows = low" for each setting. What the file doesn't have, or
-    // what makes no sense, stays as it is.
+    // A text file with a line like "vsync = on" or "shadows = low" for each
+    // setting. What the file doesn't have, or what makes no sense, stays as it is.
     void load(const std::string& filename);
     bool save(const std::string& filename) const; // returns false if it couldn't be written
 };

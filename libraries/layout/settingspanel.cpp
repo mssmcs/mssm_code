@@ -19,9 +19,9 @@ std::string SettingsPanel::defaultFile()
 LayoutHelper::Wrapper SettingsPanel::makeShadowButton(const std::string& label, ShadowQuality quality)
 {
     LayoutHelper::Builder button = Button{label, [this, quality] { window.settings().shadows = quality; }};
-    return LayoutHelper::Builder{[this, button](LayoutContext* context) {
+    return LayoutHelper::Builder{[this, quality, button](LayoutContext* context) {
         LayoutPtr widget = button(context);
-        shadowButtons.push_back(static_cast<LayoutButton*>(widget.get()));
+        shadowButtons.push_back({quality, static_cast<LayoutButton*>(widget.get())});
         return widget;
     }};
 }
@@ -87,8 +87,8 @@ void SettingsPanel::draw()
     if (!open) {
         return;
     }
-    for (size_t i = 0; i < shadowButtons.size(); i++) {
-        shadowButtons[i]->standsOut = static_cast<ShadowQuality>(i) == window.settings().shadows;
+    for (auto& [quality, button] : shadowButtons) {
+        button->standsOut = quality == window.settings().shadows;
     }
     ui.draw();
 

@@ -28,7 +28,11 @@ class SettingsPanel
     GraphicsSettings saved;
     Key              key{Key::F10};
     bool             open{false};
-    std::vector<LayoutButton*> shadowButtons; // in the order of ShadowQuality. They belong to ui.
+    struct ShadowButton {
+        ShadowQuality quality;
+        LayoutButton* button; // belongs to ui
+    };
+    std::vector<ShadowButton> shadowButtons;
     Widgets          ui;
 public:
     // g is the program's Graphics or Graphics3d, and has to outlive this. The settings that it has
