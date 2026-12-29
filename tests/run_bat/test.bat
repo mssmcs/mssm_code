@@ -27,7 +27,7 @@ type "%OUT%"
 call :expect "vsync=unset"
 
 rem CMake would run over and over with this date
-powershell -NoProfile -Command "(Get-Item apps\run_bat_test\CMakeLists.txt).LastWriteTime = (Get-Date).AddHours(3)"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "(Get-Item apps\run_bat_test\CMakeLists.txt).LastWriteTime = (Get-Date).AddHours(3)"
 echo hello| call run.bat run_bat_test > "%OUT%" 2>&1
 if not %ERRORLEVEL%==3 echo Wrong exit code: %ERRORLEVEL%& set FAILED=1
 type "%OUT%"
