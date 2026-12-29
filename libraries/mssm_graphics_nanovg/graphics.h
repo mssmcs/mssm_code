@@ -29,6 +29,7 @@ public:
                                                  int height,
                                                  Color *pixels,
                                                  bool cachePixels) override;
+    std::shared_ptr<mssm::ImageInternal> copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle style) override;
     void saveImg(std::shared_ptr<mssm::ImageInternal> img, std::string filename) override;
 
 };

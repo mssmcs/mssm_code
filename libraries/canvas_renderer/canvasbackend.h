@@ -9,9 +9,11 @@
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "color.h"
+#include "effect.h"
 #include "linmath.h"
 #include "skinnedvertex.h"
 #include "vec3d.h"
@@ -24,6 +26,9 @@ constexpr TextureId NoTexture = 0;
 
 using MeshId = uint32_t;
 constexpr MeshId NoMesh = 0;
+
+using EffectId = uint32_t;
+constexpr EffectId NoEffect = 0;
 
 enum class TextureFormat {
     Alpha, // 1 byte per pixel: how opaque it is. The color comes from the vertices.
@@ -91,6 +96,9 @@ inline CanvasRect intersect(const CanvasRect& a, const CanvasRect& b)
 constexpr uint32_t MaxCanvasTextures = 16;
 using CanvasTextures = std::array<TextureId, MaxCanvasTextures>;
 
+// The numbers for one rectangle with an effect. Those that the program didn't give are 0.
+using CanvasEffectNumbers = std::array<float, MaxEffectNumbers>;
+
 // A run of triangles (3 vertices each) that share a clip rectangle
 struct CanvasDraw {
     // The rest are NoTexture. Some can be there without being used, and those may already be destroyed.
@@ -99,6 +107,12 @@ struct CanvasDraw {
     CanvasRect clip;           // always inside the canvas, and never empty
     uint32_t   firstVertex{0}; // index into CanvasFrame::vertices
     uint32_t   vertexCount{0};
+
+    // If this isn't NoEffect, the effect gives the color of each pixel, and only uses the vertices'
+    // position and u, v. The first MaxEffectImages of the textures are its images. All of them are
+    // smooth, whatever their filter, and don't repeat.
+    EffectId   effect{NoEffect};
+    uint32_t   effectNumbers{0}; // index into CanvasFrame::effectNumbers
 };
 
 // One copy of a mesh, or of a run of triangles or lines in 3D
@@ -243,6 +257,7 @@ struct CanvasFrame {
     std::vector<CanvasVertex> vertices;
     std::vector<CanvasEllipse> ellipses;
     std::vector<CanvasDraw>   draws; // in order, from back to front
+    std::vector<CanvasEffectNumbers> effectNumbers;
     std::vector<Vertex3dUV>   vertices3d;
     std::vector<BoneMatrix>   bones;
     std::vector<CanvasInstance> instances; // of draws3d and shadows.casters
@@ -268,6 +283,12 @@ inline CanvasRect toPixels(const CanvasRect& rect, const CanvasFrame& frame, uin
     auto bottom = static_cast<int>(std::lround((rect.y + rect.height) * scaleY));
     return {left, top, right - left, bottom - top};
 }
+
+// What CanvasBackend::createEffect makes
+struct CanvasEffect {
+    EffectId id{NoEffect};
+    int      numImages{0}; // how many the shader needs
+};
 
 // What a graphics back end (WebGPU, Metal, ...) implements to get a full Canvas2d and Canvas3d.
 // CanvasRenderer does the rest.
@@ -306,6 +327,17 @@ public:
         throw std::logic_error("This graphics back end can't draw meshes with bones");
     }
     virtual void destroyMesh(MeshId /*mesh*/) {}
+
+    // For effects, which a back end doesn't need for anything else. See Effect in effect.h.
+    virtual bool hasEffects() const { return false; }
+
+    // The code is what the program wrote, in the language of the back end's shaders. If there is a mistake
+    // in it, this throws a std::runtime_error with the name and the line. The id must not be NoEffect.
+    virtual CanvasEffect createEffect(const std::string& /*code*/, const std::string& /*name*/, EffectBlend /*blend*/)
+    {
+        throw std::logic_error("This graphics back end has no effects");
+    }
+    virtual void destroyEffect(EffectId /*effect*/) {}
 
     // Fills the window with the background color, then draws the frame. On a high resolution
     // screen the window can have more pixels than the canvas, so scale the positions and

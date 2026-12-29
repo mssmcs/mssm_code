@@ -4,6 +4,8 @@
 #include <concepts>
 #include <cstddef>
 #include <cstring>
+#include <optional>
+#include <regex>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -141,6 +143,33 @@ fn fragmentMain(vertex: Vertex) -> @location(0) vec4f {
         default: { color = ellipseColor(vertex.uv, vertex.radius, vertex.color, vertex.fill, unitsPerPixel); }
     }
     return color;
+}
+)";
+
+// Goes after the code of an effect, so that the lines in messages are the program's own
+const char* const EffectShaderCode = R"(
+@group(2) @binding(0) var<uniform> mssm_canvasSize: vec2f;
+
+struct mssm_Vertex {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
+@vertex
+fn mssm_vertexMain(@location(0) position: vec2f, @location(1) uv: vec2f) -> mssm_Vertex {
+    let scaled = position / mssm_canvasSize * 2.0 - 1.0;
+    return mssm_Vertex(vec4f(scaled.x, -scaled.y, 0.0, 1.0), uv);
+}
+
+@fragment
+fn mssm_overMain(vertex: mssm_Vertex) -> @location(0) vec4f {
+    return effect(vertex.uv);
+}
+
+// The blending multiplies by twice as much, because a color can only be up to 1
+@fragment
+fn mssm_lightMain(vertex: mssm_Vertex) -> @location(0) vec4f {
+    return vec4f(effect(vertex.uv).rgb * 0.5, 1.0);
 }
 )";
 
@@ -628,6 +657,120 @@ WGPUStringView view(const char* text)
     return {text, WGPU_STRLEN};
 }
 
+// Each comment becomes a space
+std::string withoutComments(const std::string& code)
+{
+    std::string result;
+    for (size_t i = 0; i < code.size();) {
+        if (code.compare(i, 2, "//") == 0) {
+            i = std::min(code.find('\n', i), code.size());
+            result += ' ';
+        }
+        else if (code.compare(i, 2, "/*") == 0) {
+            int depth = 0; // these can be inside of each other
+            do {
+                bool starts = code.compare(i, 2, "/*") == 0;
+                bool ends = code.compare(i, 2, "*/") == 0;
+                depth += (starts ? 1 : 0) - (ends ? 1 : 0);
+                i += starts || ends ? 2 : 1;
+            } while (depth > 0 && i < code.size());
+            result += ' ';
+        }
+        else {
+            result += code[i++];
+        }
+    }
+    return result;
+}
+
+// The highest binding of an image in an effect's code, which has no comments
+int numImagesIn(const std::string& code)
+{
+    static const std::regex binding(R"(@group\s*\(\s*0[iu]?\s*\)\s*@binding\s*\(\s*(\d)[iu]?\s*\)|@binding\s*\(\s*(\d)[iu]?\s*\)\s*@group\s*\(\s*0[iu]?\s*\))");
+    int highest = 0;
+    for (std::sregex_iterator found(code.begin(), code.end(), binding), end; found != end; ++found) {
+        highest = std::max(highest, std::stoi((*found)[1].matched ? (*found)[1].str() : (*found)[2].str()));
+    }
+    return highest;
+}
+
+void replaceAll(std::string& text, const std::string& from, const std::string& to)
+{
+    for (size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+        text.replace(at, from.size(), to);
+    }
+}
+
+// Makes WebGPU's message about a shader shorter, and plain enough for a command window
+std::string shaderMistake(const std::string& name, std::string message)
+{
+    // It starts with the function that failed, and then "Shader '' parsing error: "
+    if (size_t start = message.find("Shader "); start != std::string::npos) {
+        message.erase(0, start);
+        for (const std::string kind : {" parsing error: ", " validation error: "}) {
+            if (size_t end = message.find(kind); end != std::string::npos && end < message.find('\n')) {
+                message.erase(0, end + kind.size());
+            }
+        }
+    }
+    replaceAll(message, "\u250c\u2500 wgsl:", "--> line ");
+    replaceAll(message, "\u250c\u2500 :", "--> line ");
+    replaceAll(message, "\u250c\u2500", "-->");
+    replaceAll(message, "\u2502", "|");
+    message.erase(message.find_last_not_of(" \n") + 1);
+    return "There is a mistake in the shader " + name + ": " + message;
+}
+
+// Catches the errors of the WebGPU calls from here until finish, which would only be printed otherwise
+class WebGpuErrors
+{
+    WebGpuContext& context;
+    bool           isDone{false};
+
+    std::string pop()
+    {
+        struct Result {
+            bool        isReady{false};
+            std::string message;
+        } result;
+        WGPUPopErrorScopeCallbackInfo onResult{};
+        onResult.mode = WGPUCallbackMode_AllowProcessEvents;
+        onResult.userdata1 = &result;
+        onResult.callback = [](WGPUPopErrorScopeStatus, WGPUErrorType type, WGPUStringView message, void* userdata, void*) {
+            auto& popped = *static_cast<Result*>(userdata);
+            popped.isReady = true;
+            if (type != WGPUErrorType_NoError) {
+                popped.message = toString(message);
+            }
+        };
+        wgpuDevicePopErrorScope(context.getDevice(), onResult);
+        while (!result.isReady) {
+            wgpuInstanceProcessEvents(context.getInstance());
+        }
+        return result.message;
+    }
+
+public:
+    explicit WebGpuErrors(WebGpuContext& context) : context{context}
+    {
+        wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+    }
+    ~WebGpuErrors() { finish(); }
+    WebGpuErrors(const WebGpuErrors&) = delete;
+    WebGpuErrors& operator=(const WebGpuErrors&) = delete;
+
+    // The message, if there was an error
+    std::optional<std::string> finish()
+    {
+        if (isDone) {
+            return std::nullopt;
+        }
+        isDone = true;
+        std::string message = pop();
+        return message.empty() ? std::nullopt : std::optional{message};
+    }
+};
+
 } // namespace
 
 WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureFormat targetFormat)
@@ -723,11 +866,15 @@ WebGpuShader WebGpuCanvasBackend::createShader(const char* code)
 
 WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader,
                                                    WGPUPipelineLayout layout, const char* vertexFunction, const char* fragmentFunction,
-                                                   WGPUPrimitiveTopology topology, bool hasDepth, bool is3d)
+                                                   WGPUPrimitiveTopology topology, bool hasDepth, bool is3d, EffectBlend blendMode)
 {
     WGPUBlendState blend{};
     blend.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha};
     blend.alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha};
+    if (blendMode == EffectBlend::light) { // 2 * light * what's there
+        blend.color = {WGPUBlendOperation_Add, WGPUBlendFactor_Dst, WGPUBlendFactor_Src};
+        blend.alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_One};
+    }
 
     WGPUColorTargetState colorTarget{};
     colorTarget.format = targetFormat;
@@ -960,6 +1107,10 @@ void WebGpuCanvasBackend::setSmoothEdges(bool smooth)
     samplesView.reset();
     depth.reset();
     pipeline2d = createPipeline2d(false);
+    for (auto& [id, effect] : effects) {
+        effect.pipeline = createEffectPipeline(effect, false);
+        effect.pipelineWithDepth.reset();
+    }
     if (trianglePipeline) {
         createPipelines3d();
     }
@@ -1128,7 +1279,9 @@ void WebGpuCanvasBackend::updateTexture(TextureId id, const CanvasRect& rect, co
 void WebGpuCanvasBackend::destroyTexture(TextureId texture)
 {
     std::erase_if(mapsBindGroups, [texture](auto& group) { return group.first.has(texture); });
-    std::erase_if(bindGroups2d, [texture](auto& group) { return std::ranges::find(group.first, texture) != group.first.end(); });
+    auto hasTexture = [texture](auto& group) { return std::ranges::find(group.first, texture) != group.first.end(); };
+    std::erase_if(bindGroups2d, hasTexture);
+    std::erase_if(effectBindGroups, hasTexture);
     textures.erase(texture);
 }
 
@@ -1191,6 +1344,169 @@ WebGpuBindGroup WebGpuCanvasBackend::createSkyBindGroup(WGPUTextureView sky, WGP
     descriptor.entryCount = 2;
     descriptor.entries = entries;
     return WebGpuBindGroup{wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor)};
+}
+
+// ------------------------------------------------------------------ effects
+
+void WebGpuCanvasBackend::prepareEffects()
+{
+    if (effectLayout) {
+        return;
+    }
+    WGPUDevice device = context.getDevice();
+
+    WGPUBindGroupLayoutEntry imageEntries[1 + MaxEffectImages]{};
+    imageEntries[0].visibility = WGPUShaderStage_Fragment;
+    imageEntries[0].sampler.type = WGPUSamplerBindingType_Filtering;
+    for (uint32_t i = 1; i <= MaxEffectImages; i++) {
+        imageEntries[i].binding = i;
+        imageEntries[i].visibility = WGPUShaderStage_Fragment;
+        imageEntries[i].texture.sampleType = WGPUTextureSampleType_Float;
+        imageEntries[i].texture.viewDimension = WGPUTextureViewDimension_2D;
+    }
+    WGPUBindGroupLayoutDescriptor layoutDesc{};
+    layoutDesc.entryCount = 1 + MaxEffectImages;
+    layoutDesc.entries = imageEntries;
+    effectImagesLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
+
+    // Each draw's numbers have to start at a multiple of 256 bytes
+    static_assert(sizeof(CanvasEffectNumbers) % 256 == 0);
+    WGPUBindGroupLayoutEntry numbersEntry{};
+    numbersEntry.visibility = WGPUShaderStage_Fragment;
+    numbersEntry.buffer.type = WGPUBufferBindingType_Uniform;
+    numbersEntry.buffer.hasDynamicOffset = true;
+    numbersEntry.buffer.minBindingSize = sizeof(CanvasEffectNumbers);
+    layoutDesc.entryCount = 1;
+    layoutDesc.entries = &numbersEntry;
+    effectNumbersLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
+
+    const WGPUBindGroupLayout layouts[] = {effectImagesLayout.get(), effectNumbersLayout.get(), frameLayout.get()};
+    WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
+    pipelineLayoutDesc.bindGroupLayoutCount = 3;
+    pipelineLayoutDesc.bindGroupLayouts = layouts;
+    effectLayout.reset(wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc));
+}
+
+WebGpuPipeline WebGpuCanvasBackend::createEffectPipeline(const EffectPipelines& effect, bool hasDepth)
+{
+    WGPUVertexAttribute attributes[2]{};
+    attributes[0].format = WGPUVertexFormat_Float32x2;
+    attributes[0].offset = offsetof(CanvasVertex, x);
+    attributes[0].shaderLocation = 0;
+    attributes[1].format = WGPUVertexFormat_Float32x2;
+    attributes[1].offset = offsetof(CanvasVertex, u);
+    attributes[1].shaderLocation = 1;
+
+    WGPUVertexBufferLayout vertices{};
+    vertices.stepMode = WGPUVertexStepMode_Vertex;
+    vertices.arrayStride = sizeof(CanvasVertex);
+    vertices.attributeCount = 2;
+    vertices.attributes = attributes;
+
+    return createPipeline({&vertices, 1}, effect.shader.get(), effectLayout.get(), "mssm_vertexMain",
+                          effect.blend == EffectBlend::light ? "mssm_lightMain" : "mssm_overMain",
+                          WGPUPrimitiveTopology_TriangleList, hasDepth, false, effect.blend);
+}
+
+CanvasEffect WebGpuCanvasBackend::createEffect(const std::string& code, const std::string& name, EffectBlend blend)
+{
+    prepareEffects();
+
+    // First the program's code alone, so what's wrong after that is how it fits together with ours
+    const std::string plainCode = withoutComments(code);
+    WebGpuErrors ownErrors(context);
+    createShader(code.c_str());
+    if (auto error = ownErrors.finish()) {
+        throw std::runtime_error(shaderMistake(name, *error));
+    }
+    if (!std::regex_search(plainCode, std::regex(R"(\bfn\s+effect\s*\()"))) {
+        throw std::runtime_error("The shader " + name + " needs a function that starts with\n    fn effect(uv: vec2f) -> vec4f");
+    }
+
+    EffectPipelines effect;
+    effect.blend = blend;
+    WebGpuErrors functionErrors(context);
+    effect.shader = createShader((code + EffectShaderCode).c_str());
+    if (functionErrors.finish()) {
+        throw std::runtime_error("In the shader " + name + ", effect has to take a vec2f and return a vec4f:\n    fn effect(uv: vec2f) -> vec4f");
+    }
+
+    WebGpuErrors pipelineErrors(context);
+    effect.pipeline = createEffectPipeline(effect, false);
+    if (auto error = pipelineErrors.finish()) {
+        if (error->find("pipeline layout") == std::string::npos) {
+            throw std::runtime_error("The graphics card's driver can't use the shader " + name + ". WebGPU says:\n" + *error);
+        }
+        throw std::runtime_error("The shader " + name + " uses something that an effect doesn't have. It can have\n"
+                                 "    @group(0) @binding(0)  a sampler\n"
+                                 "    @group(0) @binding(1)  to (" + std::to_string(MaxEffectImages) + "): the images, each a texture_2d<f32>\n"
+                                 "    @group(1) @binding(0)  a var<uniform> with up to " + std::to_string(MaxEffectNumbers) + " numbers\n"
+                                 "WebGPU says:\n" + *error);
+    }
+
+    effects.emplace(nextEffectId, std::move(effect));
+    return {nextEffectId++, numImagesIn(plainCode)};
+}
+
+void WebGpuCanvasBackend::destroyEffect(EffectId effect)
+{
+    effects.erase(effect);
+}
+
+WGPUBindGroup WebGpuCanvasBackend::effectBindGroupOf(const CanvasTextures& ids)
+{
+    auto& group = effectBindGroups[ids];
+    group.isInUse = true;
+    if (!group.bindGroup) {
+        WebGpuTextureView views[MaxEffectImages];
+        WGPUBindGroupEntry entries[1 + MaxEffectImages]{};
+        entries[0].sampler = smoothSampler.get();
+        for (uint32_t i = 0; i < MaxEffectImages; i++) {
+            auto& texture = textures.at(ids[i] == NoTexture ? white : ids[i]); // the shader doesn't have the white ones
+            views[i].reset(wgpuTextureCreateView(texture.texture.get(), nullptr));
+            entries[i + 1].binding = i + 1;
+            entries[i + 1].textureView = views[i].get();
+        }
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.layout = effectImagesLayout.get();
+        descriptor.entryCount = 1 + MaxEffectImages;
+        descriptor.entries = entries;
+        group.bindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
+    }
+    return group.bindGroup.get();
+}
+
+void WebGpuCanvasBackend::uploadEffectNumbers(const CanvasFrame& frame)
+{
+    if (!upload(effectNumbersBuffer, WGPUBufferUsage_Uniform, frame.effectNumbers.data(), frame.effectNumbers.size() * sizeof(CanvasEffectNumbers))) {
+        return;
+    }
+    WGPUBindGroupEntry entry{};
+    entry.buffer = effectNumbersBuffer.buffer.get();
+    entry.size = sizeof(CanvasEffectNumbers);
+    WGPUBindGroupDescriptor descriptor{};
+    descriptor.layout = effectNumbersLayout.get();
+    descriptor.entryCount = 1;
+    descriptor.entries = &entry;
+    effectNumbersBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
+}
+
+void WebGpuCanvasBackend::drawEffect(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw)
+{
+    auto& effect = effects.at(draw.effect);
+    bool  hasDepth = !frame.draws3d.empty();
+    if (hasDepth && !effect.pipelineWithDepth) {
+        effect.pipelineWithDepth = createEffectPipeline(effect, true);
+    }
+    auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
+    auto numbersOffset = static_cast<uint32_t>(draw.effectNumbers * sizeof(CanvasEffectNumbers));
+    wgpuRenderPassEncoderSetPipeline(pass, hasDepth ? effect.pipelineWithDepth.get() : effect.pipeline.get());
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, effectBindGroupOf(draw.textures), 0, nullptr);
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, effectNumbersBindGroup.get(), 1, &numbersOffset);
+    wgpuRenderPassEncoderSetBindGroup(pass, 2, frameBindGroup.get(), 0, nullptr);
+    wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
+    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.buffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
+    wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
 }
 
 WebGpuBuffer WebGpuCanvasBackend::createBuffer(WGPUBufferUsage usage, const void* data, uint64_t numBytes)
@@ -1389,6 +1705,10 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
 
 void WebGpuCanvasBackend::draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw)
 {
+    if (draw.effect != NoEffect) {
+        drawEffect(pass, frame, draw);
+        return;
+    }
     auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
     wgpuRenderPassEncoderSetPipeline(pass, frame.draws3d.empty() ? pipeline2d.get() : pipeline2dWithDepth.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, frameBindGroup.get(), 0, nullptr);
@@ -1580,6 +1900,7 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     }
     upload(vertexBuffer, WGPUBufferUsage_Vertex, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
     uploadEllipses(frame);
+    uploadEffectNumbers(frame);
 
     const float size[] = {static_cast<float>(frame.width), static_cast<float>(frame.height)};
     wgpuQueueWriteBuffer(context.getQueue(), canvasSize.get(), 0, size, sizeof(size));
@@ -1629,7 +1950,9 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     wgpuQueueSubmit(context.getQueue(), 1, &commandList);
 
     // Most programs draw the same textures in every frame. Others could need new groups all the time.
-    std::erase_if(bindGroups2d, [](auto& group) { return !std::exchange(group.second.isInUse, false); });
+    auto wasUnused = [](auto& group) { return !std::exchange(group.second.isInUse, false); };
+    std::erase_if(bindGroups2d, wasUnused);
+    std::erase_if(effectBindGroups, wasUnused);
 }
 
 } // namespace mssm

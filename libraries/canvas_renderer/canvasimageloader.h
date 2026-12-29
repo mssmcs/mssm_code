@@ -9,8 +9,8 @@ namespace mssm {
 // Images for any graphics back end that implements CanvasBackend. CanvasRenderer draws them.
 //
 // Images loaded from files are smoothed when they are drawn larger, unless their style is
-// pixelArt. Images made from
-// colors or pixels keep sharp square pixels.
+// pixelArt. The same goes for
+// images made from a vector of pixels. Images made from one color keep sharp square pixels.
 class CanvasImageLoader final : public ImageLoader {
 private:
     CanvasBackend&                    backend;
@@ -28,6 +28,8 @@ public:
 
     // Copies the pixels, then deletes them with delete[]
     std::shared_ptr<ImageInternal> initImg(int width, int height, Color* pixels, bool cachePixels) override;
+
+    std::shared_ptr<ImageInternal> copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle style) override;
 
     // Writes a PNG file
     void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) override;

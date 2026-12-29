@@ -7,7 +7,7 @@ function(mssm_add_canvas_backend_tests target)
     cmake_parse_arguments(ARG "3D" "" "" ${ARGN})
     set(tests "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
 
-    target_sources(${target} PRIVATE "${tests}/canvasbackendtest.h" "${tests}/canvasbackend2d_test.cpp")
+    target_sources(${target} PRIVATE "${tests}/canvasbackendtest.h" "${tests}/canvasbackend2d_test.cpp" "${tests}/canvasbackendeffects_test.cpp")
     if(ARG_3D)
         target_sources(${target} PRIVATE "${tests}/canvasbackend3d_test.cpp")
     endif()
@@ -15,6 +15,7 @@ function(mssm_add_canvas_backend_tests target)
 
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${tests}/../../fonts/assets/fonts" "$<TARGET_FILE_DIR:${target}>/assets/fonts"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${tests}/effects" "$<TARGET_FILE_DIR:${target}>/assets/effects"
         VERBATIM
     )
 endfunction()

@@ -136,7 +136,15 @@ std::shared_ptr<ImageInternal> NanovgWindow::initImg(int width,
                                                      mssm::Color *pixels,
                                                      bool cachePixels)
 {
-    int idx = nvgCreateImageRGBA(vg, width, height, NVG_IMAGE_NEAREST, reinterpret_cast<const unsigned char*>(pixels));
+    auto img = copyImg(width, height, pixels, cachePixels, ImageStyle::pixelArt);
+    delete [] pixels;
+    return img;
+}
+
+std::shared_ptr<ImageInternal> NanovgWindow::copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle style)
+{
+    int flags = style == ImageStyle::pixelArt ? NVG_IMAGE_NEAREST : 0;
+    int idx = nvgCreateImageRGBA(vg, width, height, flags, reinterpret_cast<const unsigned char*>(pixels));
 
     Color* cached = nullptr;
     if (cachePixels) {
@@ -144,7 +152,6 @@ std::shared_ptr<ImageInternal> NanovgWindow::initImg(int width,
         cached = static_cast<Color*>(malloc(numBytes));
         memcpy(cached, pixels, numBytes);
     }
-    delete [] pixels;
 
     return std::make_shared<ImageInternalVG>(context, idx, width, height, cached);
 }

@@ -274,6 +274,20 @@ while (g.draw()) {
 
 `camera.toWorld(g.mousePos())` is where the mouse is in the level. See `coin_run` in the examples repo.
 
+### Effects
+
+With `mssm_graphics_webgpu`, a program can draw rectangles with its own small shader, in WGSL. This doesn't need `game2d`:
+
+```cpp
+Effect ink(g, "spreading_ink.wgsl"); // from the assets folder
+
+while (g.draw()) {
+    g.effect({0, 0}, 576, 384, ink, {paper, lines, paint, flow, state}); // with these images
+}
+```
+
+They stay in order with other shapes. The [2D guide](docs/guide/2d-games.md#effects-with-your-own-shader) explains the shaders, and `libraries/canvas2d/effect.h` has the details. Vulkan and NanoVG don't have effects, and `g.hasEffects()` says so.
+
 ### Game controllers
 
 Every program can read game controllers. This doesn't need `game2d`. `moveDirection` combines the arrow keys, WASD and the left stick:

@@ -5,6 +5,7 @@
 #include "array.h"
 #endif
 #include "color.h"
+#include "effect.h"
 #include "textinfo.h"
 #include "vec2d.h"
 #include "vecUtil.h"
@@ -119,6 +120,17 @@ public:
     virtual void   imageC(Vec2d center, double angle, double w, double h, const Image& img, double alpha = 1.0) = 0;
     virtual void   imageC(Vec2d center, double angle, double w, double h, const Image& img, Vec2d src, int srcw, int srch, double alpha = 1.0) = 0;
 
+    // Draws a rectangle with a shader. See Effect.
+    void effect(Vec2d corner, double w, double h, const Effect& effect, const std::vector<Image>& images = {}, const EffectNumbers& numbers = {})
+    {
+        drawEffect(corner, w, h, effect, images, numbers);
+    }
+    virtual bool hasEffects() const { return false; } // without them, making an Effect throws an exception
+
+    // For Effect and the canvases. name is for messages about mistakes in the code.
+    virtual std::shared_ptr<EffectInternal> createEffect(const std::string& code, const std::string& name, EffectBlend blend);
+    virtual void drawEffect(Vec2d corner, double w, double h, const Effect& effect, const std::vector<Image>& images, const EffectNumbers& numbers);
+
     virtual bool isClipped(Vec2d pos) const = 0;
     virtual void pushClip(int x, int y, int w, int h, bool replace) = 0;
     virtual void popClip() = 0;
@@ -189,6 +201,11 @@ public:
                 int srcw,
                 int srch, double alpha = 1.0) override
     { canvas->imageC(center, angle, w, h, img, src, srcw, srch, alpha); }
+    bool hasEffects() const override { return canvas->hasEffects(); }
+    std::shared_ptr<EffectInternal> createEffect(const std::string& code, const std::string& name, EffectBlend blend) override
+    { return canvas->createEffect(code, name, blend); }
+    void drawEffect(Vec2d corner, double w, double h, const Effect& effect, const std::vector<Image>& images, const EffectNumbers& numbers) override
+    { canvas->drawEffect(corner, w, h, effect, images, numbers); }
     bool isClipped(Vec2d pos) const override { return canvas->isClipped(pos); }
     void pushClip(int x, int y, int w, int h, bool replace) override { canvas->pushClip(x, y, w, h, replace); }
     void popClip() override { canvas->popClip(); }

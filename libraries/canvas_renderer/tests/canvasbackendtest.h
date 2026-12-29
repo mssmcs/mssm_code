@@ -14,7 +14,7 @@
 #include "color.h"
 #include "paths.h"
 
-// The tests in canvasbackend2d_test.cpp and canvasbackend3d_test.cpp check that a back end
+// The tests in canvasbackend2d_test.cpp, canvasbackendeffects_test.cpp and canvasbackend3d_test.cpp check that a back end
 // draws right. What the canvas asks for is tested in canvasrenderer_test.cpp.
 //
 // To run them for a back end, implement OffscreenCanvas and createOffscreenCanvas in its tests,
