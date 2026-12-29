@@ -242,10 +242,29 @@ Model crateModel = Model::box(g, {2, 1.5, 2}, bricks);
 - **Keep them in this order:** `.color`, `.picture`, `.bumps`, `.roughness`, `.metal`. Otherwise the program doesn't compile.
 - **If bumps look like dents,** you have a normal map for DirectX. Use the one with "GL" in its name, for OpenGL.
 - **Bumps are only light and shadow.** The shape stays flat, so you can see that at its edges.
-- **Metal is dark where there is nothing bright to reflect.** It doesn't reflect other objects, only lights and a simple sky and ground.
+- **Metal is dark where there is nothing bright to reflect.** Without a sky, it only reflects lights and a simple gray sky and ground.
 - **Models from glTF files** bring their own materials, so you don't have to do anything.
 
 The `night_street` example has a wet road with puddles that reflect the lamps, and makes its pictures in the program.
+
+## A sky around everything
+
+Metal looks best with something to reflect. A sky is one picture of everything around the scene, twice as wide as it is high, like a map of the world. [Poly Haven](https://polyhaven.com/hdris) has many free ones. Choose 4K and HDR before you download one, and put the file in the `assets` folder of your program. In the program above, replace the line with `g.setBackground`:
+
+```cpp
+Image sky(g, "sky.hdr");
+g.setSky(sky);
+```
+
+![The same game under a sky with mountains, which the coins reflect](images/sky3d.png)
+
+- **Only things with a roughness or metal reflect it.** They reflect the sky, but not the other objects.
+- **To turn the sky to the left,** add an angle in radians: `g.setSky(sky, 1.5)`. It looks best when the sun in the picture is where your light is.
+- **The sky doesn't light anything up.** You still need `setLightParams`, with a dark light for a night sky.
+- **`g.clearSky()`** goes back to the background color.
+- **It can also be a .jpg or .png file.** A picture with 8K takes four times as much memory as one with 4K.
+
+The `metal_balls` example has metal from polished to dull under a sky that you can turn.
 
 ## Use a model from a file
 

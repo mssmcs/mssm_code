@@ -38,6 +38,7 @@ These are in the [examples](https://github.com/mssmcs/mssm_examples). [Start a p
 | `maze` | A first-person camera, and clicking on things in 3D |
 | `planet_tour` | A loading screen for large files |
 | `night_street` | Several lights at night, a wet road and a polished car |
+| `metal_balls` | A sky that metal and polished things reflect |
 
 ## Finding out more
 
