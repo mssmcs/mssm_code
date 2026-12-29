@@ -206,11 +206,27 @@ g.addSpotLight(player.pos, player.forward(), 0.4, WHITE, 25); // a flashlight
 - **`g.addLight(position, color, distance)`** shines in every direction. It gets weaker farther away, and ends at the distance.
 - **`g.addSpotLight(position, direction, angle, color, distance)`** shines in a cone. The angle is from the middle of the cone to its edge, in radians.
 - **Add them in every frame,** because they are only for one frame. When you collect a coin, its light is gone too.
-- **You can't see a light itself,** only what it shines on. `glows` makes the coins look bright.
+- **You can't see a light itself,** only what it shines on. `glows` makes the coins look like lamps.
 - **Added lights don't make shadows,** so they also shine through walls. A shorter distance helps. Only the main light has shadows.
 - **Use tens of lights, not hundreds.** Each one makes drawing a little slower.
 
 The `night_street` example has street lamps and a car with headlights.
+
+## Glow
+
+Everything with `glows = true` also has a soft halo in its own color, like a real lamp at night. You can change how strong it is. In the program above, add this line after `coin.glows = true;`:
+
+```cpp
+coin.glowAmount = 4; // 1 is normal, and 0 has no halo
+```
+
+![The same game, where the coins have large, bright halos](images/glow3d.png)
+
+- **`g.setGlow(amount)`** changes every halo at once. With `g.setGlow(0)`, there are none. It stays until you set it again.
+- **Bright colors work best.** Dark ones have a much weaker halo.
+- **A halo doesn't light up other things.** Use `g.addLight` for that, as you did for the coins.
+- **Text and 2D shapes stay clear** if you draw them after the 3D objects.
+- **The player can turn it off** if your program has a [settings panel](settings.md).
 
 ## Metal, polish and bumps
 
