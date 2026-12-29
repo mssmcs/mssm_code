@@ -99,6 +99,24 @@ TEST_F(CanvasBackendEffectTest, SpreadingInkLooksAsExpected)
     }
 }
 
+// Graphics and Graphics3d pass everything on to the canvas this way
+TEST_F(CanvasBackendEffectTest, WorksThroughTheWrappers)
+{
+    Canvas2dWrapper flat(canvas.get());
+    Canvas3dWrapper deep(canvas.get());
+    int             x = 0;
+    for (Canvas2d* wrapper : {static_cast<Canvas2d*>(&flat), static_cast<Canvas2d*>(&deep)}) {
+        ASSERT_TRUE(wrapper->hasEffects());
+        Effect effect = Effect::fromText(*wrapper, "fn effect(uv: vec2f) -> vec4f { return vec4f(0.0, 1.0, 0.0, 1.0); }");
+        wrapper->effect({x, 0}, 10, 10, effect);
+        x += 20;
+    }
+    finish();
+    EXPECT_EQ(numDrawn(), 2 * 10 * 10);
+    EXPECT_EQ(at(5, 5), GREEN);
+    EXPECT_EQ(at(25, 5), GREEN);
+}
+
 TEST_F(CanvasBackendEffectTest, GoesFromTheTopLeftToTheBottomRight)
 {
     Effect effect = make("fn effect(uv: vec2f) -> vec4f { return vec4f(uv, 0.0, 1.0); }");
