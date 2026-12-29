@@ -17,6 +17,7 @@ public:
     WindowLayoutContext(mssm::CoreWindow& window, mssm::Canvas2d& canvas, const FontInfo& font = FontInfo{20});
 
     const FontInfo& defaultFont() const override { return font; }
+    void setDefaultFont(const FontInfo& newFont) { font = newFont; setNeedsResize(); }
     void textExtents(const FontInfo& sizeAndFace, const std::string& str, TextExtents& extents) override;
     double textWidth(const FontInfo& sizeAndFace, const std::string& str) override;
     std::vector<double> getCharacterXOffsets(const FontInfo& sizeAndFace, double startX, const std::string& text) override;

@@ -78,10 +78,10 @@ protected:
     LayoutPtr child;
     bool* checkedVariable{};
 public:
-    static constexpr int checkMarkWidth{24}; // the child needs this much free space on its left
+    static constexpr int checkMarkWidth{28}; // the child needs this much free space on its left
     bool showCheckMark{false};
+    bool standsOut{false}; // has the accent color
     DrawStyle style{DrawStyle::button};
-    int roundRadius{6};
 public:
     LayoutButton(Private privateTag, LayoutContext* context, LayoutPtr child, ButtonType buttonType = ButtonType::normal, ButtonCallback callback = {}, int buttonId = 0);
     LayoutButton(Private privateTag, LayoutContext* context, LayoutPtr child, ButtonType buttonType, ButtonSet2* buttonSet, double autoPressHoverTime = 0.0);
@@ -107,10 +107,7 @@ public:
     void onButtonPress(const PropertyBag& parentProps, bool pressValue) override;
     //virtual void setChecked(bool checked);
     void drawCheckMark(mssm::Canvas2d& g);
-    void drawCommon(const PropertyBag& parentProps, mssm::Canvas2d& g, mssm::Color color);
-    void drawMomentary(const PropertyBag& parentProps, mssm::Canvas2d &g, DrawMode mode);
-    void drawCheckbox(const PropertyBag& parentProps, mssm::Canvas2d &g, DrawMode mode);
-    void drawRadio(const PropertyBag& parentProps, mssm::Canvas2d &g, DrawMode mode);
+    void drawFrame(mssm::Canvas2d& g, mssm::Color border, mssm::Color fill);
     
     void setCallback(ButtonCallback callback) { this->callback = callback; }
     void setCallback(SimpleButtonCallback callback) {
@@ -119,6 +116,7 @@ public:
         });
     }
     void bind(bool* variable); // for a checkbox. The variable has to outlive this
+    int contentInset() const { return showCheckMark ? 0 : 3; } // between the button's edge and the child
     void setId(int id) { buttonId = id; }
     int getId() const { return buttonId; }
     //EvtProp onMouse(const PropertyBag& parentProps, MouseEventReason reason, const MouseEvt &evt) override;

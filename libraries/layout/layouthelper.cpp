@@ -139,6 +139,15 @@ Button::operator Builder() const
 }
 
 
+MainButton::operator Builder() const
+{
+    return [button = Button::operator Builder()](LayoutContext *context) {
+        LayoutPtr widget = button(context);
+        static_cast<LayoutButton&>(*widget).standsOut = true;
+        return widget;
+    };
+}
+
 CheckBox::operator Builder() const
 {
     std::string txt = label;
@@ -150,7 +159,7 @@ CheckBox::operator Builder() const
         auto label = LayoutLabel::make(context, txt);
         if (variable) {
             label->setHAlign(HAlign::left);
-            label->setPadding(Padding{4, 4, LayoutButton::checkMarkWidth, 4});
+            label->setPadding(Padding{3, 3, LayoutButton::checkMarkWidth, 0});
         }
         auto widget = LayoutButton::make(context, label, 0, LayoutButton::ButtonType::checkbox);
         if (variable) {
@@ -180,7 +189,9 @@ Slider::operator Builder() const
         if (!slider.label) {
             return widget;
         }
-        return LayoutStacked::make(context, false, Justify::begin, CrossJustify::stretch, {slider.label(context), widget});
+        auto stack = LayoutStacked::make(context, false, Justify::begin, CrossJustify::stretch, {slider.label(context), widget});
+        stack->setInnerMargins(0, 0);
+        return stack;
     };
 }
 
@@ -201,10 +212,34 @@ std::string showNumber(double number)
 
 Label::operator Builder() const
 {
-    return [text = text, config = config](LayoutContext *context) {
-        auto widget = LayoutLabel::make(context, text());
-        widget->setTextSource(text);
+    return [text = text, value = value, config = config](LayoutContext *context) {
+        auto widget = LayoutLabel::make(context, text);
+        if (value) {
+            widget->setValueSource(value);
+        }
         widget->setHAlign(HAlign::left);
+        widget->setPadding(Padding{2, 0});
+        config.applyTo(widget);
+        return widget;
+    };
+}
+
+Heading::operator Builder() const
+{
+    return [text = text, config = config](LayoutContext *context) {
+        auto widget = LayoutLabel::make(context, text);
+        widget->setHeading(true);
+        widget->setHAlign(HAlign::left);
+        widget->setPadding(Padding{2, 0});
+        config.applyTo(widget);
+        return widget;
+    };
+}
+
+Separator::operator Builder() const
+{
+    return [config = config](LayoutContext *context) {
+        auto widget = LayoutSeparator::make(context);
         config.applyTo(widget);
         return widget;
     };
@@ -218,7 +253,11 @@ TextBox::operator Builder() const
         config.applyTo(widget);
         auto label = LayoutLabel::make(context, name);
         label->setHAlign(HAlign::left);
-        return LayoutStacked::make(context, false, Justify::begin, CrossJustify::stretch, {label, widget});
+        label->setPadding(Padding{2, 0});
+        label->setMuted(true);
+        auto stack = LayoutStacked::make(context, false, Justify::begin, CrossJustify::stretch, {label, widget});
+        stack->setInnerMargins(2, 2);
+        return stack;
     };
 }
 

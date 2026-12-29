@@ -66,13 +66,10 @@ void LayoutScrollBar::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
     int handlePos = posFromOffset(scrollOffset);
     RectI handleRect = calcHandleRect(handlePos);
 
-    const auto medGrey = rgb(35, 35, 35);
-    const auto darkGrey = rgb(10, 10, 10);
-    const auto ltGrey = rgb(84, 84, 84);
-
-    drawRect(g, *this, TRANS, hovering ? medGrey : darkGrey);
+    const Theme& theme = context->getTheme();
+    drawRect(g, *this, TRANS, theme.background);
     handleRect.shrink(2);
-    drawRect(g, handleRect, TRANS, hovering ? ltGrey : medGrey);
+    drawRect(g, handleRect, TRANS, hovering ? theme.hovered(theme.controlBorder) : theme.controlBorder);
 }
 
 SizeBound2d LayoutScrollBar::getBound(const PropertyBag& parentProps)

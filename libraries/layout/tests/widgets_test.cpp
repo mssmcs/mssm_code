@@ -3,6 +3,7 @@
 #include "softwarebackend.h"
 #include "widgets.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <gtest/gtest.h>
 
@@ -288,6 +289,117 @@ TEST_F(WidgetsTest, GoesInTheChosenCorner)
             EXPECT_EQ(drawn, corner == other);
         }
     }
+}
+
+TEST_F(WidgetsTest, DrawsWithTheColorsOfTheTheme)
+{
+    double speed = 5;
+    bool sound = true;
+    Theme theme = Theme::light();
+    theme.background = Color{200, 100, 50};
+    theme.accent = Color{10, 200, 30};
+    theme.corners = 0;
+    Widgets ui(*g, Corner::topLeft, theme, VStack{Slider{"Speed", &speed, 0, 10}, CheckBox{"Sound", &sound}});
+    frame(ui, {move(outside)});
+    EXPECT_EQ(backend.at(14, 14), theme.background);
+
+    auto count = [&](Color color) { return std::count(backend.pixels.begin(), backend.pixels.end(), color); };
+    const auto halfway = count(theme.accent);
+    EXPECT_GT(halfway, 0);
+    speed = 10;
+    frame(ui);
+    EXPECT_GT(count(theme.accent), halfway); // more of the slider is filled
+    speed = 5;
+    sound = false;
+    frame(ui);
+    EXPECT_LT(count(theme.accent), halfway);
+}
+
+TEST_F(WidgetsTest, MainButtonWorksAndStandsOut)
+{
+    int presses = 0;
+    Theme theme;
+    Widgets plain(*g, Corner::topLeft, theme, VStack{Button{"Start", [&] { presses++; }}});
+    frame(plain, {move(outside)});
+    EXPECT_EQ(std::count(backend.pixels.begin(), backend.pixels.end(), theme.accent), 0);
+
+    Widgets ui(*g, Corner::topLeft, theme, VStack{MainButton{"Start", [&] { presses++; }}});
+    frame(ui, {move(outside)});
+    EXPECT_GT(std::count(backend.pixels.begin(), backend.pixels.end(), theme.accent), 1000);
+    click(ui, firstRow);
+    EXPECT_EQ(presses, 1);
+}
+
+TEST_F(WidgetsTest, SeparatorGoesAcrossAColumnAndDownARow)
+{
+    Theme theme;
+    theme.border = Color{255, 0, 255};
+    auto longestLines = [&] { // across and down, inside the panel's own border
+        std::pair<int, int> longest{0, 0};
+        for (int y = 14; y < windowHeight; y++) {
+            int across = 0;
+            for (int x = 14; x < 200; x++) {
+                across += backend.at(x, y) == theme.border;
+            }
+            longest.first = std::max(longest.first, across);
+        }
+        for (int x = 14; x < 200; x++) {
+            int down = 0;
+            for (int y = 14; y < 45; y++) {
+                down += backend.at(x, y) == theme.border;
+            }
+            longest.second = std::max(longest.second, down);
+        }
+        return longest;
+    };
+    Widgets column(*g, Corner::topLeft, theme, VStack{Separator{}, Button{"A"}});
+    frame(column, {move(outside)});
+    EXPECT_GT(longestLines().first, 150);
+
+    Widgets row(*g, Corner::topLeft, theme, VStack{HStack{Button{"A"}, Separator{}, Button{"B"}}, Label{"x"}});
+    frame(row, {move(outside)});
+    EXPECT_GT(longestLines().second, 20);
+}
+
+TEST(ThemeTest, HeadingIsLargerAndBold)
+{
+    Theme theme;
+    EXPECT_GT(theme.headingFont().getSize(), theme.textSize);
+    EXPECT_EQ(theme.headingFont().getFace(), FontFace::RobotoBold);
+    theme.font = FontFace::User1;
+    EXPECT_EQ(theme.headingFont().getFace(), FontFace::User1);
+}
+
+TEST_F(WidgetsTest, ThemeCanChangeWhileTheProgramRuns)
+{
+    std::string name = "Al";
+    Widgets ui(*g, Corner::topLeft, VStack{TextBox{"Name", &name}, Button{"Restart"}});
+    frame(ui, {move(outside)});
+    const auto dark = backend.pixels;
+
+    Theme theme = Theme::arcade();
+    theme.textSize = 30;
+    ui.setTheme(theme);
+    frame(ui);
+    EXPECT_FALSE(backend.pixels == dark);
+
+    Widgets same(*g, Corner::topLeft, theme, VStack{TextBox{"Name", &name}, Button{"Restart"}});
+    const auto changed = backend.pixels;
+    frame(same);
+    EXPECT_TRUE(backend.pixels == changed);
+
+    ui.setTheme(Theme::dark());
+    frame(ui);
+    EXPECT_TRUE(backend.pixels == dark);
+}
+
+TEST(ThemeTest, TextCanBeReadOnTheAccentColor)
+{
+    Theme theme;
+    theme.accent = YELLOW;
+    EXPECT_EQ(theme.textOnAccent(), BLACK);
+    theme.accent = BLUE;
+    EXPECT_EQ(theme.textOnAccent(), WHITE);
 }
 
 TEST(ShowValue, IsShort)

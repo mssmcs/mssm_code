@@ -118,11 +118,12 @@ LayoutBase::EvtRes LayoutText::onKey(const PropertyBag &parentProps, const KeyEv
 void LayoutText::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
     readVariable();
-    editBox.draw(g, hasKeyFocus());
+    editBox.draw(g, context->getTheme(), hasKeyFocus());
 }
 
 SizeBound2d LayoutText::getBound(const PropertyBag& parentProps)
 {
+    editBox.setFont(context->defaultFont());
     return {SizeBound(editBox.boxHeight()*2), SizeBound(editBox.boxHeight(), editBox.boxHeight())};
 }
 

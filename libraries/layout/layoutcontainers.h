@@ -69,7 +69,11 @@ public:
     Justify justify{Justify::begin};
     CrossJustify crossJustify{CrossJustify::begin};
     int offset{0};
+private:
+    bool hasOwnSpacing{false}; // or else it is the theme's
+    Margins currentMargins() const;
 public:
+    void setInnerMargins(int hBetween, int vBetween) override;
     LayoutStacked(Private privateTag, LayoutContext *context, bool isHorizontal, Justify justify, CrossJustify crossJustify, std::vector<LayoutPtr> children);
     static std::shared_ptr<LayoutStacked> make(LayoutContext* context, bool isHorizontal, Justify justify, CrossJustify crossJustify, std::vector<LayoutPtr> children) { return std::make_shared<LayoutStacked>(Private{}, context, isHorizontal, justify, crossJustify, children); }
     std::string getTypeStr() const override { return "Stacked"; }

@@ -1,4 +1,5 @@
 #include "texteditbox.h"
+#include "layoutcore.h"
 #include "rectdraw.h"
 
 using namespace std;
@@ -24,9 +25,23 @@ TextEditBox::TextEditBox(TextMetrics &metrics, const FontInfo &sizeAndFace, std:
     tg.update(0, 0, sizeAndFace, text, hAlign, vAlign);
 }
 
+void TextEditBox::setFont(const FontInfo& font)
+{
+    if (font.getSize() == sizeAndFace.getSize() && font.getFace() == sizeAndFace.getFace()) {
+        return;
+    }
+    sizeAndFace = font;
+    syncTextGeometry();
+}
+
+RectI TextEditBox::textRect() const
+{
+    return shrunk(rect, Padding{0, paddingX});
+}
+
 Vec2d TextEditBox::textDrawOrigin() const
 {
-    return cast<Vec2d>(rect.upperLeft()) + Vec2d{2, 2};
+    return cast<Vec2d>(rect.upperLeft()) + Vec2d{paddingX, paddingY + 1}; // like LayoutLabel
 }
 
 void TextEditBox::syncTextGeometry()
@@ -37,6 +52,7 @@ void TextEditBox::syncTextGeometry()
 
 void TextEditBox::adjustTextOffsetForCursor()
 {
+    const RectI rect = textRect();
     double x1;
     double y1;
     double x2;
@@ -50,13 +66,15 @@ void TextEditBox::adjustTextOffsetForCursor()
     }
 }
 
-void TextEditBox::draw(Canvas2d &g, bool hasFocus)
+void TextEditBox::draw(Canvas2d &g, const Theme& theme, bool hasFocus)
 {
     const Vec2d origin = textDrawOrigin();
 
-    g.pushClip(rect.left(), rect.top(), rect.width, rect.height, false);
+    drawRoundedRect(g, rect, 0, theme.corners, hasFocus ? theme.accent : theme.controlBorder, theme.control);
 
-    drawRect(g, rect, rgb(35, 35, 35), hasFocus ? BLACK : rgb(10,10,10));
+    // the cursor at either end is 2 pixels wide
+    const RectI visible = grown(textRect(), Padding{0, 2});
+    g.pushClip(visible.left(), visible.top(), visible.width, visible.height, false);
 
     syncTextGeometry();
     adjustTextOffsetForCursor();
@@ -82,18 +100,18 @@ void TextEditBox::draw(Canvas2d &g, bool hasFocus)
         double rw;
         double rh;
         tg.getRectForRange(start, end-1, rx, ry, rw, rh);
-        g.rect({rx, ry}, rw, rh, TRANS, GREY);
+        g.rect({rx, ry}, rw, rh, TRANS, theme.accent);
 
-        g.text({tg.getCharX(0), drawPos.y}, sizeAndFace, first, WHITE, hAlign, vAlign);
-        g.text({tg.getCharX(start), drawPos.y}, sizeAndFace, middle, BLACK, hAlign, vAlign);
-        g.text({tg.getCharX(end), drawPos.y}, sizeAndFace, second, WHITE, hAlign, vAlign);
+        g.text({tg.getCharX(0), drawPos.y}, sizeAndFace, first, theme.text, hAlign, vAlign);
+        g.text({tg.getCharX(start), drawPos.y}, sizeAndFace, middle, theme.textOnAccent(), hAlign, vAlign);
+        g.text({tg.getCharX(end), drawPos.y}, sizeAndFace, second, theme.text, hAlign, vAlign);
     } else {
-        g.text(drawPos, sizeAndFace, text, WHITE, hAlign, vAlign);
+        g.text(drawPos, sizeAndFace, text, theme.text, hAlign, vAlign);
     }
 
     if (hasFocus) {
         const int alpha = static_cast<int>(180 + 75 * (sin(getCurrentTimeSeconds() * 5) * 0.5 + 0.5));
-        const Color cursorColor{255, 255, 255, alpha};
+        const Color cursorColor{theme.text.r, theme.text.g, theme.text.b, static_cast<uint8_t>(alpha)};
         g.line({x1, y1}, {x2, y2}, cursorColor);
         g.line({x1 + 1, y1}, {x2 + 1, y2}, cursorColor);
     }

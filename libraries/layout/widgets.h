@@ -21,6 +21,7 @@
 
 #include "layouthelper.h"
 #include "layoutmanager.h"
+#include "theme.h"
 #include "windowlayoutcontext.h"
 
 #include <functional>
@@ -30,8 +31,11 @@ namespace mssm {
 
 using LayoutHelper::Button;
 using LayoutHelper::CheckBox;
+using LayoutHelper::Heading;
 using LayoutHelper::HStack;
 using LayoutHelper::Label;
+using LayoutHelper::MainButton;
+using LayoutHelper::Separator;
 using LayoutHelper::Slider;
 using LayoutHelper::TextBox;
 using LayoutHelper::VStack;
@@ -58,20 +62,29 @@ public:
     // variables that the widgets use.
     template <typename GRAPHICS>
     Widgets(GRAPHICS& g, Corner corner, LayoutHelper::Wrapper widgets)
-        : Widgets(*g.getWindow(), g, corner, widgets)
+        : Widgets(g, corner, Theme{}, widgets)
+    {
+    }
+    template <typename GRAPHICS>
+    Widgets(GRAPHICS& g, Corner corner, const Theme& theme, LayoutHelper::Wrapper widgets)
+        : Widgets(*g.getWindow(), g, corner, theme, widgets)
     {
         if constexpr (requires { g.resetModelMatrix(); }) {
             // Some back ends still use the last mesh's matrix, which would move the widgets
             prepareCanvas = [&g] { g.resetModelMatrix(); };
         }
     }
-    Widgets(CoreWindow& window, Canvas2d& canvas, Corner corner, LayoutHelper::Builder widgets);
+    Widgets(CoreWindow& window, Canvas2d& canvas, Corner corner, const Theme& theme, LayoutHelper::Builder widgets);
     ~Widgets();
     Widgets(const Widgets&) = delete;
     Widgets& operator=(const Widgets&) = delete;
 
     // Also handles the mouse and keyboard, so call this once in every frame, after drawing the game
     void draw();
+
+    // Changes how the widgets look. This can also be done while the program runs.
+    void setTheme(const Theme& theme);
+    const Theme& getTheme() const { return context.getTheme(); }
 
     // Is the mouse on a widget? While a button is held down, this is about where it was pressed.
     bool usesMouse() const;

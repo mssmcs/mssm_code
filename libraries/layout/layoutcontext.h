@@ -5,6 +5,7 @@
 #include "propertybag.h"
 #include "recti.h"
 #include "textgeometry.h"
+#include "theme.h"
 #include "vec2d.h"
 #include "windowevents.h"
 #include <memory>
@@ -94,6 +95,7 @@ class LayoutContext : public TextMetrics {
     LayoutPtr dragFocus{};
     bool needsResize{true};
     RectI windowRect;
+    mssm::Theme theme;
     bool debug{false};
     std::vector<HoverItem> hoverChain;
     int eventDispatchDepth{0};
@@ -103,6 +105,10 @@ public: // TODO: make private later
 public:
     void updateWindowRect(const RectI& windowRect);
     const RectI& getWindowRect() const { return windowRect; }
+
+    // How the widgets look. A new theme can change their size too.
+    void setTheme(const mssm::Theme& newTheme) { theme = newTheme; setNeedsResize(); }
+    const mssm::Theme& getTheme() const { return theme; }
 
  //   virtual mssm::CoreWindow* getWindow() = 0;
     // focus handling

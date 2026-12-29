@@ -16,14 +16,28 @@ LayoutStacked::LayoutStacked(Private privateTag,
     , justify{justify}
     , crossJustify{crossJustify}
 {
-    margins.hBetween = 3;
-    margins.vBetween = 3;
     for (auto &c : children) {
         this->children.push_back(c);
     }
     setParentsOfChildren();
 }
 
+
+void LayoutStacked::setInnerMargins(int hBetween, int vBetween)
+{
+    LayoutWithChildren::setInnerMargins(hBetween, vBetween);
+    hasOwnSpacing = true;
+}
+
+Margins LayoutStacked::currentMargins() const
+{
+    Margins current = margins;
+    if (!hasOwnSpacing) {
+        current.hBetween = context->getTheme().spacing;
+        current.vBetween = context->getTheme().spacing;
+    }
+    return current;
+}
 
 void LayoutStacked::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
@@ -35,6 +49,7 @@ void LayoutStacked::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 
 SizeBound2d LayoutStacked::getBound(const PropertyBag& parentProps)
 {
+    const Margins margins = currentMargins();
     if (children.empty()) {
         throw std::logic_error("empty children in getBound");
     }
@@ -201,6 +216,7 @@ std::pair<std::vector<int>, std::vector<int>> LayoutCross(CrossJustify justify,
 
 void LayoutStacked::resize(const PropertyBag& parentProps, const RectI &newRect)
 {
+    const Margins margins = currentMargins();
     std::vector<SizeBound> bounds;
     std::vector<SizeBound> crossBounds;
 
@@ -412,13 +428,13 @@ void LayoutSplitter::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
             double x = getSplitPos();
             double y1 = pos.y + margins.top;
             double y2 = pos.y + height - margins.bottom;
-            g.line({x, y1}, {x, y2}, hasDragFocus() ? mssm::YELLOW : mssm::WHITE);
+            g.line({x, y1}, {x, y2}, hasDragFocus() ? context->getTheme().accent : context->getTheme().controlBorder);
         } else {
             context->setCursor(mssm::CoreWindowCursor::vresize);
             double y = getSplitPos();
             double x1 = pos.x + margins.left;
             double x2 = pos.x + width - margins.right;
-            g.line({x1, y}, {x2, y}, hasDragFocus() ? mssm::YELLOW : mssm::WHITE);
+            g.line({x1, y}, {x2, y}, hasDragFocus() ? context->getTheme().accent : context->getTheme().controlBorder);
         }
     }
 

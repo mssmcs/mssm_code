@@ -185,6 +185,13 @@ public:
     operator Builder() const override;
 };
 
+// The button that a user most likely wants. It stands out with the theme's accent color.
+class MainButton : public Button {
+public:
+    using Button::Button;
+    operator Builder() const override;
+};
+
 class CheckBox : public BuilderBase<LayoutButton>  {
 private:
     std::string label;
@@ -247,14 +254,31 @@ concept Showable = std::is_arithmetic_v<T> || std::same_as<T, std::string>;
 template <typename T>
 concept Number = std::is_arithmetic_v<T> && !std::same_as<T, bool> && !std::same_as<T, char>;
 
-// Text on the left, such as "Score: 10". The variable has to outlive the widget.
+// Text on the left. With a variable, its value is on the right. The variable has to outlive the widget.
 class Label : public BuilderBase<LayoutLabel>  {
 private:
-    std::function<std::string()> text;
+    std::string text;
+    std::function<std::string()> value{};
 public:
-    Label(std::string text) : text{[text] { return text; }} {}
+    Label(std::string text) : text{std::move(text)} {}
     template <Showable T>
-    Label(std::string name, const T* variable) : text{[name, variable] { return name + ": " + showValue(*variable); }} {}
+    Label(std::string name, const T* variable) : text{std::move(name)}, value{[variable] { return showValue(*variable); }} {}
+    operator Builder() const override;
+};
+
+// The title of a group of widgets
+class Heading : public BuilderBase<LayoutLabel>  {
+private:
+    std::string text;
+public:
+    Heading(std::string text) : text{std::move(text)} {}
+    operator Builder() const override;
+};
+
+// A line between widgets
+class Separator : public BuilderBase<LayoutSeparator>  {
+public:
+    Separator() {}
     operator Builder() const override;
 };
 

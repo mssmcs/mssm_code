@@ -134,7 +134,7 @@ LayoutTabFrame::LayoutTabFrame(Private privateTag, LayoutContext *context, const
 
 void LayoutTabFrame::draw(const PropertyBag& parentProps, mssm::Canvas2d &g)
 {
-    drawRect(g, thisRect(), mssm::TRANS, mssm::rgb(101, 101, 101));
+    drawRect(g, thisRect(), mssm::TRANS, context->getTheme().control);
     pushClip(g, contentRect, false);
     child->draw(parentProps, g);
     popClip(g);
