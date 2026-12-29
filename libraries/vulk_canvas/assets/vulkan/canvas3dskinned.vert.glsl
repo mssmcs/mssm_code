@@ -11,7 +11,7 @@ layout(set = 1, binding = 0) uniform Settings {
     float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
     float shadowViewSize; // how many of the map's pixels each view is wide and high
-    int numLightViews; // 1 or 6
+    float skyLight; // how much light the sky gives, or 0 without one
     int numLights; // besides the one above
     int flags; // as in CanvasDraw3d::flags
     float skyTurn; // to the left, in radians

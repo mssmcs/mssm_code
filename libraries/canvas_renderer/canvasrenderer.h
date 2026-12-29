@@ -72,6 +72,7 @@ private:
     // The sky stays the same from frame to frame too. Null without one.
     std::shared_ptr<ImageInternal> sky;
     double                         skyTurn{0};
+    double                         skyLight{1};
     std::vector<CanvasDraw3d>      skyDraws; // go before everything else. They don't have an instance yet.
 
     // For lights with six views. The first two are only kept to use their memory again.
@@ -217,6 +218,7 @@ public:
     void setShadowDistance(double distance) override;
     void setSky(const Image& panorama, double turnLeft = 0) override;
     void clearSky() override;
+    void setSkyLight(double amount) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
     // if the mesh and its shadow are completely out of view, unless it has bones.

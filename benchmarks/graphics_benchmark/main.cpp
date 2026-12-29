@@ -250,6 +250,7 @@ int main(int argc, char** argv)
         {"a wall", [&] { drawWall(); }},
         {"a wall of metal", [&] { drawWall({.roughness = 0.5, .metal = 1}); }},
         {"a sky", [&] { withSky({}, false); }},
+        {"a wall in the light of a sky", [&] { withSky({}, true); }},
         {"a wall of metal, reflecting a sky", [&] { withSky({.roughness = 0.1, .metal = 1}, true); }},
         {"a wall with a picture", [&] { paintedWall.draw(g); }},
         {"a wall with a picture and maps", [&] { bumpyWall.draw(g); }},

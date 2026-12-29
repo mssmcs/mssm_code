@@ -117,6 +117,7 @@ struct CanvasMaps {
 // Rough surfaces reflect a blurry sky. A back end makes these copies of a sky's picture when it's first
 // drawn, or changes. They're all in one texture, from the sharpest at the top to the blurriest.
 // The first is for a roughness of 0.125, and each next one for sqrt(2) times as much, up to 1.
+// The last is also the average light that comes to a dull surface.
 constexpr int NumBlurredSkies = 7;
 constexpr int BlurredSkyWidth = 256; // of each copy
 constexpr int BlurredSkyHeight = 128;
@@ -136,9 +137,10 @@ struct CanvasDraw3d {
     CanvasRect clip;               // always inside the canvas, and never empty
     bool       hasShadows{false};  // whether CanvasFrame::shadows fall on it
 
-    // The picture of everything around the scene, for what has a material. See Canvas3d::setSky.
+    // The picture of everything around the scene. See Canvas3d::setSky.
     TextureId  sky{NoTexture};
     float      skyTurn{0};   // to the left, in radians
+    float      skyLight{0};  // times the average color of what a surface faces is the light it gets
     bool       isSky{false}; // only shows the sky in the direction from the camera to each point
 
     // For the shaders: CanvasMaps::bits, plus 8 if there is a sky, plus 16 for isSky

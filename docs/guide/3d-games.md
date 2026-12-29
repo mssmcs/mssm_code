@@ -260,7 +260,8 @@ g.setSky(sky);
 
 - **Only things with a roughness or metal reflect it.** They reflect the sky, but not the other objects.
 - **To turn the sky to the left,** add an angle in radians: `g.setSky(sky, 1.5)`. It looks best when the sun in the picture is where your light is.
-- **The sky doesn't light anything up.** You still need `setLightParams`, with a dark light for a night sky.
+- **The sky gives light from everywhere,** so the dark sides of things get some of its color. You still need `setLightParams` for the sun, with a dark light for a night sky.
+- **The sky's light also comes through walls.** Inside of a building, turn it off with `g.setSkyLight(0)`.
 - **`g.clearSky()`** goes back to the background color.
 - **It can also be a .jpg or .png file.** A picture with 8K takes four times as much memory as one with 4K.
 
