@@ -62,7 +62,7 @@ Equivalent CLI pattern:
 
 ### Windows: build and run from a command prompt
 
-`run.bat` builds one program and runs it. Open the command window that comes with Qt (search for **Qt** in the Start menu, and choose the one with MinGW in its name), and go to the `mssm_code` folder:
+`run.bat` builds one program and runs it. In any command window, go to the `mssm_code` folder:
 
 ```bat
 cd /d C:\github\mssm_code
@@ -75,6 +75,10 @@ It finds the program by the name of its folder, in every bundle. The first time,
 |---------|--------------|
 | `run` | Lists the options and the programs |
 | `run maze` | Builds `maze` and runs it |
+| `run -main maze` | Switches `mssm_code` and `examples` to the newest `main` first |
+| `run -code 12 maze` | Tries pull request 12 of `mssm_code`, with the `main` of `examples` |
+| `run -examples 34 maze` | Tries pull request 34 of `mssm_examples`, with the `main` of `mssm_code` |
+| `run -code 12 -examples 34 maze` | Tries both together |
 | `run -pull maze` | Runs `git pull` first, in `mssm_code` and in the repository that `maze` is in |
 | `run -release maze` | Makes a Release build |
 | `run -novsync graphics_benchmark` | Doesn't wait for the screen (`MSSM_VSYNC=0`) |
@@ -82,7 +86,11 @@ It finds the program by the name of its folder, in every bundle. The first time,
 
 Options go before the name. Everything after the name goes to the program.
 
-The benchmarks are Release builds unless you add `-debug`, and the other programs are Debug builds. The build folders are `build\cmd` and `build\cmd-release` in each bundle, so Qt Creator's own build folders stay as they are. A build folder keeps the compiler that it was made with. To change to another one, delete the folder.
+The benchmarks are Release builds unless you add `-debug`, and the other programs are Debug builds. The build folders are `build\cmd` and `build\cmd-release` in each bundle, so Qt Creator's own build folders stay as they are.
+
+A new build folder gets the compiler of the command window, or else the newest MinGW in `C:\Qt\Tools`. It keeps that one, so delete the folder to change to another. Programs that use Qt itself need the command window that comes with Qt.
+
+After `-code` or `-examples`, that repository isn't on a branch. Before you commit something there, run `git switch -c some-name`. Edits that you haven't committed stay when you switch, and if a version would overwrite them, `run` stops.
 
 ### Windows Helper Scripts
 
