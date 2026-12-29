@@ -22,6 +22,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     struct BlurredSky;
     struct ShadowMap;
     struct PictureSet;
+    struct PictureSet2d;
     struct Mesh;
     struct TextureUpload;
     struct MeshUpload;
@@ -33,10 +34,8 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     // Frames without 3D don't need a depth buffer, and are faster without one
     struct Pass {
         VulkHandle<VkRenderPass> renderPass;
-        VulkHandle<VkPipeline> color2d;
-        VulkHandle<VkPipeline> alpha2d;
-        VulkHandle<VkPipeline> ellipse2d;
-        explicit Pass(VulkDevice& device) : renderPass{device}, color2d{device}, alpha2d{device}, ellipse2d{device} {}
+        VulkHandle<VkPipeline> pipeline2d;
+        explicit Pass(VulkDevice& device) : renderPass{device}, pipeline2d{device} {}
     };
 
     // The program works on one frame while the GPU still draws the one before
@@ -57,7 +56,10 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkSampler> sharpSampler;
     VulkHandle<VkSampler> repeatingSampler; // for 3D
 
-    VulkHandle<VkDescriptorSetLayout> textureLayout;
+    VulkHandle<VkDescriptorSetLayout> textureLayout;    // one texture
+    VulkHandle<VkDescriptorSetLayout> texturesLayout2d; // CanvasTextures
+    VulkHandle<VkDescriptorSetLayout> ellipsesLayout;
+    VulkHandle<VkDescriptorPool> ellipsesPool;
     VulkHandle<VkPipelineLayout> layout2d;
     Pass passWithoutDepth;
 
@@ -77,9 +79,11 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkSampler> shadowSampler;
     std::shared_ptr<ShadowMap> shadowMap;
     VulkHandle<VkRenderPass> blurPass; // makes the blurred copies of a sky
+    VulkHandle<VkPipelineLayout> blurLayout;
     VulkHandle<VkPipeline> blurPipeline;
 
     std::unique_ptr<TextureSets> textureSets;
+    std::unique_ptr<TextureSets> setsFor2d;
     std::unique_ptr<TextureSets> setsForMaps;
     std::unique_ptr<TextureSets> setsForSkies;
     std::unique_ptr<PictureSet> noSky;
@@ -92,6 +96,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     mssm::TextureId nextTextureId{1};
     mssm::TextureId white{mssm::NoTexture};
     std::map<mssm::CanvasMaps, std::shared_ptr<PictureSet>> mapsSets; // made when they are first drawn
+    std::map<mssm::CanvasTextures, PictureSet2d> sets2d; // the same, but only of the last frame
 
     std::unordered_map<mssm::MeshId, std::shared_ptr<Mesh>> meshes;
     mssm::MeshId nextMeshId{1};
@@ -148,6 +153,7 @@ private:
     void createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter, VkSamplerAddressMode outside, bool usesSmallerCopies = false);
     void createSetLayout(VulkHandle<VkDescriptorSetLayout>& layout, const std::vector<VkDescriptorSetLayoutBinding>& bindings);
     void createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize);
+    std::array<VkDescriptorSet, NumFlights> createFlightSets(VulkHandle<VkDescriptorPool>& pool, VkDescriptorSetLayout layout, const std::vector<VkDescriptorPoolSize>& sizes);
     void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth);
     void createShadowPass();
     void createShadowSampler();
@@ -158,6 +164,7 @@ private:
 
     template <typename TVertex>
     mssm::MeshId addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices);
+    PictureSet& setOf(const mssm::CanvasTextures& ids);
     PictureSet& setOf(const mssm::CanvasMaps& maps);
     std::byte* addUploadBytes(size_t numBytes, VkDeviceSize& firstByte);
 
@@ -167,12 +174,13 @@ private:
     void makeSmallerCopies(VkCommandBuffer commands, Texture& texture);
     void makeBlurredSkies(VkCommandBuffer commands, const mssm::CanvasFrame& frame); // of skies that changed
     void makeBlurredSkies(VkCommandBuffer commands, Texture& texture);
+    void upload2d(Flight& flight, const mssm::CanvasFrame& frame);
     void upload3d(Flight& flight, const mssm::CanvasFrame& frame);
     std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
     void drawShadowMap(Flight& flight, const mssm::CanvasFrame& frame);
     void drawShapes(Drawing& drawing);
     void draw2d(Drawing& drawing, const mssm::CanvasDraw& draw);
-    void prepare2d(Drawing& drawing, VkBuffer vertices);
+    void prepare2d(Drawing& drawing);
     void draw3d(Drawing& drawing, size_t index);
     void readDrawingTime(Flight& flight);
     void setPipelineAndClip(Drawing& drawing, VkPipeline pipeline, const mssm::CanvasRect& clip);

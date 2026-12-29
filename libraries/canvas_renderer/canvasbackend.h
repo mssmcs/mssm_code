@@ -2,6 +2,7 @@
 #define CANVASBACKEND_H
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <compare>
@@ -42,20 +43,32 @@ inline uint32_t numTextureSizes(uint32_t width, uint32_t height)
     return static_cast<uint32_t>(std::bit_width(std::max(width, height)));
 }
 
-// Positions are in the canvas's units, with 0, 0 at the top left.
-// u and v go from 0, 0 at the texture's top left to 1, 1 at its bottom right.
-struct CanvasVertex {
-    float x, y;
-    float u, v;
-    Color color;
+// What a triangle in 2D is part of
+enum class CanvasKind : uint32_t {
+    Plain,   // only has a color
+    Picture, // the color times an RGBA texture's
+    Text,    // the color, as opaque as an Alpha texture says
+    Ellipse
 };
 
+// Positions are in the canvas's units, with 0, 0 at the top left. All three corners of a triangle
+// have the same color and kind.
+struct CanvasVertex {
+    float    x, y;
+    float    u, v; // from 0, 0 at the texture's top left to 1, 1 at its bottom right. For an ellipse: how far it is from the center.
+    Color    color;
+    uint32_t kind{0}; // see makeKind
+};
+
+// index is where a picture or text has its texture in CanvasDraw::textures, or where an ellipse is
+// in CanvasFrame::ellipses. The shaders take them apart again.
+constexpr uint32_t makeKind(CanvasKind kind, uint32_t index) { return static_cast<uint32_t>(kind) + 4 * index; }
+
 // An ellipse with a border that is 1 unit wide, half of it inside of the edge and half outside.
-// The border goes on top of the fill. Either can be see-through.
+// The border goes on top of the fill. Either can be see-through. The two triangles around the
+// ellipse have the border's color.
 struct CanvasEllipse {
-    float x, y; // the center
     float radiusX, radiusY;
-    Color border;
     Color fill;
 };
 
@@ -74,15 +87,18 @@ inline CanvasRect intersect(const CanvasRect& a, const CanvasRect& b)
     return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
 }
 
-// A run of triangles (3 vertices each) that share a texture and clip rectangle, or a run of
-// ellipses that share a clip rectangle
+// The textures that one draw in 2D can use. WebGPU and Vulkan always allow this many.
+constexpr uint32_t MaxCanvasTextures = 16;
+using CanvasTextures = std::array<TextureId, MaxCanvasTextures>;
+
+// A run of triangles (3 vertices each) that share a clip rectangle
 struct CanvasDraw {
-    TextureId  texture{NoTexture};
+    // The rest are NoTexture. Some can be there without being used, and those may already be destroyed.
+    CanvasTextures textures{};
+
     CanvasRect clip;           // always inside the canvas, and never empty
     uint32_t   firstVertex{0}; // index into CanvasFrame::vertices
     uint32_t   vertexCount{0};
-    uint32_t   firstEllipse{0};  // index into CanvasFrame::ellipses
-    uint32_t   ellipseCount{0};  // if this isn't 0, there are no vertices or texture
 };
 
 // One copy of a mesh, or of a run of triangles or lines in 3D
@@ -291,8 +307,8 @@ public:
     // screen the window can have more pixels than the canvas, so scale the positions and
     // clip rectangles to fit.
     //
-    // Each pixel's color is the vertex color times the texture's color, blended over what is
-    // already there using its alpha (which is not premultiplied).
+    // Each pixel's color is the one that CanvasKind describes, blended over what is already there
+    // using its alpha (which is not premultiplied).
     //
     // In 3D, a texture that is drawn smaller than it is must show the average of the pixels that
     // it can't show separately. Otherwise it would shimmer in the distance.
