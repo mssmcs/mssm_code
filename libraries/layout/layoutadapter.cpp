@@ -46,13 +46,13 @@ LayoutAdapterPadded::LayoutAdapterPadded(Private privateTag,
 SizeBound2d LayoutAdapterPadded::getBound(const PropertyBag& parentProps)
 {
     auto bound = child->getBound(parentProps);
-    grow(bound, padding);
+    grow(bound, scaled(padding));
     return bound;
 }
 
 void LayoutAdapterPadded::resize(const PropertyBag& parentProps, const RectI& rect)
 {
-    child->resize(parentProps, shrunk(rect, padding));
+    child->resize(parentProps, shrunk(rect, scaled(padding)));
     setRect(rect);
 }
 

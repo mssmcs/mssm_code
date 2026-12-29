@@ -19,6 +19,8 @@ namespace mssm {
 class Skin
 {
     struct Pictures;
+    struct Source;
+    std::shared_ptr<Source> source;
     std::shared_ptr<const Pictures> pictures; // none if there is no skin
     int corner{0};
 public:
@@ -34,6 +36,10 @@ public:
 
     // How far the corners and the edges go into what is drawn
     int cornerSize() const { return corner; }
+
+    // The same skin with larger or smaller pixels. They are still squares of whole pixels, so this
+    // goes in steps: a skin with pixelSize 2 gets 3 for scales from 1.25 up to 1.75.
+    Skin scaled(double scale) const;
 
     void draw(Canvas2d& g, Vec2d topLeft, int width, int height, Look look = Look::normal) const;
 };

@@ -52,6 +52,11 @@ public:
 
     std::string getTitle() { return title; }
 
+    // How much larger things should be than on an ordinary monitor, such as 1.5 for 150% in
+    // Windows' display settings. It is 1 where the system makes the window larger by itself, as
+    // on a Mac. It changes when the window goes to another monitor.
+    virtual double displayScale() const { return 1; }
+
     bool update(bool autoEndDrawing);
     void close() { closed = true; }
 

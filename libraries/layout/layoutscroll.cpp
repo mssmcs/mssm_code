@@ -99,6 +99,7 @@ void LayoutScroll::resize(const PropertyBag& parentProps, const RectI& rect)
     contentRect.width = childBound.xBound.minSize;
     contentRect.height = childBound.yBound.minSize;
 
+    const int barSize = scaled(this->barSize);
     int viewW = rect.width;
     int viewH = rect.height;
 
@@ -138,7 +139,7 @@ void LayoutScroll::resize(const PropertyBag& parentProps, const RectI& rect)
     }
     
     if (extraX) {
-        auto bar = bottomSubrect(barSize, 2);
+        auto bar = bottomSubrect(barSize, scaled(2));
         if (extraY) {
             bar.width -= barSize;
         }
@@ -149,7 +150,7 @@ void LayoutScroll::resize(const PropertyBag& parentProps, const RectI& rect)
     }
     
     if (extraY) {
-        auto bar = rightSubrect(barSize, 2);
+        auto bar = rightSubrect(barSize, scaled(2));
         if (extraX) {
             bar.height -= barSize;
         }

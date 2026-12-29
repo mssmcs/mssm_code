@@ -116,7 +116,7 @@ public:
         });
     }
     void bind(bool* variable); // for a checkbox. The variable has to outlive this
-    int contentInset() const { return showCheckMark ? 0 : 3; } // between the button's edge and the child
+    int contentInset() const { return showCheckMark ? 0 : scaled(3); } // between the button's edge and the child
     void setId(int id) { buttonId = id; }
     int getId() const { return buttonId; }
     //EvtProp onMouse(const PropertyBag& parentProps, MouseEventReason reason, const MouseEvt &evt) override;

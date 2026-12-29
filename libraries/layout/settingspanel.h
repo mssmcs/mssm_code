@@ -60,6 +60,7 @@ public:
 
     void setKey(Key newKey) { key = newKey; } // opens and closes it
     void setTheme(const Theme& theme) { ui.setTheme(theme); }
+    void setScale(double scale) { ui.setScale(scale); } // 1.5 is one and a half times as large
 
     // graphics_settings.txt, next to the program
     static std::string defaultFile();

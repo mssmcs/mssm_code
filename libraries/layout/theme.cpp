@@ -110,6 +110,18 @@ Theme Theme::pixel(ImageLoader& g)
     return theme;
 }
 
+Theme Theme::scaled(double scale) const
+{
+    Theme theme = *this;
+    for (int* size : {&theme.corners, &theme.spacing, &theme.padding, &theme.textSize}) {
+        *size = scaledSize(*size, scale);
+    }
+    for (Skin* skin : {&theme.panelSkin, &theme.buttonSkin, &theme.mainButtonSkin, &theme.textBoxSkin}) {
+        *skin = skin->scaled(scale);
+    }
+    return theme;
+}
+
 FontInfo Theme::headingFont() const
 {
     FontFace face = font;

@@ -319,6 +319,17 @@ TEST_F(GraphicsWindowTest, KeepsDrawingWhenVsyncChanges)
     }
 }
 
+TEST_F(GraphicsWindowTest, DisplayScaleIsForTheWindowsOwnUnits)
+{
+    Graphics g("test", 200, 200);
+    auto*    window = (dynamic_cast<CoreWindowGLFW&>(*g.getWindow()).*&WindowAccess::getWindow)();
+    float    monitorScale{};
+    int      widthInPixels{};
+    glfwGetWindowContentScale(window, &monitorScale, nullptr);
+    glfwGetFramebufferSize(window, &widthInPixels, nullptr);
+    EXPECT_NEAR(g.displayScale() * widthInPixels, monitorScale * g.width(), 0.01);
+}
+
 TEST_F(GraphicsWindowTest, FullScreenComesAndGoes)
 {
     Graphics g("test", 200, 150);

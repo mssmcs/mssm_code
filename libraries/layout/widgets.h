@@ -84,7 +84,13 @@ public:
 
     // Changes how the widgets look. This can also be done while the program runs.
     void setTheme(const Theme& theme);
-    const Theme& getTheme() const { return context.getTheme(); }
+    const Theme& getTheme() const { return context.getUnscaledTheme(); }
+
+    // Makes everything larger or smaller: 1.5 is one and a half times as large. This can also be
+    // done while the program runs. To follow the size that the player chose for the whole computer:
+    //     ui.setScale(g.displayScale());
+    void setScale(double scale);
+    double getScale() const { return context.getScale(); }
 
     // Is the mouse on a widget? While a button is held down, this is about where it was pressed.
     bool usesMouse() const;

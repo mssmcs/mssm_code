@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <map>
 #include <stdexcept>
 #include <vector>
 
@@ -12,6 +14,17 @@ struct Skin::Pictures
     Image normal;
     Image hovered; // lighter
     Image pressed; // darker
+};
+
+struct Skin::Source
+{
+    ImageLoader& g;
+    Image file;
+    int cornerSize;
+    int pixelSize;
+    std::map<int, std::shared_ptr<const Pictures>> pictures; // for each pixel size that was used
+
+    std::shared_ptr<const Pictures> withPixelSize(int size);
 };
 
 namespace {
@@ -62,9 +75,10 @@ std::vector<Piece> split(int targetSize, int sourceSize, int corner)
 } // namespace
 
 Skin::Skin(ImageLoader& g, const std::string& file, int cornerSize, int pixelSize)
-    : corner{cornerSize * pixelSize}
+    : source{std::make_shared<Source>(Source{g, Image(g, file, true, ImageStyle::pixelArt), cornerSize, pixelSize, {}})}
+    , corner{cornerSize * pixelSize}
 {
-    Image image(g, file, true, ImageStyle::pixelArt);
+    Image& image = source->file;
     if (cornerSize < 0 || pixelSize < 1) {
         throw std::invalid_argument("The skin " + file + " can't have a negative corner size, or pixels smaller than 1");
     }
@@ -73,9 +87,29 @@ Skin::Skin(ImageLoader& g, const std::string& file, int cornerSize, int pixelSiz
                                     + " pixels, which leaves nothing between them, because the picture is "
                                     + std::to_string(image.width()) + " x " + std::to_string(image.height()));
     }
-    pictures = std::make_shared<Pictures>(Pictures{enlarged(g, image, pixelSize, WHITE, 0),
-                                                   enlarged(g, image, pixelSize, WHITE, 0.12),
-                                                   enlarged(g, image, pixelSize, BLACK, 0.2)});
+    pictures = source->withPixelSize(pixelSize);
+}
+
+std::shared_ptr<const Skin::Pictures> Skin::Source::withPixelSize(int size)
+{
+    auto& result = pictures[size];
+    if (!result) {
+        result = std::make_shared<Pictures>(Pictures{enlarged(g, file, size, WHITE, 0),
+                                                     enlarged(g, file, size, WHITE, 0.12),
+                                                     enlarged(g, file, size, BLACK, 0.2)});
+    }
+    return result;
+}
+
+Skin Skin::scaled(double scale) const
+{
+    Skin skin = *this;
+    if (source) {
+        const int pixelSize = std::max(1, static_cast<int>(std::lround(source->pixelSize * scale)));
+        skin.pictures = source->withPixelSize(pixelSize);
+        skin.corner = source->cornerSize * pixelSize;
+    }
+    return skin;
 }
 
 void Skin::draw(Canvas2d& g, Vec2d topLeft, int width, int height, Look look) const

@@ -124,6 +124,7 @@ void LayoutText::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 SizeBound2d LayoutText::getBound(const PropertyBag& parentProps)
 {
     editBox.setFont(context->defaultFont());
+    editBox.setScale(context->getScale());
     return {SizeBound(editBox.boxHeight()*2), SizeBound(editBox.boxHeight(), editBox.boxHeight())};
 }
 

@@ -251,7 +251,7 @@ void LayoutButton::drawFrame(mssm::Canvas2d &g, mssm::Color border, mssm::Color 
 
 void LayoutButton::drawCheckMark(mssm::Canvas2d &g)
 {
-    constexpr int size = 18;
+    const int size = scaled(18);
     const Theme& theme = context->getTheme();
     const RectI box{{pos.x, pos.y + (height - size) / 2}, size, size};
     Color fill = checked ? theme.accent : theme.control;
@@ -263,12 +263,14 @@ void LayoutButton::drawCheckMark(mssm::Canvas2d &g)
         drawSkin(g, box, skin, mode);
     }
     else {
-        drawRoundedRect(g, box, 0, std::min(theme.corners, 5), checked ? fill : theme.controlBorder, fill);
+        drawRoundedRect(g, box, 0, std::min(theme.corners, scaled(5)), checked ? fill : theme.controlBorder, fill);
     }
     if (checked) {
         const Vec2d corner = cast<Vec2d>(box.upperLeft());
-        for (double thickness : {0.0, 0.5, 1.0}) {
-            g.polyline({corner + Vec2d{4, 8.5 + thickness}, corner + Vec2d{7.5, 12 + thickness}, corner + Vec2d{14, 5 + thickness}}, skin ? theme.text : theme.textOnAccent());
+        const double scale = size / 18.0;
+        for (double down = 0; down <= scale; down += 0.5) { // lines below each other make a thick one
+            const Vec2d start = corner + Vec2d{0, down};
+            g.polyline({start + Vec2d{4, 8.5} * scale, start + Vec2d{7.5, 12} * scale, start + Vec2d{14, 5} * scale}, skin ? theme.text : theme.textOnAccent());
         }
     }
 }

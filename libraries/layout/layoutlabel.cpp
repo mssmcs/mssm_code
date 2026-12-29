@@ -23,7 +23,7 @@ FontInfo LayoutLabel::font() const
     if (heading) {
         return theme.headingFont();
     }
-    return {theme.font, fontSize.value_or(theme.textSize)};
+    return {theme.font, fontSize ? scaled(*fontSize) : theme.textSize};
 }
 
 const std::string& LayoutLabel::currentText()
@@ -42,8 +42,8 @@ void LayoutLabel::setText(std::string newText)
 
 void LayoutLabel::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
-    RectI contentRect = shrunk(thisRect(), padding);
-    contentRect.pos.y += 1; // most letters have nothing below the line, so they look too high without this
+    RectI contentRect = shrunk(thisRect(), scaled(padding));
+    contentRect.pos.y += scaled(1); // most letters have nothing below the line, so they look too high without this
     const Vec2d tPos = textPos(contentRect, hAlign, vAlign);
     if (borderColor.a > 0 || backgroundColor.a > 0) {
         drawRect(g, thisRect(), borderColor, backgroundColor);
@@ -71,11 +71,11 @@ SizeBound2d LayoutLabel::getBound(const PropertyBag& parentProps)
     context->textExtents(font(), currentText(), extents);
     double textWidth = extents.textWidth;
     if (valueSource) {
-        constexpr int gap = 12; // between the name and the value
+        const int gap = scaled(12); // between the name and the value
         textWidth += gap + context->textWidth(font(), valueSource());
     }
     SizeBound2d bound{SizeBound(textWidth), SizeBound(extents.fontHeight, extents.fontHeight)};
-    grow(bound, padding);
+    grow(bound, scaled(padding));
     return bound;
     
     //    return {SizeBound(extents.textWidth+padding.left+padding.right), SizeBound(extents.fontHeight + , extents.fontHeight + 4)};

@@ -41,14 +41,14 @@ LayoutBase::EvtRes LayoutSlider::onMouse(const PropertyBag& parentProps, MouseEv
         hovering = true;
         if (evt.dragMax > dragThreshold) {
             int dragDistPixels = isHorizontal ? evt.dragDelta.x : evt.dragDelta.y;
-            auto origPos = posFromValue(dragStartValue);
-            auto newPos = origPos + dragDistPixels;
-            changeValue(valueFromPos(newPos));
+            const double t = tFromValue(dragStartValue) + dragDistPixels / dragLength;
+            changeValue(valueFromT(std::clamp(t, 0., 1.)));
         }
         break;
     case MouseEvt::Action::press:
         hovering = true;
         dragStartValue = value;
+        dragLength = std::max(1., posMax());
         grabMouse();
         break;
     case MouseEvt::Action::release:
@@ -74,6 +74,8 @@ void LayoutSlider::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
     readVariable();
 
     const Theme& theme = context->getTheme();
+    const int handleSize = this->handleSize();
+    const int trackSize = this->trackSize();
     const RectI handleRect = calcHandleRect(posFromValue(value));
     const Vec2i32 middle = handleRect.center();
 
@@ -81,8 +83,8 @@ void LayoutSlider::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
                                : RectI{{middle.x - trackSize / 2, pos.y}, trackSize, height};
     if (theme.textBoxSkin) {
         // around the part that is filled
-        drawSkin(g, isHorizontal ? grown(track, Padding{1, 0}) : grown(track, Padding{0, 1}), theme.textBoxSkin);
-        track = shrunk(track, isHorizontal ? Padding{1, 2} : Padding{2, 1});
+        drawSkin(g, isHorizontal ? grown(track, scaled(Padding{1, 0})) : grown(track, scaled(Padding{0, 1})), theme.textBoxSkin);
+        track = shrunk(track, scaled(isHorizontal ? Padding{1, 2} : Padding{2, 1}));
     }
     else {
         drawRoundedRect(g, track, 0, std::min(theme.corners, trackSize / 3), theme.controlBorder, theme.control);
@@ -93,7 +95,7 @@ void LayoutSlider::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
     drawRoundedRect(g, track, 0, std::min(theme.corners, trackSize / 3), theme.accent, theme.accent);
 
     if (theme.mainButtonSkin) {
-        drawSkin(g, grown(handleRect, isHorizontal ? Padding{2, 0} : Padding{0, 2}), theme.mainButtonSkin,
+        drawSkin(g, grown(handleRect, scaled(isHorizontal ? Padding{2, 0} : Padding{0, 2})), theme.mainButtonSkin,
                  hovering ? HoverTrack::DrawMode::hover : HoverTrack::DrawMode::normal);
         return;
     }
@@ -109,7 +111,9 @@ void LayoutSlider::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 
 SizeBound2d LayoutSlider::getBound(const PropertyBag& parentProps)
 {
-    return isHorizontal ? SizeBound2d{SizeBound{50}, SizeBound{22}} : SizeBound2d{SizeBound{22}, SizeBound{50}};
+    const SizeBound length{scaled(50)};
+    const SizeBound thickness{scaled(22)};
+    return isHorizontal ? SizeBound2d{length, thickness} : SizeBound2d{thickness, length};
 }
 
 void LayoutSlider::resize(const PropertyBag& parentProps, const RectI& rect)

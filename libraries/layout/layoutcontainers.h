@@ -10,7 +10,7 @@ class LayoutWithChildren : public LayoutBase
 {
 protected:
     std::vector<CHILD> children;
-    Margins margins;
+    Margins margins; // for scale 1
 protected:
     LayoutWithChildren(LayoutContext* context) : LayoutBase(context) {}
 public:

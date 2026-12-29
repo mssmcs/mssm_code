@@ -30,9 +30,10 @@ public:
     void resize(const PropertyBag& parentProps, const RectI& rect) override
     {
         setRect(rect);
+        const int gap = scaled(Panel::gap);
         const int padding = context->getTheme().panelInset();
         const auto bound = child->getBound(parentProps);
-        const int w = std::min(std::max(bound.xBound.minSize + 2 * padding, minWidth), std::max(0, rect.width - 2 * gap));
+        const int w = std::min(std::max(bound.xBound.minSize + 2 * padding, scaled(minWidth)), std::max(0, rect.width - 2 * gap));
         const int h = std::min(bound.yBound.minSize + 2 * padding, std::max(0, rect.height - 2 * gap));
         const bool left = corner == Corner::topLeft || corner == Corner::bottomLeft;
         const bool top = corner == Corner::topLeft || corner == Corner::topRight;
@@ -71,7 +72,15 @@ Widgets::~Widgets() = default;
 void Widgets::setTheme(const Theme& theme)
 {
     context.setTheme(theme);
-    context.setDefaultFont(theme.fontInfo());
+    context.setDefaultFont(context.getTheme().fontInfo());
+}
+
+void Widgets::setScale(double scale)
+{
+    if (scale != context.getScale()) {
+        context.setScale(scale);
+        context.setDefaultFont(context.getTheme().fontInfo());
+    }
 }
 
 void Widgets::draw()

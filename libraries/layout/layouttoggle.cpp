@@ -17,16 +17,16 @@ void LayoutToggle::draw(const PropertyBag &parentProps, mssm::Canvas2d &g)
     switch (style) {
     case ToggleStyle::expander:
         if (checked) {
-            g.text(cast<Vec2d>(thisRect().center()), 30, "-", theme.text, HAlign::center, VAlign::center);
+            g.text(cast<Vec2d>(thisRect().center()), scaled(30), "-", theme.text, HAlign::center, VAlign::center);
         }
         else {
-            g.text(cast<Vec2d>(thisRect().center()), 30, "+", theme.text, HAlign::center, VAlign::center);
+            g.text(cast<Vec2d>(thisRect().center()), scaled(30), "+", theme.text, HAlign::center, VAlign::center);
         }
         break;
     case ToggleStyle::checkbox:
         drawRect(g, thisRect(), theme.controlBorder, TRANS);
         if (checked) {
-            g.text(cast<Vec2d>(thisRect().center()), 30, "X", theme.text, HAlign::center, VAlign::center);
+            g.text(cast<Vec2d>(thisRect().center()), scaled(30), "X", theme.text, HAlign::center, VAlign::center);
         }
         break;
     case ToggleStyle::radio:
@@ -40,7 +40,7 @@ void LayoutToggle::draw(const PropertyBag &parentProps, mssm::Canvas2d &g)
 
 SizeBound2d LayoutToggle::getBound(const PropertyBag &parentProps)
 {
-    return {SizeBound{20}, SizeBound{20}};
+    return {SizeBound{scaled(20)}, SizeBound{scaled(20)}};
 }
 
 void LayoutToggle::resize(const PropertyBag &parentProps, const RectI &rect)

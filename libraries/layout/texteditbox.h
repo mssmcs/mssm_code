@@ -13,8 +13,9 @@ class TextEditBox : public TextEditLine
     TextGeometry tg;
     HAlign hAlign = HAlign::left;
     VAlign vAlign = VAlign::top;
-    static constexpr int paddingX{8}; // between the border and the text
-    static constexpr int paddingY{5};
+    double scale{1};
+    int paddingX() const { return mssm::scaledSize(8, scale); } // between the border and the text
+    int paddingY() const { return mssm::scaledSize(5, scale); }
     RectI rect;
     RectI textRect() const;
     int textOffset{0}; // allow shifting text to keep cursor inside rect
@@ -30,8 +31,9 @@ public:
     bool onClick(Vec2d pos);
     void onDrag(Vec2d pos);
     void setRect(const RectI& location) { rect = location; }
-    int boxHeight() const { return tg.textExtents().fontHeight + 2 * paddingY; }
+    int boxHeight() const { return tg.textExtents().fontHeight + 2 * paddingY(); }
     void setFont(const FontInfo& font);
+    void setScale(double newScale); // of what is around the text
 };
 
 

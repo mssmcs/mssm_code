@@ -590,3 +590,19 @@ void mssm::CoreWindowGLFW::setCursor(CoreWindowCursor cursor)
     glfwSetCursor(window, c);    
     activeCursor = cursor;
 }
+
+double mssm::CoreWindowGLFW::displayScale() const
+{
+    float scale = 1;
+    glfwGetWindowContentScale(window, &scale, nullptr);
+
+    // Each of the window's own units can already be several of the monitor's pixels
+    int width = 0;
+    int widthInPixels = 0;
+    glfwGetWindowSize(window, &width, nullptr);
+    glfwGetFramebufferSize(window, &widthInPixels, nullptr);
+    if (width > 0 && widthInPixels > 0) { // or else it's minimized
+        scale *= static_cast<float>(width) / static_cast<float>(widthInPixels);
+    }
+    return scale > 0 ? scale : 1;
+}
