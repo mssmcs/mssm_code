@@ -6,6 +6,7 @@
 #include "widgets.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <gtest/gtest.h>
 
@@ -491,6 +492,126 @@ TEST_F(WidgetsTest, ThemeCanChangeWhileTheProgramRuns)
     ui.setTheme(Theme::dark());
     frame(ui);
     EXPECT_TRUE(backend.pixels == dark);
+}
+
+// The size of what was drawn, from the top left corner of the window
+std::pair<int, int> drawnSize(const SoftwareBackend& backend, Color color)
+{
+    std::pair<int, int> size{0, 0};
+    for (int y = 0; y < windowHeight; y++) {
+        for (int x = 0; x < windowWidth; x++) {
+            if (backend.at(x, y) == color) {
+                size = {std::max(size.first, x + 1), std::max(size.second, y + 1)};
+            }
+        }
+    }
+    return size;
+}
+
+TEST_F(WidgetsTest, ScaleChangesTheSizeOfEveryWidget)
+{
+    double speed = 5;
+    bool sound = true;
+    std::string name = "Al";
+    Theme theme;
+    theme.border = Color{255, 0, 255};
+    theme.corners = 0;
+    const std::vector<LayoutHelper::Wrapper> widgets{
+        Label{"Score", &speed}, Slider{"Speed", &speed, 0, 10}, CheckBox{"Sound", &sound}, TextBox{"Name", &name},
+        Button{"Restart"}, MainButton{"Start"}, Heading{"Settings"}, HStack{Button{"A"}, Button{"B"}},
+        VStack{Button{"A"}, Separator{}, Button{"B"}}};
+    for (size_t i = 0; i < widgets.size(); i++) {
+        Widgets ui(*g, Corner::topLeft, theme, widgets[i]);
+        frame(ui, {move(outside)});
+        const auto [width, height] = drawnSize(backend, theme.border);
+        ui.setScale(1.5);
+        frame(ui);
+        const auto [scaledWidth, scaledHeight] = drawnSize(backend, theme.border);
+        EXPECT_NEAR(scaledWidth, 1.5 * width, 3) << i;
+        EXPECT_NEAR(scaledHeight, 1.5 * height, 4) << i;
+    }
+}
+
+TEST_F(WidgetsTest, ScaleCanChangeWhileTheProgramRuns)
+{
+    std::string name = "Al";
+    double speed = 5;
+    Widgets ui(*g, Corner::topLeft, VStack{TextBox{"Name", &name}, Slider{"Speed", &speed, 0, 10}, Button{"Restart"}});
+    frame(ui, {move(outside)});
+    const auto normal = backend.pixels;
+
+    ui.setScale(1.3);
+    EXPECT_EQ(ui.getScale(), 1.3);
+    frame(ui);
+    const auto large = backend.pixels;
+    EXPECT_FALSE(large == normal);
+
+    // A new theme keeps the scale, and the program gets back the theme that it chose
+    ui.setTheme(Theme::light());
+    EXPECT_EQ(ui.getTheme().textSize, Theme::light().textSize);
+    ui.setTheme(Theme::dark());
+    frame(ui);
+    EXPECT_TRUE(backend.pixels == large);
+
+    ui.setScale(1);
+    frame(ui);
+    EXPECT_TRUE(backend.pixels == normal);
+}
+
+TEST_F(WidgetsTest, ScaleHasToBeMoreThanZero)
+{
+    Widgets ui(*g, Corner::topLeft, VStack{Button{"Restart"}});
+    EXPECT_THROW(ui.setScale(0), std::invalid_argument);
+    EXPECT_THROW(ui.setScale(-1), std::invalid_argument);
+    EXPECT_THROW(ui.setScale(std::nan("")), std::invalid_argument);
+    ui.setScale(0.01);
+    frame(ui);
+}
+
+TEST_F(WidgetsTest, WidgetsWorkWhereTheyAreDrawnWhenScaled)
+{
+    int presses = 0;
+    Widgets ui(*g, Corner::topLeft, VStack{Label{"x"}, Button{"Restart", [&] { presses++; }}});
+    frame(ui);
+    const Vec2d lowerInScaledButton{200, 115};
+    click(ui, lowerInScaledButton);
+    EXPECT_EQ(presses, 0);
+    ui.setScale(2);
+    frame(ui);
+    click(ui, lowerInScaledButton);
+    EXPECT_EQ(presses, 1);
+    EXPECT_TRUE(ui.usesMouse());
+}
+
+TEST_F(WidgetsTest, SliderCanSetTheScaleOfItsOwnPanel)
+{
+    double size = 1;
+    Widgets ui(*g, Corner::topLeft, VStack{Slider{"Size", &size, 0.5, 2}});
+    frame(ui);
+    frame(ui, {press(belowCaption)});
+    frame(ui, {drag(belowCaption + Vec2d{60, 0})});
+    const double chosen = size;
+    EXPECT_GT(chosen, 1.3);
+    EXPECT_LT(chosen, 1.9);
+    for (int i = 1; i <= 5; i++) { // the mouse stays there, and the slider doesn't tremble
+        ui.setScale(size);
+        frame(ui, {drag(belowCaption + Vec2d{60, 0})});
+        EXPECT_DOUBLE_EQ(size, chosen);
+    }
+}
+
+TEST_F(SkinTest, ScaledPixelsStaySquare)
+{
+    const Skin skin{loader, file, 1, 2};
+    for (auto [scale, pixelSize] : {std::pair{0.1, 1}, {1.0, 2}, {1.2, 2}, {1.5, 3}, {2.0, 4}}) {
+        const Skin scaled = skin.scaled(scale);
+        EXPECT_EQ(scaled.cornerSize(), pixelSize);
+        drawSkin(scaled, 40, 30);
+        const auto pixels = backend.pixels;
+        drawSkin(Skin{loader, file, 1, pixelSize}, 40, 30);
+        EXPECT_TRUE(backend.pixels == pixels) << scale;
+    }
+    EXPECT_FALSE(Skin{}.scaled(2));
 }
 
 TEST(ThemeTest, TextCanBeReadOnTheAccentColor)

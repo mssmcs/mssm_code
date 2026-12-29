@@ -401,6 +401,14 @@ public:
     void bubbleMessage(BubbleMessage message, bool includeSelf);
     virtual bool onBubbleMessage(BubbleMessage message); // return true to keep bubbling
 
+    // Sizes in a widget's own code are for scale 1, so they go through these
+    int scaled(int size) const { return context->scaled(size); }
+    Padding scaled(const Padding& pad) const { return {scaled(pad.top), scaled(pad.bottom), scaled(pad.left), scaled(pad.right)}; }
+    Margins scaled(const Margins& m) const
+    {
+        return {scaled(m.top), scaled(m.bottom), scaled(m.left), scaled(m.right), scaled(m.hBetween), scaled(m.vBetween)};
+    }
+
     virtual void setOuterMargins(int borders);
     virtual void setOuterMargins(int leftRight, int topBottom);
     virtual void setOuterMargins(int left, int right, int top, int bottom);

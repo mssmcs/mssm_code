@@ -5,14 +5,15 @@ using namespace mssm;
 
 void LayoutSeparator::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
-    const RectI line = width >= height ? RectI{{pos.x, pos.y + height / 2}, width, 1}
-                                       : RectI{{pos.x + width / 2, pos.y}, 1, height};
+    const int thickness = scaled(1);
+    const RectI line = width >= height ? RectI{{pos.x, pos.y + (height - thickness) / 2}, width, thickness}
+                                       : RectI{{pos.x + (width - thickness) / 2, pos.y}, thickness, height};
     drawRect(g, line, TRANS, context->getTheme().border);
 }
 
 SizeBound2d LayoutSeparator::getBound(const PropertyBag& parentProps)
 {
-    return SizeBound2d{SizeBound{3}, SizeBound{3}};
+    return SizeBound2d{SizeBound{scaled(3)}, SizeBound{scaled(3)}};
 }
 
 void LayoutSeparator::resize(const PropertyBag& parentProps, const RectI& rect)

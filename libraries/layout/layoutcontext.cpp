@@ -2,6 +2,7 @@
 #include "layoutcore.h"
 //#include "vulkdevice.h"
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
@@ -18,6 +19,23 @@ std::string MouseEvt::actionName() const {
     case Action::scroll: return "scroll";
     default: return "unknown";
     }
+}
+
+void LayoutContext::setScale(double newScale)
+{
+    if (!std::isfinite(newScale) || newScale <= 0) {
+        throw std::invalid_argument("The scale of the widgets has to be more than 0");
+    }
+    if (newScale != scale) {
+        scale = newScale;
+        updateScaledTheme();
+    }
+}
+
+void LayoutContext::updateScaledTheme()
+{
+    scaledTheme = theme.scaled(scale);
+    setNeedsResize();
 }
 
 [[noreturn]] void LayoutContext::failValidation(const char* stage, const std::string& message) const

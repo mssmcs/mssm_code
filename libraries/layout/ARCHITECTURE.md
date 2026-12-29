@@ -59,7 +59,9 @@ Hold **Alt** during run to see per-frame stats such as `resized:` in the overlay
 
 A theme can have a `Skin` (`skin.h`) for a kind of widget, which is drawn instead of the plain shape. The built-in pictures are in `assets/skins`.
 
-Text boxes use `LayoutContext::defaultFont()`. `Widgets` sets it to the theme's font.
+`LayoutContext::setScale()` makes everything larger or smaller. `getTheme()` already has scaled sizes. A size in a widget's own code is for scale 1, so put it through `scaled()` where it is used, and don't store the result.
+
+Text boxes use `LayoutContext::defaultFont()`. `Widgets` sets it to the scaled theme's font.
 
 ## LayoutHelper DSL
 

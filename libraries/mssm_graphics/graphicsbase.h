@@ -130,6 +130,10 @@ public:
     // use SettingsPanel in settingspanel.h.
     GraphicsSettings& settings() { return window->settings(); }
 
+    // The size that the player chose for everything on the monitor: 1.5 for 150% in Windows. Give
+    // it to Widgets::setScale(), or multiply text sizes by it.
+    double displayScale() const { return window->displayScale(); }
+
     bool draw();
     void drawFromStream(std::stringstream &ss, std::deque<std::string> &lines, Vec2d start, Color c);
 

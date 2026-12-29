@@ -62,13 +62,13 @@ LayoutBase::EvtRes LayoutScrollBar::onMouse(const PropertyBag& parentProps, Mous
 
 void LayoutScrollBar::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
-    handleSize = std::max(minHandleSize, static_cast<int>((isHorizontal ? width : height) * proportion));
+    handleSize = std::max(scaled(minHandleSize), static_cast<int>((isHorizontal ? width : height) * proportion));
     int handlePos = posFromOffset(scrollOffset);
     RectI handleRect = calcHandleRect(handlePos);
 
     const Theme& theme = context->getTheme();
     drawRect(g, *this, TRANS, theme.background);
-    handleRect.shrink(2);
+    handleRect.shrink(scaled(2));
     drawRect(g, handleRect, TRANS, hovering ? theme.hovered(theme.controlBorder) : theme.controlBorder);
 }
 

@@ -95,7 +95,9 @@ class LayoutContext : public TextMetrics {
     LayoutPtr dragFocus{};
     bool needsResize{true};
     RectI windowRect;
-    mssm::Theme theme;
+    mssm::Theme theme;       // as the program chose it
+    mssm::Theme scaledTheme;
+    double scale{1};
     bool debug{false};
     std::vector<HoverItem> hoverChain;
     int eventDispatchDepth{0};
@@ -107,8 +109,14 @@ public:
     const RectI& getWindowRect() const { return windowRect; }
 
     // How the widgets look. A new theme can change their size too.
-    void setTheme(const mssm::Theme& newTheme) { theme = newTheme; setNeedsResize(); }
-    const mssm::Theme& getTheme() const { return theme; }
+    void setTheme(const mssm::Theme& newTheme) { theme = newTheme; updateScaledTheme(); }
+    const mssm::Theme& getTheme() const { return scaledTheme; } // its sizes are already scaled
+    const mssm::Theme& getUnscaledTheme() const { return theme; }
+
+    // How large everything is, compared to the sizes in the theme and in the widgets' code
+    void setScale(double newScale);
+    double getScale() const { return scale; }
+    int scaled(int size) const { return mssm::scaledSize(size, scale); }
 
  //   virtual mssm::CoreWindow* getWindow() = 0;
     // focus handling
@@ -163,6 +171,7 @@ public:
     virtual void resizeOverlays(const PropertyBag& parentProps, const RectI& rect);
 
 private:
+    void updateScaledTheme();
     [[noreturn]] void failValidation(const char* stage, const std::string& message) const;
     std::string buildDebugStateSummary() const;
     void validateHoverChain(const char* stage) const;

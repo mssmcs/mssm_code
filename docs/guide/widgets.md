@@ -171,6 +171,39 @@ What has no skin keeps the plain colors of the theme. You only need one picture 
 
 [Kenney](https://kenney.nl/assets/ui-pack-adventure) has frames that everyone may use for free. For letters that look like pixel art, use `theme.font = FontFace::Pixel;`.
 
+## Larger or smaller
+
+`setScale` changes the size of everything in the panel: the text, the widgets, the space around them and the skins. 1.5 is one and a half times as large.
+
+```cpp
+ui.setScale(1.5);
+```
+
+![The same widgets at scale 1 and at scale 1.5](images/widget-scale.png)
+
+Many laptops have small pixels, so Windows makes everything larger there, such as 150%. To do the same, call this once in every frame, because the window can move to another monitor:
+
+```cpp
+ui.setScale(g.displayScale());
+```
+
+You can also let the player choose:
+
+```cpp
+double uiSize = 1;
+
+Widgets ui(g, Corner::topLeft, VStack{
+    Slider{"UI size", &uiSize, 0.75, 2},
+});
+
+while (g.draw()) {
+    ui.setScale(uiSize);
+    ui.draw();
+}
+```
+
+The pixels of a skin stay square, so its frame grows in steps. Whatever doesn't fit in the window is cut off, so try the largest size that you allow.
+
 ## Clicks that aren't for the game
 
 A click on a button is still a click in your game, and typing a name still presses keys. Ask `ui` first:

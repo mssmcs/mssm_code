@@ -43,6 +43,7 @@ protected:
     // CoreWindow interface
 public:
     void setCursor(CoreWindowCursor cursor) override;
+    double displayScale() const override;
 };
 }
 

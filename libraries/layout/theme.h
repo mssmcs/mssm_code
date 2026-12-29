@@ -6,8 +6,16 @@
 #include "textinfo.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace mssm {
+
+// Rounded to whole pixels. What has a size keeps at least one pixel.
+inline int scaledSize(int size, double scale)
+{
+    const int result = static_cast<int>(std::lround(size * scale));
+    return size > 0 ? std::max(result, 1) : result;
+}
 
 // How widgets look. Start from one of the themes below, and change what you like:
 //
@@ -48,7 +56,10 @@ struct Theme
     static Theme pixel(ImageLoader& g);
 
     // Between the edge of the panel and its widgets, which stay off the skin's frame
-    int panelInset() const { return panelSkin ? std::max(padding, panelSkin.cornerSize() + 4) : padding; }
+    int panelInset() const { return panelSkin ? std::max(padding, panelSkin.cornerSize() + padding / 3) : padding; }
+
+    // The same theme with every size multiplied by scale. Widgets::setScale() does this.
+    Theme scaled(double scale) const;
 
     FontInfo fontInfo() const { return {font, textSize}; }
 

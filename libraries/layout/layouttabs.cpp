@@ -87,7 +87,7 @@ SizeBound2d LayoutTabs::getBound(const PropertyBag& parentProps)
         //childBound.xBound = constraintIntersectionSafe(childBound.xBound, tabBar->getBound(parentProps).xBound);
         childBound.grow(headerSize, 0);
     }
-    grow(childBound, margins, isHorizontal ? 0 : 1, isHorizontal ? 1 : 0);
+    grow(childBound, scaled(margins), isHorizontal ? 0 : 1, isHorizontal ? 1 : 0);
     return childBound;
 }
 
@@ -143,14 +143,14 @@ void LayoutTabFrame::draw(const PropertyBag& parentProps, mssm::Canvas2d &g)
 SizeBound2d LayoutTabFrame::getBound(const PropertyBag& parentProps)
 {
     auto bound = child->getBound(parentProps);
-    bound.grow(frameInset,frameInset);
+    bound.grow(scaled(frameInset), scaled(frameInset));
     return bound;
 }
 
 void LayoutTabFrame::resize(const PropertyBag& parentProps, const RectI& rect)
 {
     setRect(rect);
-    contentRect = rect.makeInset(frameInset);
+    contentRect = rect.makeInset(scaled(frameInset));
     child->resize(parentProps, contentRect);
 }
 

@@ -31,7 +31,7 @@ void LayoutStacked::setInnerMargins(int hBetween, int vBetween)
 
 Margins LayoutStacked::currentMargins() const
 {
-    Margins current = margins;
+    Margins current = scaled(margins);
     if (!hasOwnSpacing) {
         current.hBetween = context->getTheme().spacing;
         current.vBetween = context->getTheme().spacing;
@@ -304,6 +304,7 @@ LayoutSplitter::LayoutSplitter(Private privateTag,
 
 SizeBound2d LayoutSplitter::getBound(const PropertyBag& parentProps)
 {
+    const Margins margins = scaled(this->margins);
     if (isHorizontal) {
         SizeBound2d bound = hStack(children[0]->getBound(parentProps), children[1]->getBound(parentProps));
         bound.xBound.grow(margins.hSum(1));
@@ -329,6 +330,7 @@ int preferredSize(int oldFirst, int oldSecond, int desiredTotal)
 
 void LayoutSplitter::resize(const PropertyBag& parentProps, const RectI &newRect)
 {
+    const Margins margins = scaled(this->margins);
     if (isHorizontal) {
         bool widthChanged = newRect.widthDiffers(*this);
         RectI left = children[0]->thisRect();
@@ -422,6 +424,7 @@ LayoutBase::EvtRes LayoutSplitter::onMouse(const PropertyBag& parentProps, Mouse
 
 void LayoutSplitter::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
+    const Margins margins = scaled(this->margins);
     if (hovering) {
         if (isHorizontal) {
             context->setCursor(mssm::CoreWindowCursor::hresize);
@@ -445,7 +448,7 @@ void LayoutSplitter::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 
 RectI LayoutSplitter::splitHandleRect() const
 {
-    int radius = 5;
+    int radius = scaled(5);
     RectI handle;
     if (isHorizontal) {
         handle.pos.x = getSplitPos() - radius;
@@ -470,6 +473,7 @@ RectI LayoutSplitter::splitHandleRect() const
 
 int LayoutSplitter::setFirstSize(const PropertyBag& parentProps, const RectI &newRect, int newSize)
 {
+    const Margins margins = scaled(this->margins);
     int retPos{};
 
     if (isHorizontal) {
@@ -643,6 +647,7 @@ void LayoutGrid::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 
 void LayoutGrid::resize(const PropertyBag& parentProps, const RectI &newRect)
 {
+    const Margins margins = scaled(this->margins);
     getBound(parentProps); // force recalc columnbounds, etc?
 
     int spaceH = std::max(0, newRect.width - margins.hSum(numColumns - 1));
@@ -677,6 +682,7 @@ void LayoutGrid::resize(const PropertyBag& parentProps, const RectI &newRect)
 
 SizeBound2d LayoutGrid::getBound(const PropertyBag& parentProps)
 {
+    const Margins margins = scaled(this->margins);
     columnBounds.clear();
     columnBounds.resize(numColumns);
     rowBounds.clear();

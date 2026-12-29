@@ -34,14 +34,22 @@ void TextEditBox::setFont(const FontInfo& font)
     syncTextGeometry();
 }
 
+void TextEditBox::setScale(double newScale)
+{
+    if (newScale != scale) {
+        scale = newScale;
+        textOffset = 0; // drawing moves the text again if the cursor would be outside
+    }
+}
+
 RectI TextEditBox::textRect() const
 {
-    return shrunk(rect, Padding{0, paddingX});
+    return shrunk(rect, Padding{0, paddingX()});
 }
 
 Vec2d TextEditBox::textDrawOrigin() const
 {
-    return cast<Vec2d>(rect.upperLeft()) + Vec2d{paddingX, paddingY + 1}; // like LayoutLabel
+    return cast<Vec2d>(rect.upperLeft()) + Vec2d{paddingX(), paddingY() + scaledSize(1, scale)}; // like LayoutLabel
 }
 
 void TextEditBox::syncTextGeometry()
@@ -77,8 +85,8 @@ void TextEditBox::draw(Canvas2d &g, const Theme& theme, bool hasFocus)
         drawRoundedRect(g, rect, 0, theme.corners, hasFocus ? theme.accent : theme.controlBorder, theme.control);
     }
 
-    // the cursor at either end is 2 pixels wide
-    const RectI visible = grown(textRect(), Padding{0, 2});
+    const int cursorWidth = scaledSize(2, scale);
+    const RectI visible = grown(textRect(), Padding{0, cursorWidth}); // the cursor can be at either end
     g.pushClip(visible.left(), visible.top(), visible.width, visible.height, false);
 
     syncTextGeometry();
@@ -117,8 +125,9 @@ void TextEditBox::draw(Canvas2d &g, const Theme& theme, bool hasFocus)
     if (hasFocus) {
         const int alpha = static_cast<int>(180 + 75 * (sin(getCurrentTimeSeconds() * 5) * 0.5 + 0.5));
         const Color cursorColor{theme.text.r, theme.text.g, theme.text.b, static_cast<uint8_t>(alpha)};
-        g.line({x1, y1}, {x2, y2}, cursorColor);
-        g.line({x1 + 1, y1}, {x2 + 1, y2}, cursorColor);
+        for (int i = 0; i < cursorWidth; i++) {
+            g.line({x1 + i, y1}, {x2 + i, y2}, cursorColor);
+        }
     }
 
     g.popClip();
