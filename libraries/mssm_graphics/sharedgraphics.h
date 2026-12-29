@@ -46,6 +46,10 @@ public:
     {
         return imageLoader->initImg(width, height, pixels, cachePixels);
     }
+    std::shared_ptr<ImageInternal> copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle style) override
+    {
+        return imageLoader->copyImg(width, height, pixels, cachePixels, style);
+    }
     void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) override
     {
         imageLoader->saveImg(img, filename);

@@ -212,4 +212,103 @@ hero.pos = hero.pos + pushOut(hero.box(), wall);
 
 See `catch_the_fruit` and `coin_run` in the examples for complete games.
 
+## Effects with your own shader
+
+A shader is a small program that the graphics card runs for every pixel. It can do what would be too slow in C++, such as moving water, or ink that spreads over paper:
+
+![Ink and paint spreading over a map, and the same map at night with a lamp](images/effects.png)
+
+This needs `mssm_graphics_webgpu` instead of `mssm_graphics_nanovg` in `LIBRARIES`. Shaders have their own language, called WGSL. Put this one in your project's `assets` folder, as `water.wgsl`:
+
+```wgsl
+// The same as Water in main.cpp
+struct Water {
+    seconds: f32,
+    waves: f32, // how many there are
+}
+
+@group(1) @binding(0) var<uniform> water: Water;
+
+// uv goes from 0, 0 at the rectangle's top left to 1, 1 at its bottom right
+fn effect(uv: vec2f) -> vec4f {
+    let bend = sin(uv.x * 12.0 + water.seconds) * 0.03;
+    let wave = sin((uv.y + bend) * water.waves * 6.28 - water.seconds * 2.0);
+    return vec4f(mix(vec3f(0.1, 0.35, 0.6), vec3f(0.4, 0.7, 0.85), wave * 0.5 + 0.5), 1.0);
+}
+```
+
+And this is `main.cpp`:
+
+```cpp
+#include "graphics.h"
+
+using namespace std;
+using namespace mssm;
+
+struct Water {
+    float seconds;
+    float waves;
+};
+
+int main()
+{
+    Graphics g("Water", 800, 600);
+
+    Effect water(g, "water.wgsl");
+    float  seconds = 0;
+
+    while (g.draw()) {
+        seconds += static_cast<float>(g.elapsedSeconds());
+        g.effect({100, 100}, 600, 400, water, {}, Water{seconds, 8});
+        g.ellipse({400, 300}, 60, 60, WHITE, ORANGE); // floats on top
+    }
+}
+```
+
+`effect` returns the color of a pixel: red, green, blue and how opaque it is, each from 0 to 1. If there's a mistake in the shader, the program stops, and its message says which line to look at.
+
+**Use pictures.** List up to 8 of them between the `{}`. The shader gets them in the same order, starting at 1:
+
+```cpp
+g.effect({0, 0}, 576, 384, ink, {paper, lines});
+```
+
+```wgsl
+@group(0) @binding(0) var smoothSampler: sampler;
+@group(0) @binding(1) var paper: texture_2d<f32>;
+@group(0) @binding(2) var lines: texture_2d<f32>;
+
+fn effect(uv: vec2f) -> vec4f {
+    return textureSampleLevel(paper, smoothSampler, uv, 0.0) * textureSampleLevel(lines, smoothSampler, uv, 0.0);
+}
+```
+
+**Change a picture while the program runs.** This one has a pixel for each of 10 x 10 tiles, and the shader blends between them:
+
+```cpp
+Image state(g, 10, 10, vector<Color>(100, BLACK), true);
+
+state.setPixel(3, 4, RED);
+state.updatePixels(); // once, after all of the changes
+```
+
+**Make it darker or brighter.** With `EffectBlend::light`, the effect returns light instead of a color. 0 makes what's already drawn black, 1 leaves it alone, and 2 makes it twice as bright. Draw the score after it, so that it stays bright:
+
+```cpp
+Effect night(g, "night.wgsl", EffectBlend::light);
+```
+
+**Give it many numbers.** Use a struct of `float`s, with up to 256 in all. If the shader has a `vec2f`, use two `float`s that start at the first, third, fifth and so on. A `vec4f` is four `float`s that start at the first, fifth, ninth and so on. A `vec3f` starts at the same places. If something else comes before that, add a `float` that you don't use.
+
+**Run without effects too.** Only `mssm_graphics_webgpu` has them. `g.hasEffects()` says so, if your code should also work with another one:
+
+```cpp
+optional<Effect> water;
+if (g.hasEffects()) {
+    water.emplace(g, "water.wgsl");
+}
+```
+
+See `spreading_ink` in the examples for the program in the pictures.
+
 Next: [Physics](physics.md)

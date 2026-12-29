@@ -51,7 +51,8 @@ private:
     // Images drawn in this frame, so they stay alive until the back end has drawn them
     std::vector<std::shared_ptr<ImageInternal>> imagesInUse;
 
-    // Meshes drawn in this frame, for the same reason
+    // Effects and meshes drawn in this frame, for the same reason
+    std::vector<std::shared_ptr<EffectInternal>> effectsInUse;
     std::vector<std::shared_ptr<StaticMeshInternal>> meshesInUse;
 
     // These stay the same from frame to frame, except for the model matrix
@@ -214,6 +215,10 @@ public:
     void imageC(Vec2d center, double angle, const Image& img, Vec2d src, int srcw, int srch, double alpha = 1.0) override;
     void imageC(Vec2d center, double angle, double w, double h, const Image& img, double alpha = 1.0) override;
     void imageC(Vec2d center, double angle, double w, double h, const Image& img, Vec2d src, int srcw, int srch, double alpha = 1.0) override;
+
+    bool hasEffects() const override { return backend.hasEffects(); }
+    std::shared_ptr<EffectInternal> createEffect(const std::string& code, const std::string& name, EffectBlend blend) override;
+    void drawEffect(Vec2d corner, double w, double h, const Effect& effect, const std::vector<Image>& images, const EffectNumbers& numbers) override;
 
     bool isClipped(Vec2d pos) const override;
     void pushClip(int x, int y, int w, int h, bool replace) override;

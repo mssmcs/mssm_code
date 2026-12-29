@@ -3,7 +3,7 @@
 Short pages for making games and other programs with a window. Each one has complete programs to copy into your `main.cpp`.
 
 1. [Start a project](starting.md): make one, run it, and draw, move, click and play sounds
-2. [2D games](2d-games.md): sprites, animations, collisions, levels and a camera
+2. [2D games](2d-games.md): sprites, animations, collisions, levels, a camera, and effects with your own shader
 3. [Physics](physics.md): things that fall, bounce, stack and tip over
 4. [Widgets](widgets.md): buttons, sliders and text boxes on top of a game
 5. [3D games](3d-games.md): shapes, models, walls and cameras
@@ -33,6 +33,7 @@ These are in the [examples](https://github.com/mssmcs/mssm_examples). [Start a p
 | `catch_the_fruit` | Sprites, animations and collisions |
 | `coin_run` | A level, a camera that scrolls, and a timer |
 | `slingshot` | Physics |
+| `spreading_ink` | Effects with your own shader: ink and paint that spread, and night |
 | `widgets_example` | Every kind of widget, all of the themes, and the settings panel |
 | `solar_system` | 3D shapes, and a camera to look around with |
 | `gem_hunt` | 3D models from files, an animated character, walls and jumping |

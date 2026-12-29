@@ -39,6 +39,11 @@ std::shared_ptr<mssm::ImageInternal> mssm::Graphics::initImg(int width,
     return m_imageLoader->initImg(width, height, pixels, cachePixels);
 }
 
+std::shared_ptr<mssm::ImageInternal> mssm::Graphics::copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle style)
+{
+    return m_imageLoader->copyImg(width, height, pixels, cachePixels, style);
+}
+
 void mssm::Graphics::saveImg(std::shared_ptr<mssm::ImageInternal> img, std::string filename)
 {
     m_imageLoader->saveImg(img, filename);

@@ -136,6 +136,7 @@ public:
                                                  int height,
                                                  mssm::Color *pixels,
                                                  bool cachePixels) override;
+    std::shared_ptr<mssm::ImageInternal> copyImg(int width, int height, const mssm::Color* pixels, bool cachePixels, mssm::ImageStyle style) override;
     void saveImg(std::shared_ptr<mssm::ImageInternal> img, std::string filename) override;
 
     void pushGroup(std::string layerName) override {}

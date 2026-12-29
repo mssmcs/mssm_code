@@ -13,6 +13,7 @@
 #include <format>
 #include <functional>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -79,6 +80,25 @@ struct Scene {
     string           name;
     function<void()> draw;
 };
+
+// Blends four pictures, by how far a small one says that each part is
+const char* const BlendingShader = R"(
+@group(0) @binding(0) var smoothSampler: sampler;
+@group(0) @binding(1) var paper: texture_2d<f32>;
+@group(0) @binding(2) var ink: texture_2d<f32>;
+@group(0) @binding(3) var paint: texture_2d<f32>;
+@group(0) @binding(4) var flow: texture_2d<f32>;
+@group(0) @binding(5) var state: texture_2d<f32>;
+
+fn effect(uv: vec2f) -> vec4f {
+    let tiles = textureSampleLevel(state, smoothSampler, uv * 0.8 + 0.1, 0.0);
+    let speed = (textureSampleLevel(flow, smoothSampler, uv, 0.0).r - 0.5) * 0.6;
+    let inkPart = smoothstep(0.36, 0.6, tiles.r + speed);
+    let paintPart = smoothstep(0.38, 0.6, tiles.g + speed) * inkPart;
+    let drawn = mix(textureSampleLevel(paper, smoothSampler, uv, 0.0), textureSampleLevel(ink, smoothSampler, uv, 0.0), inkPart);
+    return mix(drawn, textureSampleLevel(paint, smoothSampler, uv, 0.0), paintPart);
+}
+)";
 
 // One of each kind of thing, to see if two graphics libraries draw the same
 void drawPicture(Graphics3d& g, const Image& checkers, const StaticMesh& box, const StaticMesh& texturedBox)
@@ -229,6 +249,33 @@ int main(int argc, char** argv)
         }
     };
 
+    // Each has pictures of its own, and a small one that changes in every frame
+    optional<Effect>      blending;
+    vector<vector<Image>> effectImages;
+    if (g.hasEffects()) {
+        blending = Effect::fromText(g, BlendingShader);
+        for (int i = 0; i < 40; i++) {
+            vector<Image> own;
+            for (Color color : {WHITE, GREY, ORANGE, GREEN}) {
+                own.emplace_back(g, 192, 192, color);
+            }
+            own.emplace_back(g, 10, 10, vector<Color>(100, BLACK), true);
+            effectImages.push_back(own);
+        }
+    }
+    int  effectStep = 0;
+    auto drawEffects = [&] {
+        effectStep++;
+        for (int i = 0; i < 40; i++) {
+            Image& state = effectImages[i].back();
+            for (int pixel = 0; pixel < 100; pixel++) {
+                state.setPixel(pixel % 10, pixel / 10, Color((effectStep * 9 + pixel) % 256, (effectStep * 5 + pixel) % 256, 0));
+            }
+            state.updatePixels();
+            g.effect({i % 8 * 86.0, i / 8 * 100.0}, 192, 192, *blending, effectImages[i]);
+        }
+    };
+
     auto drawGlowingBoxes = [&] {
         const Color colors[] = {RED, GREEN, BLUE, ORANGE};
         for (int i = 0; i < 20; i++) {
@@ -269,6 +316,10 @@ int main(int argc, char** argv)
         {"20,000 boxes, 16 more lights", [&] { addLamps(16); drawManyBoxes(box, box); }},
     };
 
+    if (blending) {
+        scenes.push_back({"40 effects with 5 pictures each", drawEffects});
+    }
+
     string build = BUILD_NAME;
     if (build == "Debug") {
         build += OPTIMIZED_LIBRARIES ? ", with optimized libraries" : ", without optimized libraries";
@@ -298,7 +349,7 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 36 + 18.4 * i;
+                double y = 36 + 18 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;

@@ -241,6 +241,11 @@ void Camera2d::imageC(Vec2d center, double angle, double w, double h, const Imag
     canvas->imageC(toScreen(center), angle, w * zoom, h * zoom, img, src, srcw, srch, alpha);
 }
 
+void Camera2d::drawEffect(Vec2d corner, double w, double h, const Effect& effect, const std::vector<Image>& images, const EffectNumbers& numbers)
+{
+    canvas->drawEffect(toScreen(corner), w * zoom, h * zoom, effect, images, numbers);
+}
+
 // ----------------------------------------------------------------- clipping
 
 bool Camera2d::isClipped(Vec2d pos) const

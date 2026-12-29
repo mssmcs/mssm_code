@@ -103,3 +103,27 @@ TEST_F(Camera2dTest, GlidesTheSameForAnyFrameRate)
     EXPECT_GT(slow.center.x, 20);
     EXPECT_LT(slow.center.x, 100);
 }
+
+TEST_F(Camera2dTest, ScrollsAndZoomsEffects)
+{
+    // It draws an effect like any other shape, in the color of its vertices
+    class WithEffects : public SoftwareBackend
+    {
+    public:
+        bool hasEffects() const override { return true; }
+        CanvasEffect createEffect(const std::string&, const std::string&, EffectBlend) override { return {1, 0}; }
+    } effectBackend;
+    CanvasRenderer effectCanvas(effectBackend);
+    effectCanvas.beginFrame(40, 30);
+    Camera2d camera(effectCanvas);
+    EXPECT_TRUE(camera.hasEffects());
+    EXPECT_FALSE(canvas->hasEffects());
+    Effect effect = Effect::fromText(camera, "");
+    camera.zoom = 2;
+    camera.follow({100, 50});
+    camera.effect({100, 50}, 3, 2, effect);
+    effectCanvas.endFrame();
+    EXPECT_EQ(effectBackend.numDrawn(), 6 * 4);
+    EXPECT_EQ(effectBackend.at(20, 15), WHITE);
+    EXPECT_EQ(effectBackend.at(25, 18), WHITE);
+}

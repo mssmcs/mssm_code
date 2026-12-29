@@ -69,6 +69,8 @@ public:
     void imageC(Vec2d center, double angle, double w, double h, const Image& img, Vec2d src, int srcw, int srch,
                 double alpha = 1.0) override;
 
+    void drawEffect(Vec2d corner, double w, double h, const Effect& effect, const std::vector<Image>& images, const EffectNumbers& numbers) override;
+
     bool isClipped(Vec2d pos) const override;
     void pushClip(int x, int y, int w, int h, bool replace) override;
     void setClip(int x, int y, int w, int h) override;

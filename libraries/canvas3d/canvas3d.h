@@ -184,6 +184,11 @@ public:
                 int srcw,
                 int srch, double alpha = 1.0) override
     { canvas->imageC(center, angle, w, h, img, src, srcw, srch, alpha); }
+    bool hasEffects() const override { return canvas->hasEffects(); }
+    std::shared_ptr<EffectInternal> createEffect(const std::string& code, const std::string& name, EffectBlend blend) override
+    { return canvas->createEffect(code, name, blend); }
+    void drawEffect(Vec2d corner, double w, double h, const Effect& effect, const std::vector<Image>& images, const EffectNumbers& numbers) override
+    { canvas->drawEffect(corner, w, h, effect, images, numbers); }
     bool isClipped(Vec2d pos) const override { return canvas->isClipped(pos); }
     void pushClip(int x, int y, int w, int h, bool replace) override { canvas->pushClip(x, y, w, h, replace); }
     void popClip() override { canvas->popClip(); }

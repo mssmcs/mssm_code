@@ -149,6 +149,12 @@ std::shared_ptr<ImageInternal> CanvasImageLoader::initImg(int width, int height,
     return std::make_shared<CanvasImage>(backend, width, height, pixels, cachePixels, TextureFilter::Smooth);
 }
 
+std::shared_ptr<ImageInternal> CanvasImageLoader::copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle style)
+{
+    return std::make_shared<CanvasImage>(backend, width, height, pixels, cachePixels,
+                                         style == ImageStyle::pixelArt ? TextureFilter::Sharp : TextureFilter::Smooth);
+}
+
 void CanvasImageLoader::saveImg(std::shared_ptr<ImageInternal> img, std::string filename)
 {
     if (!img || !img->getPixels()) {

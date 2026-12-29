@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <list>
 #include <numbers>
+#include <stdexcept>
 
 #include "polypartition.h"
 
@@ -61,6 +63,25 @@ bool isConvex(std::span<const Vec2d> points)
     return turnsLeft != turnsRight && numFlips <= 2;
 }
 
+class RendererEffect : public EffectInternal
+{
+    std::weak_ptr<CanvasBackend> weakBackend;
+    CanvasEffect                 effect;
+public:
+    RendererEffect(CanvasBackend& backend, const CanvasEffect& effect) : weakBackend{backend.weak()}, effect{effect} {}
+    ~RendererEffect() override
+    {
+        if (auto backend = weakBackend.lock()) {
+            backend->destroyEffect(effect.id);
+        }
+    }
+    RendererEffect(const RendererEffect&) = delete;
+    RendererEffect& operator=(const RendererEffect&) = delete;
+
+    uint32_t effectIndex() const override { return effect.id; }
+    int      numImages() const override { return effect.numImages; }
+};
+
 std::vector<Vec2d> shifted(std::span<const Vec2d> points)
 {
     std::vector<Vec2d> result(points.begin(), points.end());
@@ -103,6 +124,7 @@ void CanvasRenderer::beginFrame(int width, int height)
     frame.vertices.clear();
     frame.ellipses.clear();
     frame.draws.clear();
+    frame.effectNumbers.clear();
     forgetUnusedTextures();
     frame.vertices3d.clear();
     frame.bones.clear();
@@ -124,6 +146,7 @@ void CanvasRenderer::beginFrame(int width, int height)
     instancesAreSorted = true;
     firstOpenDraw3d = 0;
     imagesInUse.clear();
+    effectsInUse.clear();
     meshesInUse.clear();
     clipStack.clear();
     resetClip();
@@ -140,6 +163,7 @@ void CanvasRenderer::endFrame()
     insertSkies();
     backend.draw(frame);
     imagesInUse.clear();
+    effectsInUse.clear();
     meshesInUse.clear();
 }
 
@@ -151,7 +175,7 @@ bool CanvasRenderer::startTriangles()
         return false;
     }
     bool follows3d = !frame.draws3d.empty() && frame.draws3d.back().draws2dBefore == frame.draws.size();
-    if (frame.draws.empty() || follows3d || frame.draws.back().clip != clip) {
+    if (frame.draws.empty() || follows3d || frame.draws.back().clip != clip || frame.draws.back().effect != NoEffect) {
         addDraw();
     }
     kind = makeKind(CanvasKind::Plain, 0);
@@ -585,6 +609,55 @@ void CanvasRenderer::imageC(Vec2d center, double angle, double w, double h, cons
 void CanvasRenderer::imageC(Vec2d center, double angle, double w, double h, const Image& img, Vec2d src, int srcw, int srch, double alpha)
 {
     drawImage(center, angle, w, h, img, src, srcw, srch, alpha);
+}
+
+// ------------------------------------------------------------------ effects
+
+std::shared_ptr<EffectInternal> CanvasRenderer::createEffect(const std::string& code, const std::string& name, EffectBlend blend)
+{
+    if (!hasEffects()) {
+        return Canvas2d::createEffect(code, name, blend); // says so
+    }
+    return std::make_shared<RendererEffect>(backend, backend.createEffect(code, name, blend));
+}
+
+void CanvasRenderer::drawEffect(Vec2d corner, double w, double h, const Effect& effect, const std::vector<Image>& images, const EffectNumbers& numbers)
+{
+    int numImages = effect.internal()->numImages();
+    if (static_cast<int>(images.size()) < numImages) {
+        throw std::runtime_error("This effect needs " + std::to_string(numImages) + " images, but got " + std::to_string(images.size()));
+    }
+    if (images.size() > MaxEffectImages) {
+        throw std::runtime_error("An effect can use at most " + std::to_string(MaxEffectImages) + " images");
+    }
+    if (numbers.bytes().size() > sizeof(CanvasEffectNumbers)) {
+        throw std::runtime_error("An effect can use at most " + std::to_string(MaxEffectNumbers) + " numbers");
+    }
+    bool isLoaded = std::ranges::all_of(images, [](const Image& image) { return image.img != nullptr; });
+    if (!isLoaded || !startTriangles()) {
+        return;
+    }
+
+    if (frame.draws.back().vertexCount > 0) {
+        addDraw();
+    }
+    auto& draw = frame.draws.back();
+    draw.effect = effect.internal()->effectIndex();
+    draw.effectNumbers = static_cast<uint32_t>(frame.effectNumbers.size());
+    draw.textures = {};
+    for (size_t i = 0; i < images.size(); i++) {
+        draw.textures[i] = images[i].textureIndex();
+        imagesInUse.push_back(images[i].img);
+    }
+    effectsInUse.push_back(effect.internal());
+
+    auto& values = frame.effectNumbers.emplace_back(); // all 0
+    if (!numbers.bytes().empty()) {
+        std::memcpy(values.data(), numbers.bytes().data(), numbers.bytes().size());
+    }
+
+    addQuad(makeVertex(corner, WHITE, {0, 0}), makeVertex(corner + Vec2d{w, 0}, WHITE, {1, 0}),
+            makeVertex(corner + Vec2d{w, h}, WHITE, {1, 1}), makeVertex(corner + Vec2d{0, h}, WHITE, {0, 1}));
 }
 
 // ------------------------------------------------------- clip and viewport

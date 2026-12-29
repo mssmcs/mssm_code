@@ -6,6 +6,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace mssm {
 
@@ -61,6 +62,8 @@ namespace mssm {
         virtual std::shared_ptr<ImageInternal> createImg(int width, int height, mssm::Color c, bool cachePixels) = 0;
         // Takes ownership of the pixels, which have to come from new[]
         virtual std::shared_ptr<ImageInternal> initImg(int width, int height, Color* pixels, bool cachePixels) = 0;
+        // Copies the pixels. A back end without this makes a sharp or smooth image, whatever the style.
+        virtual std::shared_ptr<ImageInternal> copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle style);
         virtual void saveImg(std::shared_ptr<ImageInternal> img, std::string filename) = 0;
 
         // For loading while the program keeps drawing. A back end without these can still load
@@ -98,6 +101,8 @@ namespace mssm {
         Image(ImageLoader& imageLoader, const std::string &filename, bool cachePixels = false, ImageStyle style = ImageStyle::smooth);
         Image(ImageLoader& imageLoader, const std::string &filename, ImageStyle style);
         Image(ImageLoader& imageLoader, int width, int height, mssm::Color c, bool cachePixels = false);
+        // From your own pixels, one row after the other
+        Image(ImageLoader& imageLoader, int width, int height, const std::vector<Color>& pixels, bool cachePixels = false, ImageStyle style = ImageStyle::smooth);
 
         // Loads the file while the program keeps drawing. See Loading.
         static Loading<Image> startLoading(ImageLoader& imageLoader, const std::string& filename, bool cachePixels = false, ImageStyle style = ImageStyle::smooth);

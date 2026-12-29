@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
@@ -125,4 +126,21 @@ TEST(CanvasLoaderTest, ImagesAndMeshesCanOutliveTheBackEnd)
     EXPECT_EQ(image->getPixel(1, 1), RED);
     mesh.reset();
     image.reset();
+}
+
+TEST_F(CanvasImageLoaderTest, MakesAnImageFromPixels)
+{
+    const std::vector<Color> pixels{RED, GREEN, BLUE, WHITE, BLACK, ORANGE};
+    Image smooth(loader, 3, 2, pixels, true);
+    EXPECT_EQ(textureAt(smooth, 1, 0), GREEN);
+    EXPECT_EQ(textureAt(smooth, 2, 1), ORANGE);
+    EXPECT_EQ(smooth.getPixel(0, 1), WHITE);
+    EXPECT_EQ(backend.textures.at(smooth.textureIndex()).filter, TextureFilter::Smooth);
+
+    Image sharp(loader, 3, 2, pixels, false, ImageStyle::pixelArt);
+    EXPECT_EQ(backend.textures.at(sharp.textureIndex()).filter, TextureFilter::Sharp);
+    EXPECT_EQ(sharp.pixels(), nullptr);
+
+    EXPECT_THROW(Image(loader, 2, 2, pixels), std::runtime_error);
+    EXPECT_THROW(Image(loader, -3, -2, pixels), std::runtime_error);
 }

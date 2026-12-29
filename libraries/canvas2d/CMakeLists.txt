@@ -1,5 +1,5 @@
 set(NAME "canvas2d")
-# DEPENDS_ON: array color vec fontinfo linmath image
+# DEPENDS_ON: array color vec fontinfo linmath image paths
 
 #include(${PROJECT_SOURCE_DIR}/cmake/StaticAnalyzers.cmake)
 
@@ -7,6 +7,8 @@ add_library(${NAME} STATIC
 canvas2d.h
 canvasExtent.h
 canvasExtent.cpp
+effect.h
+effect.cpp
 )
 
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} )
@@ -19,6 +21,7 @@ mssm_vec
 mssm_fontinfo
 mssm_linmath
 image_base
+mssm_paths
 )
 
 # file(GLOB_RECURSE GLSL_SOURCE_FILES "${PROJECT_SOURCE_DIR}/assets/vulkan/*.glsl")

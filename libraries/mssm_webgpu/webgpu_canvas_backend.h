@@ -41,6 +41,13 @@ private:
         bool            isInUse{false}; // whether this frame has drawn it
     };
 
+    struct EffectPipelines {
+        WebGpuShader   shader;
+        EffectBlend    blend;
+        WebGpuPipeline pipeline;          // both are made again when the number of samples changes
+        WebGpuPipeline pipelineWithDepth; // made when the first 3D frame needs it
+    };
+
     // A buffer that gets new contents every frame, and grows when they don't fit
     struct FrameBuffer {
         WebGpuBuffer buffer;
@@ -91,6 +98,13 @@ private:
     FrameBuffer      vertexBuffer;
     FrameBuffer      ellipseBuffer;
 
+    // These are made with the first effect
+    WebGpuBindLayout effectImagesLayout;  // effect group 0: the smooth sampler and the images
+    WebGpuBindLayout effectNumbersLayout; // effect group 1. Group 2 is frameLayout.
+    WebGpuPipelineLayout effectLayout;
+    WebGpuBindGroup  effectNumbersBindGroup;
+    FrameBuffer      effectNumbersBuffer;
+
     // These are made when the first 3D frame needs them
     WebGpuPipeline   pipeline2dWithDepth;
     WebGpuShader     shader3d;
@@ -135,6 +149,9 @@ private:
     TextureId nextTextureId{1};
     std::map<CanvasMaps, WebGpuBindGroup> mapsBindGroups; // made when they are first drawn
     std::map<CanvasTextures, BindGroup2d> bindGroups2d;   // the same, but only of the last frame
+    std::map<CanvasTextures, BindGroup2d> effectBindGroups; // also only of the last frame
+    std::map<EffectId, EffectPipelines> effects;
+    EffectId nextEffectId{1};
     std::map<MeshId, Mesh> meshes;
     MeshId nextMeshId{1};
     TextureId white{NoTexture}; // one white pixel, for drawing plain colors
@@ -162,8 +179,13 @@ private:
     WebGpuTexture createTarget(WGPUTextureFormat format);
     WebGpuPipeline createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, WGPUPipelineLayout layout,
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d,
-                                  bool isHalo = false);
+                                  EffectBlend blend = EffectBlend::over, bool isHalo = false);
     WebGpuPipeline createPipeline2d(bool hasDepth);
+    void prepareEffects();
+    WebGpuPipeline createEffectPipeline(const EffectPipelines& effect, bool hasDepth);
+    WGPUBindGroup effectBindGroupOf(const CanvasTextures& ids);
+    void uploadEffectNumbers(const CanvasFrame& frame);
+    void drawEffect(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, bool hasDepth);
     void prepare3d();
     void createPipelines3d(); // those that draw to the target, and those for casters
     void setSmoothEdges(bool smooth);
@@ -204,6 +226,9 @@ public:
     MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
     MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) override;
     void destroyMesh(MeshId mesh) override;
+    bool hasEffects() const override { return true; }
+    CanvasEffect createEffect(const std::string& code, const std::string& name, EffectBlend blend) override;
+    void destroyEffect(EffectId effect) override;
     void draw(const CanvasFrame& frame) override;
 };
 

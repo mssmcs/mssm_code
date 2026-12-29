@@ -1,5 +1,7 @@
 #include "image.h"
 
+#include <algorithm>
+
 using namespace std;
 using namespace mssm;
 
@@ -29,6 +31,14 @@ protected:
 };
 
 } // namespace
+
+std::shared_ptr<ImageInternal> ImageLoader::copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle /*style*/)
+{
+    size_t numPixels = static_cast<size_t>(width) * height;
+    Color* copy = new Color[numPixels]; // initImg deletes it
+    std::copy_n(pixels, numPixels, copy);
+    return initImg(width, height, copy, cachePixels);
+}
 
 Loading<Image> ImageLoader::startLoadingImg(const Image& image, std::string filename, bool cachePixels, ImageStyle style)
 {
@@ -61,6 +71,15 @@ Image::Image(ImageLoader& imageLoader, int width, int height, mssm::Color c, boo
     : imageLoader(imageLoader)
 {
     set(width, height, c, cachePixels);
+}
+
+Image::Image(ImageLoader& imageLoader, int width, int height, const std::vector<Color>& pixels, bool cachePixels, ImageStyle style)
+    : imageLoader(imageLoader)
+{
+    if (width <= 0 || height <= 0 || pixels.size() != static_cast<size_t>(width) * height) {
+        throw std::runtime_error("An image of " + to_string(width) + " x " + to_string(height) + " can't be made from " + to_string(pixels.size()) + " pixels");
+    }
+    img = imageLoader.copyImg(width, height, pixels.data(), cachePixels, style);
 }
 
 Loading<Image> Image::startLoading(ImageLoader& imageLoader, const std::string& filename, bool cachePixels, ImageStyle style)

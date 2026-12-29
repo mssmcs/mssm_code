@@ -1019,6 +1019,32 @@ TEST_F(CanvasBackendGlowTest, ShinesOnWhatIsBehindButNotOnLater2d)
     EXPECT_EQ(gray.b, 100);
 }
 
+TEST_F(CanvasBackendGlowTest, EffectsBeforeAndAfterItAreInOrder)
+{
+    if (!canvas->hasEffects()) {
+        GTEST_SKIP() << "This back end has no effects";
+    }
+    const std::string code = "@group(1) @binding(0) var<uniform> color: vec4f;\nfn effect(uv: vec2f) -> vec4f { return color; }";
+    Effect plain = Effect::fromText(*canvas, code);
+    Effect light = Effect::fromText(*canvas, code, EffectBlend::light);
+    for (bool smooth : {true, false}) {
+        canvas->setSmoothEdges(smooth);
+        const Color halo = frameWith([&] { drawLamp(); }).at(120 * 400 + 212);
+        frameWith([&] {
+            canvas->effect({0, 0}, 100, 60, plain, {}, {0.0f, 0.0f, 1.0f, 1.0f});
+            drawLamp();
+            canvas->effect({0, 0}, 10, 10, plain, {}, {0.0f, 1.0f, 0.0f, 1.0f});
+            canvas->effect({50, 0}, 50, 60, light, {}, {0.5f, 0.5f, 0.5f, 1.0f}); // half as bright
+        });
+        EXPECT_EQ(at(20, 20), GREEN) << smooth;
+        EXPECT_EQ(at(195, 120), LampColor) << smooth;
+        EXPECT_NEAR(at(205, 120).r, LampColor.r / 2, 1) << smooth;
+        EXPECT_NEAR(at(212, 120).r, halo.r / 2, 3) << smooth; // the halo is on the first effect and below the last
+        EXPECT_GT(at(212, 120).b, 60) << smooth;
+        EXPECT_NEAR(at(390, 230).b, 128, 3) << smooth;
+    }
+}
+
 TEST_F(CanvasBackendGlowTest, CopiesOfAMeshHaveTheirOwn)
 {
     frameWith([&] {
