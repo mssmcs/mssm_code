@@ -40,6 +40,7 @@ bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
     // Do this even if there is no frame to draw to, because the app draws either way
     canvas->setShadowMapSize(static_cast<int>(settings().shadows));
     canvas->setSmoothEdges(settings().smoothEdges);
+    canvas->setGlowAllowed(settings().glow);
     canvas->beginFrame(width(), height());
 
     // The size in pixels, which is larger than width() and height() on some high resolution screens

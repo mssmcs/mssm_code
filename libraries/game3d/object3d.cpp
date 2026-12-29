@@ -57,7 +57,7 @@ void Object3d::draw(Canvas3d& g) const
     matrix[3][1] = static_cast<float>(pos.y);
     matrix[3][2] = static_cast<float>(pos.z);
     auto bones = animator.matrices();
-    model.draw(g, matrix, {.tint = tint, .glows = glows, .roughness = roughness, .metal = metal, .bones = bones});
+    model.draw(g, matrix, {.tint = tint, .glows = glows, .glowAmount = glowAmount, .roughness = roughness, .metal = metal, .bones = bones});
 }
 
 void Object3d::play(const std::string& animation)

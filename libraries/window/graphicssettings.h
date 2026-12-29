@@ -31,6 +31,7 @@ struct GraphicsSettings
     // faster.
     ShadowQuality shadows{ShadowQuality::High}; // if the program has any. See setShadowDistance.
     bool smoothEdges{true};                     // text and ellipses always have them
+    bool glow{true};                            // the halos around what glows in 3D
 
     bool showFrameTimes{false}; // a bar that shows what takes how long. See drawTimeStats.
 

@@ -126,6 +126,14 @@ float zeroToOne(double value)
     return value > 0 ? static_cast<float>(std::min(value, 1.0)) : 0.0f;
 }
 
+// 1 for what isn't a number
+double zeroOrMore(double value)
+{
+    return std::isfinite(value) ? std::max(value, 0.0) : 1;
+}
+
+constexpr double MaxGlow = 100; // more doesn't look different
+
 bool isSame(const Vec3d& a, const Vec3d& b)
 {
     return a.x == b.x && a.y == b.y && a.z == b.z;
@@ -382,8 +390,23 @@ void CanvasRenderer::clearSky()
 
 void CanvasRenderer::setSkyLight(double amount)
 {
-    skyLight = std::isfinite(amount) ? std::max(amount, 0.0) : 1;
+    skyLight = zeroOrMore(amount);
     sharedSettingsChanged3d();
+}
+
+void CanvasRenderer::setGlow(double amount)
+{
+    glow = zeroOrMore(amount);
+}
+
+// The back ends draw halos with 8 bits per color, so the strongest one uses all of them
+void CanvasRenderer::scaleHalos()
+{
+    if (frame.glow > 0) {
+        for (auto& instance : frame.instances) {
+            instance.halo /= frame.glow;
+        }
+    }
 }
 
 void CanvasRenderer::showSky()
@@ -634,6 +657,9 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     mat4x4_dup(instance.model, model);
     instance.tint = look.tint;
     instance.glows = look.glows ? 1.0f : 0.0f;
+    if (look.glows && hasGlow) {
+        instance.halo = static_cast<float>(std::min(glow * zeroOrMore(look.glowAmount), MaxGlow));
+    }
     auto& maps = canvasMesh->getMaps();
     if (look.roughness || look.metal || maps.roughness || maps.metal) {
         instance.roughness = zeroToOne(look.roughness.value_or(maps.roughness ? 1 : 0.5));
@@ -676,6 +702,8 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
 
     instance.firstBone = static_cast<uint32_t>(frame.bones.size());
     frame.bones.insert(frame.bones.end(), look.bones.begin(), look.bones.end());
+    frame.draws3d[index].hasHalo |= instance.halo > 0;
+    frame.glow = std::max(frame.glow, instance.halo);
     addInstance(index, instance);
     if (!isOpaque) {
         firstOpenDraw3d = frame.draws3d.size();

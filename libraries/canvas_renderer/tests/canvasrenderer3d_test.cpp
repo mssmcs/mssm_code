@@ -235,6 +235,74 @@ TEST_F(CanvasRenderer3dTest, MeshLookIsForOneDraw)
     }
 }
 
+TEST_F(CanvasRenderer3dTest, TheStrongestHaloSetsTheGlow)
+{
+    mat4x4 model;
+    mat4x4_identity(model);
+    StaticMesh mesh{loader, triangle()};
+    auto drawFrame = [&](const std::vector<MeshLook>& looks) -> const CanvasFrame& {
+        canvas->beginFrame(200, 100);
+        for (auto& look : looks) {
+            canvas->drawMesh(mesh, model, look);
+        }
+        canvas->endFrame();
+        return backend.frame;
+    };
+    auto halos = [&](const std::vector<MeshLook>& looks) {
+        std::vector<float> halos;
+        for (auto& instance : drawFrame(looks).instances) {
+            halos.push_back(instance.halo);
+        }
+        return halos;
+    };
+
+    auto& plain = drawFrame({{}, {.glowAmount = 5}});
+    EXPECT_EQ(plain.glow, 0);
+    EXPECT_FALSE(plain.draws3d.at(0).hasHalo);
+
+    const std::vector<MeshLook> looks{{.glows = true}, {}, {.glows = true, .glowAmount = 4}, {.glows = true, .glowAmount = 0}};
+    EXPECT_EQ(halos(looks), (std::vector{0.25f, 0.0f, 1.0f, 0.0f}));
+    EXPECT_EQ(backend.frame.glow, 4);
+    ASSERT_EQ(backend.frame.draws3d.size(), 1u); // still all in one
+    EXPECT_TRUE(backend.frame.draws3d[0].hasHalo);
+
+    canvas->setGlow(0.5); // stays for the next frames
+    for (int i = 0; i < 2; i++) {
+        EXPECT_EQ(halos(looks), (std::vector{0.25f, 0.0f, 1.0f, 0.0f}));
+        EXPECT_EQ(backend.frame.glow, 2);
+    }
+    canvas->setGlowAllowed(false);
+    EXPECT_EQ(drawFrame(looks).glow, 0);
+    EXPECT_FALSE(backend.frame.draws3d[0].hasHalo);
+    canvas->setGlowAllowed(true);
+    for (double none : {0.0, -1.0}) {
+        canvas->setGlow(none);
+        EXPECT_EQ(drawFrame(looks).glow, 0) << none;
+        EXPECT_FALSE(backend.frame.draws3d[0].hasHalo) << none;
+    }
+}
+
+TEST_F(CanvasRenderer3dTest, GlowIsAlwaysANumber)
+{
+    mat4x4 model;
+    mat4x4_identity(model);
+    StaticMesh mesh{loader, triangle()};
+    auto glowOf = [&](double sceneGlow, double amount) {
+        canvas->beginFrame(200, 100);
+        canvas->setGlow(sceneGlow);
+        canvas->drawMesh(mesh, model, {.glows = true, .glowAmount = amount});
+        canvas->endFrame();
+        EXPECT_EQ(backend.frame.draws3d.at(0).hasHalo, backend.frame.glow > 0);
+        return backend.frame.glow;
+    };
+    EXPECT_EQ(glowOf(NAN, 1), 1);
+    EXPECT_EQ(glowOf(1, INFINITY), 1);
+    EXPECT_EQ(glowOf(1, -3), 0);
+    EXPECT_EQ(glowOf(1e300, 1e300), glowOf(1000, 1000));
+    EXPECT_LE(glowOf(1000, 1000), 1000);
+    EXPECT_EQ(glowOf(1e-300, 1e-300), 0);
+}
+
 TEST_F(CanvasRenderer3dTest, MeshKeepsItsTexture)
 {
     mat4x4 model;

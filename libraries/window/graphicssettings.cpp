@@ -17,6 +17,7 @@ void forEachSetting(SETTINGS& settings, USE use)
     use("uiSize", settings.uiSize);
     use("shadows", settings.shadows);
     use("smoothEdges", settings.smoothEdges);
+    use("glow", settings.glow);
     use("showFrameTimes", settings.showFrameTimes);
 }
 

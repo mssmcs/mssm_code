@@ -46,6 +46,7 @@ bool VulkCanvasWindow::beginDrawing(bool /*wasResized*/)
     // Do this even if there is no frame to draw to, because the app draws either way
     canvas->setShadowMapSize(static_cast<int>(settings().shadows));
     canvas->setSmoothEdges(settings().smoothEdges);
+    canvas->setGlowAllowed(settings().glow);
     canvas->beginFrame(width(), height());
 
     auto size = getExtent(); // in pixels, which can be more than width() and height()

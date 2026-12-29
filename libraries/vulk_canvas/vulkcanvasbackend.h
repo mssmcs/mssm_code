@@ -23,6 +23,8 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     struct ShadowMap;
     struct PictureSet;
     struct PictureSet2d;
+    struct HaloPasses;
+    struct Halos;
     struct Mesh;
     struct TextureUpload;
     struct MeshUpload;
@@ -37,6 +39,9 @@ class VulkCanvasBackend : public mssm::CanvasBackend
         VulkHandle<VkPipeline> pipeline2d;
         explicit Pass(VulkDevice& device) : renderPass{device}, pipeline2d{device} {}
     };
+
+    // A frame with halos is drawn in two parts, because they go on top of its 3D shapes
+    enum class FramePart { Whole, BeforeHalos, AfterHalos };
 
     // The program works on one frame while the GPU still draws the one before
     static constexpr size_t NumFlights = 2;
@@ -82,6 +87,8 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkPipelineLayout> blurLayout;
     VulkHandle<VkPipeline> blurPipeline;
 
+    std::unique_ptr<HaloPasses> haloPasses; // made when the first halo needs them
+
     std::unique_ptr<TextureSets> textureSets;
     std::unique_ptr<TextureSets> setsFor2d;
     std::unique_ptr<TextureSets> setsForMaps;
@@ -95,6 +102,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     // smooth edges, because then it draws to the target.
     std::shared_ptr<Image> samples;
     std::shared_ptr<Image> depth;
+    std::shared_ptr<Halos> halos; // null until the first one
 
     std::unordered_map<mssm::TextureId, std::shared_ptr<Texture>> textures;
     mssm::TextureId nextTextureId{1};
@@ -156,16 +164,20 @@ public:
 private:
     void createSampler(VulkHandle<VkSampler>& sampler, VkFilter filter, VkSamplerAddressMode outside, bool usesSmallerCopies = false);
     void createSetLayout(VulkHandle<VkDescriptorSetLayout>& layout, const std::vector<VkDescriptorSetLayoutBinding>& bindings);
-    void createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize);
+    void createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize, VkShaderStageFlags pushConstantsStage = VK_SHADER_STAGE_VERTEX_BIT);
     std::array<VkDescriptorSet, NumFlights> createFlightSets(VulkHandle<VkDescriptorPool>& pool, VkDescriptorSetLayout layout, const std::vector<VkDescriptorPoolSize>& sizes);
-    void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth);
+    void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth, FramePart part = FramePart::Whole);
     void createShadowPass();
     void createShadowSampler();
-    void createBlurPass();
+    void createCopyPass(VulkHandle<VkRenderPass>& renderPass, VkFormat format, bool keepsOld);
+    void createHaloShapesPass(VulkHandle<VkRenderPass>& renderPass);
     void createPipeline(VulkHandle<VkPipeline>& pipeline, const PipelineSettings& settings);
     void createPass(Pass& pass, bool hasDepth);
     void prepare3d();
+    PipelineSettings triangleSettings();
+    static PipelineSettings withBones(PipelineSettings settings);
     void createPipelines3d(); // those that draw to the target
+    void prepareHalos();
     void setSmoothEdges(bool smooth);
 
     template <typename TVertex>
@@ -182,9 +194,16 @@ private:
     void makeBlurredSkies(VkCommandBuffer commands, Texture& texture);
     void upload2d(Flight& flight, const mssm::CanvasFrame& frame);
     void upload3d(Flight& flight, const mssm::CanvasFrame& frame);
-    std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
+    std::shared_ptr<void> beginRenderPass(VkCommandBuffer commands, const mssm::CanvasFrame& frame, FramePart part);
+    void drawFrame(Flight& flight, const mssm::CanvasFrame& frame);
+    void drawFrameWithHalos(Flight& flight, const mssm::CanvasFrame& frame);
+    void makeHalos(Flight& flight, const mssm::CanvasFrame& frame);
+    void addHalos(VkCommandBuffer commands, const mssm::CanvasFrame& frame);
+    void fillTexture(VkCommandBuffer commands, VkRenderPass renderPass, VkFramebuffer framebuffer, const Image& image,
+                     VkPipeline pipeline, VkPipelineLayout layout, VkDescriptorSet from);
+    void setViewport(VkCommandBuffer commands);
     void drawShadowMap(Flight& flight, const mssm::CanvasFrame& frame);
-    void drawShapes(Drawing& drawing);
+    void drawShapes(Drawing& drawing, size_t numDraws2d);
     void draw2d(Drawing& drawing, const mssm::CanvasDraw& draw);
     void prepare2d(Drawing& drawing);
     void draw3d(Drawing& drawing, size_t index);
