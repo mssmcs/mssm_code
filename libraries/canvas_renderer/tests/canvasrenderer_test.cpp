@@ -216,7 +216,7 @@ TEST_F(CanvasRendererTest, EllipseHasTheRightArea)
     EXPECT_EQ(backend.at(6, 6), BLACK);
 }
 
-TEST_F(CanvasRendererTest, NeighboringEllipsesShareOneDrawInOrderWithOtherShapes)
+TEST_F(CanvasRendererTest, EllipsesShareADrawInOrderWithOtherShapes)
 {
     canvas->ellipse({10, 10}, 10, 6, RED, BLUE);
     canvas->ellipse({20, 10}, -8, -8, RED); // a negative size is the same as a positive one
@@ -228,14 +228,10 @@ TEST_F(CanvasRendererTest, NeighboringEllipsesShareOneDrawInOrderWithOtherShapes
     canvas->endFrame();
 
     auto& draws = backend.frame.draws;
-    ASSERT_EQ(draws.size(), 4u);
-    EXPECT_EQ(draws[0].ellipseCount, 2u);
-    EXPECT_EQ(draws[0].vertexCount, 0u);
-    EXPECT_EQ(draws[1].ellipseCount, 0u);
+    ASSERT_EQ(draws.size(), 2u); // the clip is different
+    EXPECT_EQ(draws[0].vertexCount, 24u);
     EXPECT_EQ(draws[1].vertexCount, 6u);
-    EXPECT_EQ(draws[2].firstEllipse, 2u);
-    EXPECT_EQ(draws[2].ellipseCount, 1u);
-    EXPECT_EQ(draws[3].ellipseCount, 1u);
+    EXPECT_EQ(backend.frame.ellipses.size(), 4u); // one of the five can't be seen
     auto& mirrored = backend.frame.ellipses.at(1);
     EXPECT_EQ(mirrored.radiusX, 4);
     EXPECT_EQ(mirrored.radiusY, 4);
@@ -394,7 +390,7 @@ TEST_F(CanvasRendererTest, DrawsTextInItsColor)
     canvas->text({5, 20}, 20, "Hi", RED);
     canvas->rect({0, 0}, 2, 2, TRANSPARENT, BLUE);
     canvas->endFrame();
-    EXPECT_EQ(backend.frame.draws.size(), 2u);
+    EXPECT_EQ(backend.frame.draws.size(), 1u);
     int numRed = 0;
     for (auto& c : backend.pixels) {
         numRed += c == RED;
@@ -467,6 +463,104 @@ TEST_F(CanvasRendererTest, KeepsImagesUntilTheFrameIsDrawn)
     canvas->endFrame();
     EXPECT_TRUE(internal.expired());
     backend.destroyTexture(id);
+}
+
+TEST_F(CanvasRendererTest, AllKindsOfShapesShareOneDraw)
+{
+    auto image = makeImage();
+    auto other = makeImage();
+    for (int i = 0; i < 3; i++) {
+        canvas->rect({0, 0}, 40, 30, TRANSPARENT, BLUE);
+        canvas->image({10, 10}, 8, 8, image);
+        canvas->ellipse({14, 14}, 4, 4, TRANSPARENT, WHITE);
+        canvas->text({20, 25}, 20, "Hi", RED);
+        canvas->image({14, 14}, other);
+        canvas->line({0, 14}, {13, 14}, GREEN);
+    }
+    canvas->endFrame();
+    ASSERT_EQ(backend.frame.draws.size(), 1u);
+    EXPECT_EQ(backend.frame.draws[0].vertexCount, backend.frame.vertices.size());
+    EXPECT_EQ(backend.frame.draws[0].textures[3], NoTexture);
+    EXPECT_EQ(backend.at(11, 11), RED);
+    EXPECT_EQ(backend.at(13, 13), WHITE);
+    EXPECT_EQ(backend.at(13, 14), GREEN);
+    EXPECT_EQ(backend.at(14, 14), RED);
+    EXPECT_EQ(backend.at(15, 14), GREEN);
+    EXPECT_EQ(backend.at(1, 1), BLUE);
+    backend.destroyTexture(image.textureIndex());
+    backend.destroyTexture(other.textureIndex());
+}
+
+TEST_F(CanvasRendererTest, StartsANewDrawWhenItsTexturesAreFull)
+{
+    std::vector<Image> images;
+    for (int i = 0; i < 20; i++) {
+        images.push_back(makeImage());
+    }
+    auto drawAll = [&] {
+        for (int i = 0; i < 40; i++) {
+            canvas->image({i, i % 7}, 1, 1, images[i % 20], {i % 2, i / 2 % 2}, 1, 1);
+        }
+        canvas->endFrame();
+        const Color colors[] = {RED, GREEN, BLUE, WHITE};
+        for (int i = 0; i < 40; i++) {
+            EXPECT_EQ(backend.at(i, i % 7), colors[i % 4]) << i;
+        }
+        return backend.frame.draws;
+    };
+    auto first = drawAll();
+    ASSERT_EQ(first.size(), 3u); // images 0 to 15, 16 to 11 and 12 to 19
+    EXPECT_EQ(first[0].vertexCount, 16u * 6);
+    EXPECT_EQ(first[1].firstVertex, 16u * 6);
+
+    // The same textures again, so the back end doesn't have to make new groups of them
+    canvas->beginFrame(40, 30);
+    auto second = drawAll();
+    ASSERT_EQ(second.size(), 3u);
+    for (int i = 0; i < 3; i++) {
+        EXPECT_EQ(first[i].textures, second[i].textures);
+    }
+    for (auto& image : images) {
+        backend.destroyTexture(image.textureIndex());
+    }
+}
+
+TEST_F(CanvasRendererTest, KeepsTexturesInTheSamePlaceInAnyOrder)
+{
+    std::vector<Image> images;
+    for (int i = 0; i < 16; i++) {
+        images.push_back(makeImage());
+        canvas->image({i, 0}, images.back());
+    }
+    canvas->pushClip(0, 0, 10, 10, false);
+    canvas->image({0, 0}, images[5]); // another draw, which could have only this texture
+    canvas->endFrame();
+    ASSERT_EQ(backend.frame.draws.size(), 2u);
+    auto textures = backend.frame.draws[0].textures;
+    EXPECT_EQ(backend.frame.draws[1].textures, textures);
+
+    canvas->beginFrame(40, 30);
+    for (int i = 15; i >= 0; i--) {
+        canvas->image({i, 0}, images[i]);
+    }
+    canvas->endFrame();
+    ASSERT_EQ(backend.frame.draws.size(), 1u);
+    EXPECT_EQ(backend.frame.draws[0].textures, textures);
+
+    // The place of an image that isn't drawn any more is free one frame later
+    backend.destroyTexture(images[0].textureIndex());
+    images[0] = makeImage();
+    for (int frame = 0; frame < 2; frame++) {
+        canvas->beginFrame(40, 30);
+        for (int i = frame == 0 ? 1 : 0; i < 16; i++) {
+            canvas->image({i, 0}, images[i]);
+        }
+        canvas->endFrame();
+        EXPECT_EQ(backend.frame.draws.size(), 1u);
+    }
+    for (auto& image : images) {
+        backend.destroyTexture(image.textureIndex());
+    }
 }
 
 TEST_F(CanvasRendererTest, BackgroundStaysBetweenFrames)

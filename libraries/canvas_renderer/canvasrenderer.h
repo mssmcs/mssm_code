@@ -36,6 +36,14 @@ private:
     TextureId      fontAtlas{NoTexture};
     TextRenderer   textRenderer;
 
+    // The textures of the last 2D draw. The next one starts with the same, also in the next frame, so
+    // the back end can use what it made for them again.
+    CanvasTextures textures{};
+    uint32_t       numTextures{0};
+    uint32_t       texturesInUse{0};         // a bit for each that this frame has drawn
+    bool           hasOtherTextures{false};  // whether this frame needed more than fit in one draw
+    uint32_t       kind{0};                  // of the vertices that are added now
+
     CanvasRect              clip;      // the one in use now
     std::vector<CanvasRect> clipStack;
     CanvasRect              viewport;
@@ -98,11 +106,13 @@ private:
 
     CanvasRect fullCanvas() const { return {0, 0, frame.width, frame.height}; }
 
-    // Joins the last draw if it can. Returns false if everything is clipped, so there is nothing to add.
-    bool startDraw(TextureId texture, bool isEllipses);
-
-    // Call startTriangles, then addVertex three times per triangle. It returns the same as startDraw.
-    bool startTriangles(TextureId texture);
+    // Call this, then addVertex three times per triangle. It joins the last draw if it can. Returns
+    // false if everything is clipped, so there is nothing to add.
+    bool startTriangles();
+    bool startTriangles(CanvasKind newKind, TextureId texture);
+    void addDraw();
+    uint32_t placeOf(TextureId texture); // in the last draw's textures. Starts a new draw if they are full.
+    void forgetUnusedTextures();
     CanvasVertex makeVertex(Vec2d pos, Color c, Vec2d uv = {0, 0}) const;
     void addVertex(Vec2d pos, Color c, Vec2d uv = {0, 0});
     void addQuad(const CanvasVertex& a, const CanvasVertex& b, const CanvasVertex& c, const CanvasVertex& d);

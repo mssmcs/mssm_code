@@ -81,7 +81,7 @@ CanvasRenderer::CanvasRenderer(CanvasBackend& backend)
                                           atlas + y * TextRenderer::AtlasSize + x, TextRenderer::AtlasSize);
           },
           [this](const float* positions, const float* texCoords, int numVertices, Color color) {
-              if (startTriangles(fontAtlas)) {
+              if (startTriangles(CanvasKind::Text, fontAtlas)) {
                   for (int i = 0; i < numVertices * 2; i += 2) {
                       addVertex(Vec2d{positions[i], positions[i + 1]}, color, Vec2d{texCoords[i], texCoords[i + 1]});
                   }
@@ -103,6 +103,7 @@ void CanvasRenderer::beginFrame(int width, int height)
     frame.vertices.clear();
     frame.ellipses.clear();
     frame.draws.clear();
+    forgetUnusedTextures();
     frame.vertices3d.clear();
     frame.bones.clear();
     frame.instances.clear();
@@ -142,23 +143,71 @@ void CanvasRenderer::endFrame()
 
 // ---------------------------------------------------------------- triangles
 
-bool CanvasRenderer::startTriangles(TextureId texture)
-{
-    return startDraw(texture, false);
-}
-
-bool CanvasRenderer::startDraw(TextureId texture, bool isEllipses)
+bool CanvasRenderer::startTriangles()
 {
     if (clip.width <= 0 || clip.height <= 0) {
         return false;
     }
     bool follows3d = !frame.draws3d.empty() && frame.draws3d.back().draws2dBefore == frame.draws.size();
-    if (frame.draws.empty() || follows3d || frame.draws.back().texture != texture || frame.draws.back().clip != clip
-        || (frame.draws.back().ellipseCount > 0) != isEllipses) {
-        frame.draws.push_back({texture, clip, static_cast<uint32_t>(frame.vertices.size()), 0,
-                               static_cast<uint32_t>(frame.ellipses.size()), 0});
+    if (frame.draws.empty() || follows3d || frame.draws.back().clip != clip) {
+        addDraw();
     }
+    kind = makeKind(CanvasKind::Plain, 0);
     return true;
+}
+
+bool CanvasRenderer::startTriangles(CanvasKind newKind, TextureId texture)
+{
+    if (!startTriangles()) {
+        return false;
+    }
+    kind = makeKind(newKind, placeOf(texture));
+    return true;
+}
+
+void CanvasRenderer::addDraw()
+{
+    auto& draw = frame.draws.emplace_back();
+    draw.textures = textures;
+    draw.clip = clip;
+    draw.firstVertex = static_cast<uint32_t>(frame.vertices.size());
+}
+
+uint32_t CanvasRenderer::placeOf(TextureId texture)
+{
+    auto place = static_cast<uint32_t>(std::find(textures.begin(), textures.begin() + numTextures, texture) - textures.begin());
+    if (place == numTextures) {
+        if (numTextures == MaxCanvasTextures) {
+            hasOtherTextures = true;
+            textures = {};
+            numTextures = 0;
+            place = 0;
+            addDraw();
+        }
+        textures[place] = texture;
+        frame.draws.back().textures[place] = texture;
+        numTextures++;
+    }
+    texturesInUse |= 1u << place;
+    return place;
+}
+
+// So those of images that are gone don't take up places. If one frame needs more than fit, it's best
+// to start each frame with none, because then its draws have the same textures as in the last frame.
+void CanvasRenderer::forgetUnusedTextures()
+{
+    uint32_t numUsed = 0;
+    if (!hasOtherTextures) {
+        for (uint32_t place = 0; place < numTextures; place++) {
+            if ((texturesInUse >> place & 1) != 0) {
+                textures[numUsed++] = textures[place];
+            }
+        }
+    }
+    std::fill(textures.begin() + numUsed, textures.end(), NoTexture);
+    numTextures = numUsed;
+    texturesInUse = 0;
+    hasOtherTextures = false;
 }
 
 CanvasVertex CanvasRenderer::makeVertex(Vec2d pos, Color c, Vec2d uv) const
@@ -168,7 +217,7 @@ CanvasVertex CanvasRenderer::makeVertex(Vec2d pos, Color c, Vec2d uv) const
         pos.y = viewport.y + pos.y * viewport.height / frame.height;
     }
     return {static_cast<float>(pos.x), static_cast<float>(pos.y),
-            static_cast<float>(uv.x), static_cast<float>(uv.y), c};
+            static_cast<float>(uv.x), static_cast<float>(uv.y), c, kind};
 }
 
 void CanvasRenderer::addVertex(Vec2d pos, Color c, Vec2d uv)
@@ -195,7 +244,7 @@ void CanvasRenderer::fillPolygon(std::span<const Vec2d> points, Color c)
         return;
     }
     auto corners = withoutRepeats(points, true);
-    if (corners.size() < 3 || !startTriangles(NoTexture)) {
+    if (corners.size() < 3 || !startTriangles()) {
         return;
     }
 
@@ -243,7 +292,7 @@ void CanvasRenderer::strokePath(std::span<const Vec2d> points, bool closed, Colo
         return;
     }
     auto path = withoutRepeats(points, closed);
-    if (path.empty() || !startTriangles(NoTexture)) {
+    if (path.empty() || !startTriangles()) {
         return;
     }
     if (path.size() == 2) {
@@ -321,7 +370,7 @@ void CanvasRenderer::line(Vec2d p1, Vec2d p2, Color c)
     if (start.x == end.x && start.y == end.y) {
         strokePath({&start, 1}, false, c);
     }
-    else if (c.a > 0 && startTriangles(NoTexture)) {
+    else if (c.a > 0 && startTriangles()) {
         strokeLine(start, end, c); // doesn't need any memory of its own, unlike a path
     }
 }
@@ -332,10 +381,14 @@ void CanvasRenderer::ellipse(Vec2d center, double w, double h, Color c, Color f)
     // ones, and the viewport would have to squeeze their border too.
     bool isTiny = std::abs(w) < 2 || std::abs(h) < 2;
     if (!isTiny && viewport == fullCanvas()) {
-        if ((c.a > 0 || f.a > 0) && startDraw(NoTexture, true)) {
-            frame.ellipses.push_back({static_cast<float>(center.x), static_cast<float>(center.y),
-                                      static_cast<float>(std::abs(w) / 2), static_cast<float>(std::abs(h) / 2), c, f});
-            frame.draws.back().ellipseCount++;
+        if ((c.a > 0 || f.a > 0) && startTriangles()) {
+            // Two triangles around it. Half of the border is outside of the edge, and the edge is blended.
+            double right = std::abs(w) / 2 + 1.5;
+            double down = std::abs(h) / 2 + 1.5;
+            kind = makeKind(CanvasKind::Ellipse, static_cast<uint32_t>(frame.ellipses.size()));
+            frame.ellipses.push_back({static_cast<float>(std::abs(w) / 2), static_cast<float>(std::abs(h) / 2), f});
+            auto corner = [&](double x, double y) { return makeVertex({center.x + x, center.y + y}, c, {x, y}); };
+            addQuad(corner(-right, -down), corner(right, -down), corner(right, down), corner(-right, down));
         }
         return;
     }
@@ -379,7 +432,7 @@ void CanvasRenderer::rect(Vec2d corner, double w, double h, Color c, Color f)
         }
     };
 
-    if ((c.a == 0 && f.a == 0) || !startTriangles(NoTexture)) {
+    if ((c.a == 0 && f.a == 0) || !startTriangles()) {
         return;
     }
     if (f.a > 0) {
@@ -468,7 +521,7 @@ std::vector<double> CanvasRenderer::getCharacterXOffsets(const FontInfo& sizeAnd
 void CanvasRenderer::drawImage(Vec2d center, double angle, double w, double h, const Image& img,
                                Vec2d src, double srcw, double srch, double alpha)
 {
-    if (!img.img || !startTriangles(img.textureIndex())) {
+    if (!img.img || !startTriangles(CanvasKind::Picture, img.textureIndex())) {
         return;
     }
     if (imagesInUse.empty() || imagesInUse.back() != img.img) {

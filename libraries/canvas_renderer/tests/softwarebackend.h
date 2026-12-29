@@ -82,12 +82,17 @@ public:
         frame = newFrame;
         pixels.assign(frame.width * frame.height, frame.background);
         for (auto& draw : frame.draws) {
-            const Texture* texture = draw.texture == mssm::NoTexture ? nullptr : &textures.at(draw.texture);
             for (uint32_t i = 0; i < draw.vertexCount; i += 3) {
-                drawTriangle(&frame.vertices[draw.firstVertex + i], draw.clip, texture);
-            }
-            for (uint32_t i = 0; i < draw.ellipseCount; i++) {
-                drawEllipse(frame.ellipses[draw.firstEllipse + i], draw.clip);
+                const auto* triangle = &frame.vertices[draw.firstVertex + i];
+                const auto kind = static_cast<mssm::CanvasKind>(triangle->kind % 4);
+                const uint32_t index = triangle->kind / 4;
+                if (kind == mssm::CanvasKind::Ellipse) {
+                    drawEllipse(triangle, frame.ellipses.at(index), draw.clip);
+                    i += 3; // it has two triangles
+                }
+                else {
+                    drawTriangle(triangle, draw.clip, kind == mssm::CanvasKind::Plain ? nullptr : &textures.at(draw.textures.at(index)));
+                }
             }
         }
     }
@@ -139,18 +144,21 @@ private:
         }
     }
 
-    void drawEllipse(const mssm::CanvasEllipse& e, const mssm::CanvasRect& clip)
+    // v: the first triangle around it, which has two opposite corners in its first and last place
+    void drawEllipse(const mssm::CanvasVertex* v, const mssm::CanvasEllipse& e, const mssm::CanvasRect& clip)
     {
+        const double centerX = (double{v[0].x} + v[2].x) / 2;
+        const double centerY = (double{v[0].y} + v[2].y) / 2;
         for (int y = clip.y; y < clip.y + clip.height; y++) {
             for (int x = clip.x; x < clip.x + clip.width; x++) {
                 auto isInside = [&](double extra) {
-                    return std::hypot((x + 0.5 - e.x) / (e.radiusX + extra), (y + 0.5 - e.y) / (e.radiusY + extra)) < 1;
+                    return std::hypot((x + 0.5 - centerX) / (e.radiusX + extra), (y + 0.5 - centerY) / (e.radiusY + extra)) < 1;
                 };
                 if (isInside(0)) {
                     blend(pixels[y * frame.width + x], e.fill);
                 }
                 if (isInside(0.5) && !isInside(-0.5)) {
-                    blend(pixels[y * frame.width + x], e.border);
+                    blend(pixels[y * frame.width + x], v->color);
                 }
             }
         }
