@@ -33,7 +33,7 @@ layout(location = 5) in vec4 weights;
 // The same as CanvasInstance in canvasbackend.h
 layout(location = 6) in mat4 instanceModel;
 layout(location = 10) in vec4 tint;
-layout(location = 11) in float instanceGlows; // 1 if light does not change the color
+layout(location = 11) in vec2 instanceGlows; // glows and halo
 layout(location = 13) in vec2 instanceMaterial; // roughness and metal
 layout(location = 12) in uint firstBone;
 
@@ -41,8 +41,10 @@ layout(location = 0) out vec3 worldPosition;
 layout(location = 1) out vec3 worldNormal;
 layout(location = 2) out vec2 fragUv;
 layout(location = 3) out vec4 fragColor;
-layout(location = 4) flat out float glows;
+layout(location = 4) flat out vec2 glows;
 layout(location = 5) flat out vec2 material;
+
+invariant gl_Position; // halos are drawn at the same depth again
 
 // Returns zero for a vector with no direction, instead of dividing by zero
 vec3 direction(vec3 v) {

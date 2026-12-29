@@ -84,7 +84,19 @@ TEST_F(Object3dTest, CanGlow)
     object.draw(*canvas);
     auto& draw = finish().at(0);
     EXPECT_EQ(instance(draw).glows, 1);
+    EXPECT_EQ(instance(draw).halo, 1);
     EXPECT_EQ(instance(draw).tint, WHITE);
+}
+
+TEST_F(Object3dTest, CanGlowWithoutAHalo)
+{
+    Object3d object(Model::sphere(loader, 1));
+    object.glows = true;
+    object.glowAmount = 0;
+    object.draw(*canvas);
+    auto& draw = finish().at(0);
+    EXPECT_EQ(instance(draw).glows, 1);
+    EXPECT_EQ(instance(draw).halo, 0);
 }
 
 TEST_F(Object3dTest, MovesByItsVelocity)

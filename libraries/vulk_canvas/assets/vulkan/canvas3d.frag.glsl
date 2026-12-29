@@ -48,7 +48,7 @@ layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 fragUv;
 layout(location = 3) in vec4 fragColor;
-layout(location = 4) flat in float glows; // 1 if light does not change the color
+layout(location = 4) flat in vec2 glows; // 1 if light does not change the color, and how strong the halo is
 layout(location = 5) flat in vec2 material; // roughness and metal, as in CanvasInstance
 
 layout(location = 0) out vec4 outColor;
@@ -271,7 +271,7 @@ void main() {
         outColor = vec4(sharpSky(toward, change), 1.0);
         return;
     }
-    if (glows != 0.0) {
+    if (glows.x != 0.0) {
         outColor = color;
         return;
     }

@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <tuple>
 
 using namespace mssm;
 namespace fs = std::filesystem;
@@ -762,22 +763,24 @@ TEST_F(SettingsPanelTest, ShowsWhatWorksInTheProgram)
         frame(panel);
         bool smoothChanged = false;
         bool shadowsChanged = false;
+        bool glowChanged = false;
         for (int y = 20; y < lastY; y += 8) {
             for (int x = 40; x < windowWidth - 15; x += 25) {
                 click(panel, {double(x), double(y)});
                 window.settings().uiSize = 1; // so the rows stay where they are
                 smoothChanged |= !window.settings().smoothEdges;
                 shadowsChanged |= window.settings().shadows != ShadowQuality::High;
+                glowChanged |= !window.settings().glow;
             }
         }
         fs::remove(file);
-        return std::pair{smoothChanged, shadowsChanged};
+        return std::tuple{smoothChanged, shadowsChanged, glowChanged};
     };
     TestGraphics3d g3d(window, *canvas);
-    EXPECT_EQ(clickEverywhere(*g, 155), (std::pair{false, false}));
+    EXPECT_EQ(clickEverywhere(*g, 155), (std::tuple{false, false, false}));
     window.hasQuality = true;
-    EXPECT_EQ(clickEverywhere(*g, 222), (std::pair{true, false}));
-    EXPECT_EQ(clickEverywhere(g3d, 262), (std::pair{true, true}));
+    EXPECT_EQ(clickEverywhere(*g, 222), (std::tuple{true, false, false}));
+    EXPECT_EQ(clickEverywhere(g3d, 290), (std::tuple{true, true, true}));
 }
 
 TEST_F(WidgetsTest, UiSizeSettingChangesEveryPanel)

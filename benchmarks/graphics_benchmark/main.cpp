@@ -276,6 +276,15 @@ int main(int argc, char** argv)
         }
     };
 
+    auto drawGlowingBoxes = [&] {
+        const Color colors[] = {RED, GREEN, BLUE, ORANGE};
+        for (int i = 0; i < 20; i++) {
+            mat4x4 matrix;
+            mat4x4_translate(matrix, i * 37 % 60 - 30.0f, i * 53 % 40 - 20.0f, 6);
+            g.drawMesh(bigBox, matrix, {.tint = colors[i % 4], .glows = true});
+        }
+    };
+
     vector<Scene> scenes{
         {"nothing", [] {}},
         {"10,000 images, 1 picture", [&] { for (int i = 0; i < 10000; i++) { g.image(place(i), images[0]); } }},
@@ -295,6 +304,7 @@ int main(int argc, char** argv)
         {"1,000 detailed balls all around", drawBalls},
         {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
         {"a wall", [&] { drawWall(); }},
+        {"a wall and 20 glowing boxes", [&] { drawWall(); drawGlowingBoxes(); }},
         {"a wall of metal", [&] { drawWall({.roughness = 0.5, .metal = 1}); }},
         {"a sky", [&] { withSky({}, false); }},
         {"a wall in the light of a sky", [&] { withSky({}, true); }},
@@ -339,7 +349,7 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 46 + 18.5 * i;
+                double y = 36 + 18 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;

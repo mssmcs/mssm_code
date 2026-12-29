@@ -122,6 +122,7 @@ struct CanvasInstance {
 
     Color    tint{WHITE};  // the color is multiplied by this
     float    glows{0};     // 1 if light doesn't change the color, otherwise 0
+    float    halo{0};      // from 0 for none to 1 for the strongest in the frame. See CanvasFrame::glow.
     uint32_t firstBone{0}; // of a mesh with bones: index into CanvasFrame::bones
 
     // From 0 to 1. A negative roughness means that it has no material.
@@ -152,6 +153,30 @@ constexpr int NumBlurredSkies = 7;
 constexpr int BlurredSkyWidth = 256; // of each copy
 constexpr int BlurredSkyHeight = 128;
 
+// How a back end draws the halos around what glows, if CanvasFrame::glow isn't 0:
+//
+// 1. It draws the frame up to the last 3D shape.
+// 2. It draws the shapes with a halo again, in their own picture that starts out empty. The depths
+//    from the first step hide what is behind something else.
+// 3. It makes smaller and smaller copies of that picture. Each is half as wide and high as the one
+//    before, and there are numHaloSizes of them. From the smallest to the largest, each is then
+//    added to the next larger one. That makes the halos wide, and brightest near their shape.
+// 4. It adds the largest copy to the frame, except where the shapes themselves are.
+// 5. It draws the rest of the frame, which is all 2D.
+//
+// The smallest copy is always about as small, so halos look the same in windows of every size.
+inline uint32_t numHaloSizes(uint32_t height)
+{
+    uint32_t count = 1;
+    while (height >> (count + 1) >= 10) {
+        count++;
+    }
+    return count;
+}
+
+// What the added up copies are multiplied by. 6 of them are normal, in a window that is 800 high.
+inline float haloStrength(float glow, uint32_t numSizes) { return glow * 6.0f / static_cast<float>(numSizes); }
+
 // Copies of one mesh, or a run of triangles or lines in 3D. The front of a triangle is the side that
 // shows its corners counterclockwise, and only the front is drawn.
 struct CanvasDraw3d {
@@ -166,6 +191,7 @@ struct CanvasDraw3d {
     CanvasMaps maps;
     CanvasRect clip;               // always inside the canvas, and never empty
     bool       hasShadows{false};  // whether CanvasFrame::shadows fall on it
+    bool       hasHalo{false};     // whether any of its copies has one
 
     // The picture of everything around the scene. See Canvas3d::setSky.
     TextureId  sky{NoTexture};
@@ -264,6 +290,12 @@ struct CanvasFrame {
     std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
     std::vector<CanvasLight>  lights;  // these shine on all of draws3d, except for lines
     CanvasShadows shadows;
+
+    // How strong the strongest halo is: 1 is normal. If it's 0, no shape has one. See numHaloSizes.
+    float glow{0};
+
+    // How many of draws come before the last 3D shape
+    size_t numDrawsUnder3d() const { return draws3d.empty() ? 0 : draws3d.back().draws2dBefore; }
 
     // Whether the edges of triangles are smooth. This rarely changes, so it can take a moment then.
     bool smoothEdges{true};

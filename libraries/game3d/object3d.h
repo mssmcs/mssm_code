@@ -25,6 +25,7 @@ public:
     Color    tint{WHITE};  // the model's colors are multiplied by this
     double   hitScale{1};  // less than 1 makes box and sphere smaller, but then it sinks into the ground a bit
     bool     glows{false}; // true shows its full color without any light, for a lamp or the sun
+    double   glowAmount{1}; // how strong the halo around it is if it glows. 0 is none.
 
     // What it's made of. Without either of them, it's as its file says, or a bit glossy.
     std::optional<double> roughness; // from 0 for a mirror to 1 for something dull. Polished wood is about 0.3.

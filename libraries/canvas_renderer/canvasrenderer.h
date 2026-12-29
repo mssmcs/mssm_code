@@ -84,6 +84,9 @@ private:
     double                         skyLight{1};
     std::vector<CanvasDraw3d>      skyDraws; // go before everything else. They don't have an instance yet.
 
+    double glow{1};        // of the program
+    bool   hasGlow{true};  // whether the player wants it
+
     // For lights with six views. The first two are only kept to use their memory again.
     std::vector<CanvasCaster>   sortedCasters;
     std::vector<uint8_t>        viewsOfInstances;
@@ -144,6 +147,7 @@ private:
     bool startShadows();        // for the current camera and light. Returns false if there can't be any.
     void setLightViews(const Vec3d& center, double radius); // to see a ball
     void collectCasters();      // at the end of the frame
+    void scaleHalos();          // at the end of the frame
     void showSky();             // if this part of the window doesn't have one yet
     void insertSkies();         // at the end of the frame
     void sortCastersByView();
@@ -172,6 +176,7 @@ public:
     // shadows, even if the program turns them on. The size must be even.
     void setShadowMapSize(int size);
     void setSmoothEdges(bool smooth) { frame.smoothEdges = smooth; } // of everything but text and ellipses
+    void setGlowAllowed(bool allowed) { hasGlow = allowed; } // without it, nothing has a halo
 
     // Canvas2d interface
     bool isDrawable() override { return frame.width > 0 && frame.height > 0; }
@@ -240,6 +245,7 @@ public:
     void setSky(const Image& panorama, double turnLeft = 0) override;
     void clearSky() override;
     void setSkyLight(double amount) override;
+    void setGlow(double amount) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
     // if the mesh and its shadow are completely out of view, unless it has bones.

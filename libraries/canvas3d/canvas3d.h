@@ -55,6 +55,7 @@ public:
 struct MeshLook {
     Color tint{WHITE};  // the mesh's colors are multiplied by this
     bool  glows{false}; // true shows its full color without any light, for a lamp or the sun
+    double glowAmount{1}; // how strong the halo around it is if it glows. 0 is none. See setGlow.
 
     // Its material. With neither of them, it's a bit glossy, and its shine has its own color.
     // If the mesh has a picture for one of them, the number is multiplied by the picture, and is 1
@@ -114,6 +115,14 @@ public:
     // How much light the sky gives, besides the light of setLightParams. 1 is normal. The sky's light
     // also comes through walls, so 0 is better inside of a building. It stays until it's set again.
     virtual void setSkyLight(double amount) = 0;
+
+    // How strong the halos are around everything that glows and is drawn after this. 1 is normal, and
+    // 0 turns them off. It stays until it's set again.
+    //
+    // A halo has the color of what it's around, and dark colors have much weaker ones. It's only a
+    // look, so to light up other things, add a light too. It goes on top of the 3D shapes and of 2D
+    // shapes before the last of them. What is drawn in 2D after that, such as text, stays clear.
+    virtual void setGlow(double amount) = 0;
 
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
@@ -203,6 +212,7 @@ public:
     void setSky(const Image& panorama, double turnLeft = 0) override { canvas->setSky(panorama, turnLeft); }
     void clearSky() override { canvas->clearSky(); }
     void setSkyLight(double amount) override { canvas->setSkyLight(amount); }
+    void setGlow(double amount) override { canvas->setGlow(amount); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
 

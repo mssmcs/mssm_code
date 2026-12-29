@@ -4,6 +4,7 @@
 #include <concepts>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -20,6 +21,8 @@ namespace {
 constexpr VkDeviceSize MaxKeptUploadSize = 16 * 1024 * 1024;
 
 constexpr VkFormat DepthFormat = VK_FORMAT_D32_SFLOAT;
+constexpr VkFormat HaloShapesFormat = VK_FORMAT_R8G8B8A8_UNORM;
+constexpr VkFormat HaloFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // halos fade out over many pixels
 
 constexpr VkImageSubresourceRange WholeImage{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
 
@@ -271,6 +274,71 @@ struct VulkCanvasBackend::BlurredSky {
     }
 };
 
+// They are made for numSamples, like those for the target
+struct VulkCanvasBackend::HaloPasses {
+    VulkHandle<VkRenderPass> beforeHalos; // see FramePart
+    VulkHandle<VkRenderPass> afterHalos;
+    VulkHandle<VkRenderPass> shapesPass;
+    VulkHandle<VkRenderPass> shrinkPass;
+    VulkHandle<VkRenderPass> growPass;
+    VulkHandle<VkPipelineLayout> copyLayout;
+    VulkHandle<VkPipelineLayout> addLayout;
+    VulkHandle<VkPipeline> shapesPipeline;
+    VulkHandle<VkPipeline> skinnedShapesPipeline;
+    VulkHandle<VkPipeline> shrinkPipeline;
+    VulkHandle<VkPipeline> growPipeline;
+    VulkHandle<VkPipeline> addPipeline;
+
+    explicit HaloPasses(VulkDevice& device)
+        : beforeHalos{device}, afterHalos{device}, shapesPass{device}, shrinkPass{device}, growPass{device}, copyLayout{device}, addLayout{device},
+          shapesPipeline{device}, skinnedShapesPipeline{device}, shrinkPipeline{device}, growPipeline{device}, addPipeline{device}
+    {
+    }
+};
+
+// What the halos of a frame are made in. See numHaloSizes.
+struct VulkCanvasBackend::Halos {
+    struct Picture {
+        Image image;
+        VulkHandle<VkFramebuffer> framebuffer; // of the shapes, or for shrinkPass and growPass
+        PictureSet set;
+
+        Picture(VulkDevice& device, uint32_t width, uint32_t height, VkFormat format, VkSampler sampler, TextureSets& sets)
+            : image{device, width, height, format, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
+              framebuffer{device}, set{device, {image.view}, sampler, sets}
+        {
+        }
+    };
+
+    std::shared_ptr<Image> depth;   // the one of the frame
+    std::unique_ptr<Image> samples; // null without smooth edges
+    std::vector<std::unique_ptr<Picture>> pictures; // the shapes themselves, then the smaller and smaller copies
+
+    Halos(VulkDevice& device, HaloPasses& passes, std::shared_ptr<Image> frameDepth, VkSampleCountFlagBits numSamples, VkSampler sampler, TextureSets& sets)
+        : depth{std::move(frameDepth)}
+    {
+        const uint32_t numSizes = numHaloSizes(depth->height);
+        for (uint32_t size = 0; size <= numSizes; size++) {
+            const uint32_t width = std::max(depth->width >> size, 1u);
+            const uint32_t height = std::max(depth->height >> size, 1u);
+            auto& picture = *pictures.emplace_back(std::make_unique<Picture>(device, width, height, size == 0 ? HaloShapesFormat : HaloFormat, sampler, sets));
+            std::vector<VkImageView> views;
+            if (size == 0) { // in the same order as in createHaloShapesPass
+                if (numSamples != VK_SAMPLE_COUNT_1_BIT) {
+                    samples = std::make_unique<Image>(device, width, height, HaloShapesFormat, numSamples, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+                    views.push_back(samples->view);
+                }
+                views.push_back(picture.image.view);
+                views.push_back(depth->view);
+            }
+            else {
+                views.push_back(picture.image.view);
+            }
+            picture.framebuffer.setHandle(createFramebuffer(device, size == 0 ? passes.shapesPass : passes.shrinkPass, views, width, height));
+        }
+    }
+};
+
 struct VulkCanvasBackend::Texture {
     Image image;
     const TextureFormat format;
@@ -375,6 +443,8 @@ struct VulkCanvasBackend::Drawing {
     VkCommandBuffer commands;
     const CanvasFrame& frame;
     Flight& flight;
+    bool hasDepth{false};  // whether the pass has one
+    bool isHalo{false};    // draws only what the halos are made from
     VkPipeline pipeline{};
     CanvasRect clip;       // empty until the first shape
     bool isReadyFor2d{false};
@@ -396,6 +466,9 @@ struct VulkCanvasBackend::PipelineSettings {
     bool isLines{false};
     bool isCaster{false}; // only draws the depth, into the shadow map
     bool isCopy{false};   // draws one triangle without vertices, to fill a texture
+    bool isHalo{false};   // draws what the halos are made from. It doesn't change the depths.
+    std::optional<VkBlendFactor> addFactor{}; // adds this much of the color to what is there, instead of mixing them
+    bool drawsToTarget{false}; // for a copy that has as many samples as the target
 };
 
 VulkCanvasBackend::VulkCanvasBackend(VulkDevice& device, VkFormat targetFormat, VkImageLayout targetLayout)
@@ -501,9 +574,9 @@ void VulkCanvasBackend::createSetLayout(VulkHandle<VkDescriptorSetLayout>& layou
     layout.setHandle(handle);
 }
 
-void VulkCanvasBackend::createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize)
+void VulkCanvasBackend::createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize, VkShaderStageFlags pushConstantsStage)
 {
-    const VkPushConstantRange constants{VK_SHADER_STAGE_VERTEX_BIT, 0, pushConstantsSize};
+    const VkPushConstantRange constants{pushConstantsStage, 0, pushConstantsSize};
     VkPipelineLayoutCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
     info.setLayoutCount = static_cast<uint32_t>(sets.size());
@@ -539,10 +612,12 @@ std::array<VkDescriptorSet, VulkCanvasBackend::NumFlights> VulkCanvasBackend::cr
     return sets;
 }
 
-void VulkCanvasBackend::createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth)
+void VulkCanvasBackend::createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth, FramePart part)
 {
-    // Without smooth edges, the result is the first one, and there are no samples
-    const bool isSmooth = numSamples != VK_SAMPLE_COUNT_1_BIT;
+    // Without smooth edges, the result is the first one, and there are no samples. Before the
+    // halos there is no result yet.
+    const bool goesOn = part == FramePart::BeforeHalos;
+    const bool isSmooth = numSamples != VK_SAMPLE_COUNT_1_BIT && !goesOn;
     const uint32_t resultIndex = isSmooth ? 1 : 0;
     const uint32_t depthIndex = resultIndex + 1;
 
@@ -557,18 +632,30 @@ void VulkCanvasBackend::createRenderPass(VulkHandle<VkRenderPass>& renderPass, b
     manySamples.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     manySamples.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
-    attachments[0] = manySamples;
-
-    auto& result = attachments[resultIndex];
-    result = manySamples;
-    result.samples = VK_SAMPLE_COUNT_1_BIT;
-    result.loadOp = isSmooth ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_CLEAR;
-    result.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    result.finalLayout = targetLayout;
+    auto& drawn = attachments[0];
+    drawn = manySamples;
+    if (part == FramePart::AfterHalos) {
+        drawn.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        drawn.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    if (goesOn) {
+        drawn.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    }
+    else {
+        auto& result = attachments[resultIndex];
+        if (isSmooth) {
+            result = manySamples;
+            result.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        }
+        result.samples = VK_SAMPLE_COUNT_1_BIT;
+        result.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        result.finalLayout = targetLayout;
+    }
 
     auto& depths = attachments[depthIndex];
     depths = manySamples;
     depths.format = DepthFormat;
+    depths.storeOp = goesOn ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depths.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 
     const VkAttachmentReference drawTo{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -581,7 +668,8 @@ void VulkCanvasBackend::createRenderPass(VulkHandle<VkRenderPass>& renderPass, b
     subpass.pResolveAttachments = isSmooth ? &resolveTo : nullptr;
     subpass.pDepthStencilAttachment = hasDepth ? &depthIn : nullptr;
 
-    // Two frames can be on their way, but they share the samples and depths
+    // Two frames can be on their way, but they share the samples and depths. This also is the same
+    // for every part, because Vulkan then allows the same pipelines in all of them.
     VkSubpassDependency afterEarlierFrame{};
     afterEarlierFrame.srcSubpass = VK_SUBPASS_EXTERNAL;
     afterEarlierFrame.dstSubpass = 0;
@@ -657,16 +745,17 @@ void VulkCanvasBackend::createShadowPass()
     shadowPass.setHandle(handle);
 }
 
-void VulkCanvasBackend::createBlurPass()
+// To fill a texture, or to add something to it (keepsOld)
+void VulkCanvasBackend::createCopyPass(VulkHandle<VkRenderPass>& renderPass, VkFormat format, bool keepsOld)
 {
     VkAttachmentDescription picture{};
-    picture.format = VK_FORMAT_R8G8B8A8_UNORM;
+    picture.format = format;
     picture.samples = VK_SAMPLE_COUNT_1_BIT;
-    picture.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; // every pixel is new
+    picture.loadOp = keepsOld ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE; // otherwise every pixel is new
     picture.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     picture.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     picture.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    picture.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    picture.initialLayout = keepsOld ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
     picture.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
     const VkAttachmentReference drawTo{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -681,8 +770,8 @@ void VulkCanvasBackend::createBlurPass()
     dependencies[0].dstSubpass = 0;
     dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    // Shapes wait until it's done
+    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    // What uses it waits until it's done
     dependencies[1].srcSubpass = 0;
     dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
     dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -700,7 +789,82 @@ void VulkCanvasBackend::createBlurPass()
     info.pDependencies = dependencies;
     VkRenderPass handle{};
     check(device.fn.vkCreateRenderPass(device, &info, nullptr, &handle), "vkCreateRenderPass");
-    blurPass.setHandle(handle);
+    renderPass.setHandle(handle);
+}
+
+// Draws what the halos are made from, behind the depths of the frame
+void VulkCanvasBackend::createHaloShapesPass(VulkHandle<VkRenderPass>& renderPass)
+{
+    const bool isSmooth = numSamples != VK_SAMPLE_COUNT_1_BIT;
+    const uint32_t resultIndex = isSmooth ? 1 : 0;
+    const uint32_t depthIndex = resultIndex + 1;
+
+    VkAttachmentDescription attachments[3]{};
+    auto& drawn = attachments[0];
+    drawn.format = HaloShapesFormat;
+    drawn.samples = numSamples;
+    drawn.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    drawn.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    drawn.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    drawn.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    drawn.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    drawn.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+    auto& depths = attachments[depthIndex];
+    depths = drawn;
+    depths.format = DepthFormat;
+    depths.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    depths.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+    depths.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+    auto& result = attachments[resultIndex];
+    if (isSmooth) {
+        result = drawn;
+        result.samples = VK_SAMPLE_COUNT_1_BIT;
+        result.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    }
+    result.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    result.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+    const VkAttachmentReference drawTo{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference resolveTo{1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const VkAttachmentReference depthIn{depthIndex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &drawTo;
+    subpass.pResolveAttachments = isSmooth ? &resolveTo : nullptr;
+    subpass.pDepthStencilAttachment = &depthIn;
+
+    const VkPipelineStageFlags depthStages = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    VkSubpassDependency dependencies[2]{};
+    // It needs the depths, and the frame before this one can still use the picture
+    dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[0].dstSubpass = 0;
+    dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | depthStages;
+    dependencies[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | depthStages;
+    dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    // The smaller copies wait until it's done
+    dependencies[1].srcSubpass = 0;
+    dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+    VkRenderPassCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    info.attachmentCount = depthIndex + 1;
+    info.pAttachments = attachments;
+    info.subpassCount = 1;
+    info.pSubpasses = &subpass;
+    info.dependencyCount = 2;
+    info.pDependencies = dependencies;
+    VkRenderPass handle{};
+    check(device.fn.vkCreateRenderPass(device, &info, nullptr, &handle), "vkCreateRenderPass");
+    renderPass.setHandle(handle);
 }
 
 void VulkCanvasBackend::createShadowSampler()
@@ -771,23 +935,30 @@ void VulkCanvasBackend::createPipeline(VulkHandle<VkPipeline>& pipeline, const P
 
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisample.rasterizationSamples = settings.isCaster || settings.isCopy ? VK_SAMPLE_COUNT_1_BIT : numSamples;
+    multisample.rasterizationSamples = settings.isCaster || (settings.isCopy && !settings.drawsToTarget) ? VK_SAMPLE_COUNT_1_BIT : numSamples;
 
     // 2D shapes go on top of everything before them, and don't hide anything after them
     VkPipelineDepthStencilStateCreateInfo depthState{};
     depthState.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     depthState.depthTestEnable = settings.is3d ? VK_TRUE : VK_FALSE;
-    depthState.depthWriteEnable = settings.is3d ? VK_TRUE : VK_FALSE;
+    depthState.depthWriteEnable = settings.is3d && !settings.isHalo ? VK_TRUE : VK_FALSE;
     depthState.depthCompareOp = settings.isCaster ? VK_COMPARE_OP_GREATER : VK_COMPARE_OP_LESS_OR_EQUAL; // nearer is larger in the shadow map
 
     VkPipelineColorBlendAttachmentState blend{};
-    blend.blendEnable = VK_TRUE;
+    // Mixing would also use what was there before, even if none of it should stay. That can be anything, such as NaN.
+    blend.blendEnable = !settings.isCopy || settings.addFactor ? VK_TRUE : VK_FALSE;
     blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     blend.colorBlendOp = VK_BLEND_OP_ADD;
     blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     blend.alphaBlendOp = VK_BLEND_OP_ADD;
+    if (settings.addFactor) {
+        blend.srcColorBlendFactor = *settings.addFactor;
+        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    }
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     VkPipelineColorBlendStateCreateInfo blending{};
     blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
@@ -895,7 +1066,7 @@ void VulkCanvasBackend::prepare3d()
     casters.attributes.push_back({12, InstanceBinding, VK_FORMAT_R32_UINT, offsetof(CanvasInstance, firstBone)});
     createPipeline(skinnedCasterPipeline, casters);
 
-    createBlurPass();
+    createCopyPass(blurPass, VK_FORMAT_R8G8B8A8_UNORM, false);
     createPipelineLayout(blurLayout, {textureLayout}, 0);
     createPipeline(blurPipeline, {.vertexShader = "skyblur.vert.glsl.spv",
                                   .fragmentShader = "skyblur.frag.glsl.spv",
@@ -906,10 +1077,9 @@ void VulkCanvasBackend::prepare3d()
                                   .isCopy = true});
 }
 
-void VulkCanvasBackend::createPipelines3d()
+VulkCanvasBackend::PipelineSettings VulkCanvasBackend::triangleSettings()
 {
-    createPass(passWithDepth, true);
-
+    static_assert(offsetof(CanvasInstance, halo) == offsetof(CanvasInstance, glows) + sizeof(float));
     const auto forEachInstance = instanceAttributes();
     PipelineSettings settings{.vertexShader = "canvas3d.vert.glsl.spv",
                               .fragmentShader = "canvas3d.frag.glsl.spv",
@@ -920,23 +1090,36 @@ void VulkCanvasBackend::createPipelines3d()
                                              {1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex3dUV, normal)},
                                              {2, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex3dUV, uv)},
                                              {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex3dUV, color)},
-                                             {11, InstanceBinding, VK_FORMAT_R32_SFLOAT, offsetof(CanvasInstance, glows)},
+                                             {11, InstanceBinding, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasInstance, glows)},
                                              {13, InstanceBinding, VK_FORMAT_R32G32_SFLOAT, offsetof(CanvasInstance, roughness)}},
                               .is3d = true};
     settings.attributes.insert(settings.attributes.end(), forEachInstance.begin(), forEachInstance.end());
-    createPipeline(trianglePipeline, settings);
+    return settings;
+}
 
+// The same for a mesh with bones
+VulkCanvasBackend::PipelineSettings VulkCanvasBackend::withBones(PipelineSettings skinned)
+{
     // A vertex with bones starts with an ordinary one
     static_assert(offsetof(SkinnedVertex, corner) == 0);
-    auto skinned = settings;
     skinned.vertexShader = "canvas3dskinned.vert.glsl.spv";
     skinned.vertexSize = sizeof(SkinnedVertex);
     skinned.attributes.push_back({4, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(SkinnedVertex, bones)});
     skinned.attributes.push_back({5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SkinnedVertex, weights)});
     skinned.attributes.push_back({12, InstanceBinding, VK_FORMAT_R32_UINT, offsetof(CanvasInstance, firstBone)});
-    createPipeline(skinnedPipeline, skinned);
+    return skinned;
+}
+
+void VulkCanvasBackend::createPipelines3d()
+{
+    createPass(passWithDepth, true);
+
+    const auto settings = triangleSettings();
+    createPipeline(trianglePipeline, settings);
+    createPipeline(skinnedPipeline, withBones(settings));
 
     // Lines have no light, so only their position and color matter
+    const auto forEachInstance = instanceAttributes();
     auto lines = settings;
     lines.vertexShader = "canvas3dline.vert.glsl.spv";
     lines.fragmentShader = "canvas3dline.frag.glsl.spv";
@@ -944,6 +1127,56 @@ void VulkCanvasBackend::createPipelines3d()
     lines.attributes.insert(lines.attributes.end(), forEachInstance.begin(), forEachInstance.end());
     lines.isLines = true;
     createPipeline(linePipeline, lines);
+}
+
+// After the depth has the right size
+void VulkCanvasBackend::prepareHalos()
+{
+    if (!haloPasses) {
+        haloPasses = std::make_unique<HaloPasses>(device);
+        auto& passes = *haloPasses;
+        createRenderPass(passes.beforeHalos, true, FramePart::BeforeHalos);
+        createRenderPass(passes.afterHalos, false, FramePart::AfterHalos);
+        createHaloShapesPass(passes.shapesPass);
+        createCopyPass(passes.shrinkPass, HaloFormat, false);
+        createCopyPass(passes.growPass, HaloFormat, true);
+        createPipelineLayout(passes.copyLayout, {textureLayout}, 0);
+        createPipelineLayout(passes.addLayout, {textureLayout, textureLayout}, sizeof(float), VK_SHADER_STAGE_FRAGMENT_BIT);
+
+        auto shapes = triangleSettings();
+        shapes.fragmentShader = "haloshapes.frag.glsl.spv";
+        shapes.renderPass = passes.shapesPass;
+        shapes.isHalo = true;
+        createPipeline(passes.shapesPipeline, shapes);
+        createPipeline(passes.skinnedShapesPipeline, withBones(shapes));
+
+        PipelineSettings copies{.vertexShader = "halo.vert.glsl.spv",
+                                .fragmentShader = "haloshrink.frag.glsl.spv",
+                                .layout = passes.copyLayout,
+                                .renderPass = passes.shrinkPass,
+                                .vertexSize = 0,
+                                .attributes = {},
+                                .isCopy = true};
+        createPipeline(passes.shrinkPipeline, copies);
+        copies.fragmentShader = "halogrow.frag.glsl.spv";
+        copies.renderPass = passes.growPass;
+        copies.addFactor = VK_BLEND_FACTOR_ONE;
+        createPipeline(passes.growPipeline, copies);
+
+        // Where the frame is already bright, a halo adds less, so the sum isn't more than white
+        copies.fragmentShader = "haloadd.frag.glsl.spv";
+        copies.layout = passes.addLayout;
+        copies.renderPass = passes.afterHalos;
+        copies.addFactor = VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+        copies.drawsToTarget = true;
+        createPipeline(passes.addPipeline, copies);
+    }
+    if (!halos || halos->depth != depth) {
+        if (halos) {
+            unused.push_back(std::move(halos));
+        }
+        halos = std::make_shared<Halos>(device, *haloPasses, depth, numSamples, smoothSampler, *textureSets);
+    }
 }
 
 void VulkCanvasBackend::setSmoothEdges(bool smooth)
@@ -956,6 +1189,8 @@ void VulkCanvasBackend::setSmoothEdges(bool smooth)
     numSamples = wanted;
     samples.reset();
     depth.reset();
+    halos.reset();
+    haloPasses.reset();
     createPass(passWithoutDepth, false);
     if (linePipeline.isHandleValid()) {
         createPipelines3d();
@@ -1260,18 +1495,26 @@ void VulkCanvasBackend::makeBlurredSkies(VkCommandBuffer commands, Texture& text
         texture.blurred = std::make_unique<BlurredSky>(device, texture.image.view, blurPass, repeatingSampler, *setsForSkies);
     }
 
-    const VkRect2D area{{0, 0}, {texture.blurred->image.width, texture.blurred->image.height}};
+    auto& blurred = *texture.blurred;
+    fillTexture(commands, blurPass, blurred.framebuffer, blurred.image, blurPipeline, blurLayout, texture.repeatingSet);
+}
+
+// Draws one triangle that covers all of the image
+void VulkCanvasBackend::fillTexture(VkCommandBuffer commands, VkRenderPass renderPass, VkFramebuffer framebuffer, const Image& image,
+                                    VkPipeline pipeline, VkPipelineLayout layout, VkDescriptorSet from)
+{
+    const VkRect2D area{{0, 0}, {image.width, image.height}};
     const VkViewport viewport{0, 0, static_cast<float>(area.extent.width), static_cast<float>(area.extent.height), 0, 1};
     VkRenderPassBeginInfo info{};
     info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    info.renderPass = blurPass;
-    info.framebuffer = texture.blurred->framebuffer;
+    info.renderPass = renderPass;
+    info.framebuffer = framebuffer;
     info.renderArea = area;
     device.fn.vkCmdBeginRenderPass(commands, &info, VK_SUBPASS_CONTENTS_INLINE);
     device.fn.vkCmdSetViewport(commands, 0, 1, &viewport);
     device.fn.vkCmdSetScissor(commands, 0, 1, &area);
-    device.fn.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, blurPipeline);
-    device.fn.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, blurLayout, 0, 1, &texture.repeatingSet, 0, nullptr);
+    device.fn.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    device.fn.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &from, 0, nullptr);
     device.fn.vkCmdDraw(commands, 3, 1, 0, 0);
     device.fn.vkCmdEndRenderPass(commands);
 }
@@ -1424,18 +1667,22 @@ void VulkCanvasBackend::drawShadowMap(Flight& flight, const CanvasFrame& frame)
     device.fn.vkCmdEndRenderPass(commands);
 }
 
-std::shared_ptr<void> VulkCanvasBackend::beginRenderPass(VkCommandBuffer commands, const CanvasFrame& frame)
+std::shared_ptr<void> VulkCanvasBackend::beginRenderPass(VkCommandBuffer commands, const CanvasFrame& frame, FramePart part)
 {
-    bool has3d = !frame.draws3d.empty();
-    VkRenderPass renderPass = has3d ? passWithDepth.renderPass : passWithoutDepth.renderPass;
+    bool hasDepth = !frame.draws3d.empty() && part != FramePart::AfterHalos;
+    VkRenderPass renderPass = part == FramePart::BeforeHalos ? haloPasses->beforeHalos
+                              : part == FramePart::AfterHalos ? haloPasses->afterHalos
+                              : hasDepth ? passWithDepth.renderPass : passWithoutDepth.renderPass;
 
     // In the same order as in createRenderPass
     std::vector<VkImageView> views;
     if (samples) {
         views.push_back(samples->view);
     }
-    views.push_back(target);
-    if (has3d) {
+    if (!samples || part != FramePart::BeforeHalos) {
+        views.push_back(target);
+    }
+    if (hasDepth) {
         views.push_back(depth->view);
     }
     VkFramebuffer framebuffer = createFramebuffer(device, renderPass, views, targetWidth, targetHeight);
@@ -1444,7 +1691,7 @@ std::shared_ptr<void> VulkCanvasBackend::beginRenderPass(VkCommandBuffer command
     VkClearValue clear[3]{}; // the target doesn't need one if it gets the samples
     clear[0].color = {{static_cast<float>(frame.background.rD()), static_cast<float>(frame.background.gD()),
                          static_cast<float>(frame.background.bD()), 1.0f}};
-    if (has3d) {
+    if (hasDepth) {
         clear[views.size() - 1].depthStencil.depth = 1.0f;
     }
     VkRenderPassBeginInfo info{};
@@ -1452,7 +1699,7 @@ std::shared_ptr<void> VulkCanvasBackend::beginRenderPass(VkCommandBuffer command
     info.renderPass = renderPass;
     info.framebuffer = framebuffer;
     info.renderArea.extent = {targetWidth, targetHeight};
-    info.clearValueCount = static_cast<uint32_t>(has3d ? views.size() : 1);
+    info.clearValueCount = static_cast<uint32_t>(hasDepth ? views.size() : 1);
     info.pClearValues = clear;
     device.fn.vkCmdBeginRenderPass(commands, &info, VK_SUBPASS_CONTENTS_INLINE);
     return owner;
@@ -1495,7 +1742,7 @@ void VulkCanvasBackend::prepare2d(Drawing& drawing)
 
 void VulkCanvasBackend::draw2d(Drawing& drawing, const CanvasDraw& draw)
 {
-    auto& pass = drawing.frame.draws3d.empty() ? passWithoutDepth : passWithDepth;
+    auto& pass = drawing.hasDepth ? passWithDepth : passWithoutDepth;
     setPipelineAndClip(drawing, pass.pipeline2d, draw.clip);
     prepare2d(drawing);
     auto& textures = setOf(draw.textures);
@@ -1513,7 +1760,10 @@ void VulkCanvasBackend::draw3d(Drawing& drawing, size_t index)
     Mesh* mesh = draw.mesh == NoMesh ? nullptr : meshes.at(draw.mesh).get();
 
     drawing.isReadyFor2d = false;
-    setPipelineAndClip(drawing, draw.isLines ? linePipeline : mesh && mesh->hasBones ? skinnedPipeline : trianglePipeline, draw.clip);
+    bool hasBones = mesh && mesh->hasBones;
+    VkPipeline pipeline = drawing.isHalo ? (hasBones ? haloPasses->skinnedShapesPipeline : haloPasses->shapesPipeline)
+                          : draw.isLines ? linePipeline : hasBones ? skinnedPipeline : trianglePipeline;
+    setPipelineAndClip(drawing, pipeline, draw.clip);
 
     // Many shapes in a row often have the same texture and mesh
     if (&texture != drawing.texture3d) {
@@ -1550,10 +1800,16 @@ void VulkCanvasBackend::draw3d(Drawing& drawing, size_t index)
     }
 }
 
-void VulkCanvasBackend::drawShapes(Drawing& drawing)
+void VulkCanvasBackend::setViewport(VkCommandBuffer commands)
 {
     const VkViewport viewport{0, 0, static_cast<float>(targetWidth), static_cast<float>(targetHeight), 0, 1};
-    device.fn.vkCmdSetViewport(drawing.commands, 0, 1, &viewport);
+    device.fn.vkCmdSetViewport(commands, 0, 1, &viewport);
+}
+
+// All of the 3D shapes, and this many of the 2D draws
+void VulkCanvasBackend::drawShapes(Drawing& drawing, size_t numDraws2d)
+{
+    setViewport(drawing.commands);
 
     auto& draws = drawing.frame.draws;
     auto& draws3d = drawing.frame.draws3d;
@@ -1563,15 +1819,94 @@ void VulkCanvasBackend::drawShapes(Drawing& drawing)
         device.fn.vkCmdBindVertexBuffers(drawing.commands, InstanceBinding, 1, &instances, &offset);
     }
     size_t next3d = 0;
-    for (size_t i = 0; i <= draws.size(); i++) {
+    for (size_t i = 0; i <= numDraws2d; i++) {
         while (next3d < draws3d.size() && draws3d[next3d].draws2dBefore <= i) {
             draw3d(drawing, next3d);
             next3d++;
         }
-        if (i < draws.size()) {
+        if (i < numDraws2d) {
             draw2d(drawing, draws[i]);
         }
     }
+}
+
+void VulkCanvasBackend::drawFrame(Flight& flight, const CanvasFrame& frame)
+{
+    flight.garbage.push_back(beginRenderPass(flight.commands, frame, FramePart::Whole));
+    Drawing drawing{.commands = flight.commands, .frame = frame, .flight = flight, .hasDepth = !frame.draws3d.empty()};
+    drawShapes(drawing, frame.draws.size());
+    device.fn.vkCmdEndRenderPass(flight.commands);
+}
+
+void VulkCanvasBackend::drawFrameWithHalos(Flight& flight, const CanvasFrame& frame)
+{
+    const VkCommandBuffer commands = flight.commands;
+    flight.garbage.push_back(beginRenderPass(commands, frame, FramePart::BeforeHalos));
+    Drawing before{.commands = commands, .frame = frame, .flight = flight, .hasDepth = true};
+    drawShapes(before, frame.numDrawsUnder3d());
+    device.fn.vkCmdEndRenderPass(commands);
+
+    makeHalos(flight, frame);
+
+    flight.garbage.push_back(beginRenderPass(commands, frame, FramePart::AfterHalos));
+    addHalos(commands, frame);
+    Drawing after{.commands = commands, .frame = frame, .flight = flight};
+    for (size_t i = frame.numDrawsUnder3d(); i < frame.draws.size(); i++) {
+        draw2d(after, frame.draws[i]);
+    }
+    device.fn.vkCmdEndRenderPass(commands);
+}
+
+void VulkCanvasBackend::makeHalos(Flight& flight, const CanvasFrame& frame)
+{
+    const VkCommandBuffer commands = flight.commands;
+    auto& pictures = halos->pictures;
+
+    const VkClearValue empty{};
+    VkRenderPassBeginInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    info.renderPass = haloPasses->shapesPass;
+    info.framebuffer = pictures[0]->framebuffer;
+    info.renderArea.extent = {targetWidth, targetHeight};
+    info.clearValueCount = 1;
+    info.pClearValues = &empty;
+    device.fn.vkCmdBeginRenderPass(commands, &info, VK_SUBPASS_CONTENTS_INLINE);
+    setViewport(commands);
+    const VkBuffer instances = *flight.instances.buffer;
+    const VkDeviceSize offset = 0;
+    device.fn.vkCmdBindVertexBuffers(commands, InstanceBinding, 1, &instances, &offset);
+    Drawing shapes{.commands = commands, .frame = frame, .flight = flight, .hasDepth = true, .isHalo = true};
+    for (size_t i = 0; i < frame.draws3d.size(); i++) {
+        if (frame.draws3d[i].hasHalo) {
+            draw3d(shapes, i);
+        }
+    }
+    device.fn.vkCmdEndRenderPass(commands);
+
+    auto fill = [&](size_t to, size_t from, VkRenderPass renderPass, VkPipeline pipeline) {
+        fillTexture(commands, renderPass, pictures[to]->framebuffer, pictures[to]->image, pipeline, haloPasses->copyLayout, pictures[from]->set.set);
+    };
+    for (size_t i = 1; i < pictures.size(); i++) {
+        fill(i, i - 1, haloPasses->shrinkPass, haloPasses->shrinkPipeline);
+    }
+    for (size_t i = pictures.size() - 1; i > 1; i--) {
+        fill(i - 1, i, haloPasses->growPass, haloPasses->growPipeline);
+    }
+}
+
+void VulkCanvasBackend::addHalos(VkCommandBuffer commands, const CanvasFrame& frame)
+{
+    auto& pictures = halos->pictures;
+    const VkPipelineLayout layout = haloPasses->addLayout;
+    const float strength = haloStrength(frame.glow, static_cast<uint32_t>(pictures.size() - 1));
+    const VkDescriptorSet sets[] = {pictures[1]->set.set, pictures[0]->set.set};
+    const VkRect2D everything{{0, 0}, {targetWidth, targetHeight}};
+    setViewport(commands);
+    device.fn.vkCmdSetScissor(commands, 0, 1, &everything);
+    device.fn.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, haloPasses->addPipeline);
+    device.fn.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 2, sets, 0, nullptr);
+    device.fn.vkCmdPushConstants(commands, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(strength), &strength);
+    device.fn.vkCmdDraw(commands, 3, 1, 0, 0);
 }
 
 void VulkCanvasBackend::draw(const CanvasFrame& frame)
@@ -1600,6 +1935,10 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
         resize(depth, DepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
         upload3d(flight, frame);
     }
+    const bool hasHalos = has3d && frame.glow > 0;
+    if (hasHalos) {
+        prepareHalos();
+    }
     // Earlier frames can use these. They are done before this one is.
     flight.garbage.swap(unused);
 
@@ -1619,10 +1958,12 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     }
     if (hasTarget) {
         upload2d(flight, frame);
-        flight.garbage.push_back(beginRenderPass(flight.commands, frame));
-        Drawing drawing{flight.commands, frame, flight};
-        drawShapes(drawing);
-        device.fn.vkCmdEndRenderPass(flight.commands);
+        if (hasHalos) {
+            drawFrameWithHalos(flight, frame);
+        }
+        else {
+            drawFrame(flight, frame);
+        }
     }
     if (isMeasured) {
         device.fn.vkCmdWriteTimestamp(flight.commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, flight.times, 1);

@@ -58,6 +58,7 @@ LayoutHelper::Wrapper SettingsPanel::makeWidgets(bool is3d)
                 makeChoice("Low", &GraphicsSettings::shadows, ShadowQuality::Low),
                 makeChoice("High", &GraphicsSettings::shadows, ShadowQuality::High),
             });
+            rows.push_back(CheckBox{"Glow", &settings.glow});
         }
         rows.push_back(CheckBox{"Show frame times", &settings.showFrameTimes});
     }

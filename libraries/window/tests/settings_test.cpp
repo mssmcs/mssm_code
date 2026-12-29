@@ -20,7 +20,7 @@ protected:
 TEST_F(SettingsTest, FileKeepsEverySetting)
 {
     for (ShadowQuality shadows : {ShadowQuality::Off, ShadowQuality::Low, ShadowQuality::High}) {
-        const GraphicsSettings changed{.vsync = false, .fullScreen = true, .uiSize = 1.25, .shadows = shadows, .smoothEdges = false, .showFrameTimes = true};
+        const GraphicsSettings changed{.vsync = false, .fullScreen = true, .uiSize = 1.25, .shadows = shadows, .smoothEdges = false, .glow = false, .showFrameTimes = true};
         EXPECT_TRUE(changed.save(file));
         GraphicsSettings loaded;
         loaded.load(file);

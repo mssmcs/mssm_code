@@ -2,7 +2,9 @@
 #include <cmath>
 #include <functional>
 #include <gtest/gtest.h>
+#include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <string>
@@ -834,6 +836,291 @@ TEST_F(CanvasBackend3dTest, EllipsesGoOnTopOfEarlierAndUnderLater3d)
 }
 
 // ----------------------------------------------------------------- shadows
+
+// A lamp, 20 pixels wide and high, in the middle of a window of 400 x 240 pixels. See CanvasFrame::glow.
+class CanvasBackendGlowTest : public CanvasBackend3dTest
+{
+protected:
+    static constexpr int Scale = 4;
+    static constexpr Color LampColor{255, 120, 0};
+
+    std::optional<CanvasMeshLoader> loader;
+    std::optional<StaticMesh> lamp;
+
+    void SetUp() override
+    {
+        CanvasBackend3dTest::SetUp();
+        if (!IsSkipped()) {
+            loader.emplace(backend());
+            lamp.emplace(*loader, square(-2.5, -2.5, 5, 0, LampColor));
+        }
+    }
+
+    void TearDown() override
+    {
+        lamp.reset();
+        loader.reset();
+    }
+
+    void drawLamp(const MeshLook& look = {.glows = true}) { canvas->drawMesh(*lamp, model, look); }
+
+    // How bright it is this many pixels to the right of the lamp
+    Color besideLamp(int distance) const { return at(210 + distance, 120); }
+
+    // The next frame, with whatever drawScene draws
+    std::vector<Color> frameWith(const std::function<void()>& drawScene, int scale = Scale)
+    {
+        canvas->beginFrame(100, 60);
+        drawScene();
+        finish(scale);
+        return pixels;
+    }
+};
+
+TEST_F(CanvasBackendGlowTest, HaloHasTheColorOfTheShapeAndFades)
+{
+    for (bool smooth : {true, false}) {
+        canvas->setSmoothEdges(smooth);
+        frameWith([&] { drawLamp(); });
+        for (int x : {191, 200, 208}) {
+            EXPECT_EQ(at(x, 120), LampColor) << smooth; // the halo doesn't change the lamp itself
+        }
+        EXPECT_GT(besideLamp(1).r, 60) << smooth;
+        EXPECT_LT(besideLamp(1).r, 255) << smooth;
+        for (int distance = 1; distance < 40; distance++) {
+            const Color color = besideLamp(distance);
+            EXPECT_GE(color.r, besideLamp(distance + 1).r) << distance;
+            EXPECT_NEAR(color.g, color.r * 120.0 / 255, 1.5) << distance;
+            EXPECT_EQ(color.b, 0) << distance;
+        }
+        EXPECT_GT(besideLamp(1).r, 2 * besideLamp(20).r) << smooth;
+        EXPECT_GT(besideLamp(20).r, 0) << smooth;
+        EXPECT_EQ(at(0, 0), BLACK) << smooth;
+
+        // The same on every side
+        for (int distance : {2, 10, 30}) {
+            const int right = besideLamp(distance).r;
+            EXPECT_NEAR(at(189 - distance, 120).r, right, 3) << distance;
+            EXPECT_NEAR(at(200, 130 + distance).r, right, 3) << distance;
+            EXPECT_NEAR(at(200, 109 - distance).r, right, 3) << distance;
+        }
+    }
+}
+
+TEST_F(CanvasBackendGlowTest, SmoothEdgesAreNotDarkerThanBothSides)
+{
+    frameWith([&] {
+        mat4x4 middle;
+        mat4x4_identity(middle);
+        mat4x4_rotate_Z(model, middle, 0.5f);
+        drawLamp();
+    });
+    for (int y : {115, 118, 121, 124}) {
+        for (int x = 200; x < 260; x++) { // from the lamp to the right, it only gets darker
+            EXPECT_GE(at(x, y).r + 4, at(x + 1, y).r) << x << " " << y;
+            EXPECT_GE(at(x, y).g + 14, at(x + 1, y).g) << x << " " << y;
+        }
+    }
+}
+
+TEST_F(CanvasBackendGlowTest, WithoutGlowNothingChanges)
+{
+    auto drawScene = [&](const MeshLook& look) {
+        return frameWith([&] {
+            canvas->rect({10, 10}, 30, 20, WHITE, BLUE);
+            drawSquare(-20, -20, 15, -1, GREEN);
+            drawLamp(look);
+            canvas->ellipse({52, 32}, 6, 6, RED);
+        });
+    };
+    canvas->setGlowAllowed(false);
+    const auto without = drawScene({.glows = true});
+    canvas->setGlowAllowed(true);
+    EXPECT_TRUE(drawScene({.glows = true, .glowAmount = 0}) == without);
+    EXPECT_FALSE(drawScene({.glows = true}) == without);
+    canvas->setGlow(0);
+    EXPECT_TRUE(drawScene({.glows = true}) == without);
+    canvas->setGlow(1);
+    drawScene({}); // a shape that light shines on has no halo
+    EXPECT_EQ(besideLamp(15), BLACK);
+}
+
+TEST_F(CanvasBackendGlowTest, AmountMakesItStrongerButNeverBrighterThanTheShape)
+{
+    int before = 0;
+    for (double amount : {0.25, 1.0, 4.0}) {
+        frameWith([&] { drawLamp({.glows = true, .glowAmount = amount}); });
+        const Color ofTheLamp = besideLamp(10);
+        EXPECT_GT(ofTheLamp.r, before + 5) << amount;
+        before = ofTheLamp.r;
+        canvas->setGlow(amount);
+        frameWith([&] { drawLamp(); });
+        EXPECT_EQ(besideLamp(10), ofTheLamp) << amount;
+        canvas->setGlow(1);
+    }
+    frameWith([&] { drawLamp({.glows = true, .glowAmount = 1e9}); });
+    EXPECT_NEAR(besideLamp(3).r, 255, 1);
+    EXPECT_NEAR(besideLamp(3).g, 120, 2);
+    EXPECT_EQ(besideLamp(3).b, 0);
+    EXPECT_EQ(at(200, 120), LampColor);
+}
+
+TEST_F(CanvasBackendGlowTest, DarkShapesHaveMuchWeakerHalos)
+{
+    frameWith([&] { drawLamp(); });
+    const double bright = besideLamp(5).r;
+    frameWith([&] { drawLamp({.tint = Color(128, 128, 128), .glows = true}); });
+    EXPECT_GT(besideLamp(5).r, 0);
+    EXPECT_NEAR(besideLamp(5).r / bright, 0.125, 0.06);
+}
+
+TEST_F(CanvasBackendGlowTest, WhatIsInFrontHidesTheLampAndItsHalo)
+{
+    for (bool wallIsFirst : {true, false}) {
+        frameWith([&] {
+            if (wallIsFirst) {
+                drawSquare(-5, -5, 10, 1, BLUE);
+            }
+            drawLamp();
+            if (!wallIsFirst) {
+                drawSquare(-5, -5, 10, 1, BLUE);
+            }
+        });
+        for (int x = 0; x < pixelWidth; x++) {
+            ASSERT_EQ(at(x, 120).r, 0) << x;
+        }
+    }
+
+    // Half of it still has one, that also shines over what hides the other half
+    frameWith([&] {
+        drawLamp();
+        drawSquare(0, -10, 20, 1, BLUE);
+    });
+    EXPECT_GT(at(205, 120).r, 40);
+    EXPECT_GT(at(205, 120).b, 100);
+    EXPECT_GT(at(185, 120).r, 60);
+}
+
+TEST_F(CanvasBackendGlowTest, ShinesOnWhatIsBehindButNotOnLater2d)
+{
+    frameWith([&] {
+        canvas->rect({0, 0}, 100, 30, TRANSPARENT, Color(100, 100, 100));
+        drawLamp();
+        canvas->rect({54, 27}, 10, 10, TRANSPARENT, GREEN);
+        canvas->ellipse({46, 37}, 4, 4, GREEN, GREEN);
+    });
+    EXPECT_EQ(at(217, 112), GREEN);
+    EXPECT_EQ(at(217, 125), GREEN);
+    EXPECT_EQ(at(184, 148), GREEN);
+    const Color gray = at(200, 100);
+    EXPECT_GT(gray.r, 110);
+    EXPECT_LT(gray.r, 255);
+    EXPECT_GE(gray.g, 100);
+    EXPECT_EQ(gray.b, 100);
+}
+
+TEST_F(CanvasBackendGlowTest, EffectsBeforeAndAfterItAreInOrder)
+{
+    if (!canvas->hasEffects()) {
+        GTEST_SKIP() << "This back end has no effects";
+    }
+    const std::string code = "@group(1) @binding(0) var<uniform> color: vec4f;\nfn effect(uv: vec2f) -> vec4f { return color; }";
+    Effect plain = Effect::fromText(*canvas, code);
+    Effect light = Effect::fromText(*canvas, code, EffectBlend::light);
+    for (bool smooth : {true, false}) {
+        canvas->setSmoothEdges(smooth);
+        const Color halo = frameWith([&] { drawLamp(); }).at(120 * 400 + 212);
+        frameWith([&] {
+            canvas->effect({0, 0}, 100, 60, plain, {}, {0.0f, 0.0f, 1.0f, 1.0f});
+            drawLamp();
+            canvas->effect({0, 0}, 10, 10, plain, {}, {0.0f, 1.0f, 0.0f, 1.0f});
+            canvas->effect({50, 0}, 50, 60, light, {}, {0.5f, 0.5f, 0.5f, 1.0f}); // half as bright
+        });
+        EXPECT_EQ(at(20, 20), GREEN) << smooth;
+        EXPECT_EQ(at(195, 120), LampColor) << smooth;
+        EXPECT_NEAR(at(205, 120).r, LampColor.r / 2, 1) << smooth;
+        EXPECT_NEAR(at(212, 120).r, halo.r / 2, 3) << smooth; // the halo is on the first effect and below the last
+        EXPECT_GT(at(212, 120).b, 60) << smooth;
+        EXPECT_NEAR(at(390, 230).b, 128, 3) << smooth;
+    }
+}
+
+TEST_F(CanvasBackendGlowTest, CopiesOfAMeshHaveTheirOwn)
+{
+    frameWith([&] {
+        mat4x4_translate(model, -30, 0, 0);
+        drawLamp({.tint = GREEN});
+        mat4x4_translate(model, 30, 0, 0);
+        drawLamp({.tint = Color(0, 255, 0), .glows = true, .glowAmount = 0});
+        mat4x4_identity(model);
+        drawLamp();
+    });
+    EXPECT_GT(besideLamp(5).r, 40);
+    EXPECT_EQ(at(320, 120), Color(0, 120, 0));
+    for (int x : {60, 330, 345}) {
+        EXPECT_LT(at(x, 120).r, 5) << x;
+        EXPECT_LT(at(x, 120).g, 5) << x;
+    }
+}
+
+TEST_F(CanvasBackendGlowTest, SeeThroughShapesHaveWeakerOnes)
+{
+    frameWith([&] { drawLamp(); });
+    const int solid = besideLamp(5).r;
+    frameWith([&] { drawLamp({.tint = Color(255, 255, 255, 100), .glows = true}); });
+    EXPECT_LT(besideLamp(5).r, 0.6 * solid);
+    EXPECT_GT(besideLamp(5).r, 0.2 * solid);
+}
+
+TEST_F(CanvasBackendGlowTest, BentMeshesHaveThemInTheRightPlace)
+{
+    TriangularMesh<SkinnedVertex> bent;
+    auto flat = square(-2.5, -2.5, 5, 0, LampColor);
+    for (const auto& corner : flat.vertices) {
+        bent.vertices.push_back({corner, {0, 0, 0, 0}, {1, 0, 0, 0}});
+    }
+    bent.indices = flat.indices;
+    CanvasImageLoader images{backend()};
+    StaticMesh mesh{*loader, bent, Image{images, 1, 1, WHITE}};
+    const auto wanted = frameWith([&] {
+        mat4x4_translate(model, 20, 0, 0);
+        drawLamp();
+        mat4x4_identity(model);
+    });
+    const BoneMatrix right[] = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 20, 0, 0, 1}};
+    EXPECT_TRUE(frameWith([&] { canvas->drawMesh(mesh, model, {.glows = true, .bones = right}); }) == wanted);
+    EXPECT_GT(at(300, 120).r, 30);
+}
+
+TEST_F(CanvasBackendGlowTest, LooksTheSameInEveryWindowAndAfterChanges)
+{
+    std::map<std::pair<int, bool>, std::vector<Color>> earlier;
+    for (int round = 0; round < 2; round++) {
+        for (int scale : {4, 8, 4, 1}) {
+            for (bool smooth : {true, false}) {
+                canvas->setSmoothEdges(smooth);
+                frameWith([&] { drawSquare(0, 0, 10, 0, GREEN); }, scale); // none in this one
+                auto pixels = frameWith([&] { drawLamp(); }, scale);
+                auto [found, isNew] = earlier.try_emplace({scale, smooth}, pixels);
+                EXPECT_TRUE(isNew || found->second == pixels) << scale << " " << smooth;
+            }
+        }
+    }
+    auto& small = earlier.at({4, true});
+    auto& large = earlier.at({8, true});
+    for (int x : {215, 220, 230, 240}) {
+        EXPECT_NEAR(small[120 * 400 + x].r, large[240 * 800 + 2 * x].r, 14) << x;
+    }
+}
+
+TEST_F(CanvasBackendGlowTest, WorksInATinyWindow)
+{
+    for (auto [width, height] : {std::pair{1, 1}, {300, 2}, {3, 50}}) {
+        canvas->beginFrame(100, 60);
+        drawLamp();
+        EXPECT_EQ(screen->draw(width, height, [&] { canvas->endFrame(); }).size(), static_cast<size_t>(width * height));
+    }
+}
 
 // Its sky has a color for each direction: red to the right, green up and blue to the back
 class CanvasBackendSkyTest : public CanvasBackend3dTest

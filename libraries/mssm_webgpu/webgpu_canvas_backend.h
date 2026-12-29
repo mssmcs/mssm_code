@@ -3,6 +3,7 @@
 
 #include <map>
 #include <span>
+#include <vector>
 
 #include "canvasbackend.h"
 #include "webgpu_context.h"
@@ -51,6 +52,30 @@ private:
     struct FrameBuffer {
         WebGpuBuffer buffer;
         uint64_t     size{0};
+    };
+
+    // What the halos of a frame are made in. See numHaloSizes.
+    struct HaloPicture {
+        WebGpuTexture     texture;
+        WebGpuTextureView view;
+        WebGpuBindGroup   bindGroup;
+    };
+    struct Halos {
+        uint32_t                 width{0};
+        uint32_t                 height{0};
+        WebGpuTexture            samples; // null without smooth edges
+        WebGpuTextureView        samplesView;
+        std::vector<HaloPicture> pictures; // the shapes themselves, then the smaller and smaller copies
+        WebGpuBindGroup          shapesBindGroup;
+    };
+
+    // For a pipeline that fills a whole texture
+    struct CopySettings {
+        std::vector<WGPUBindGroupLayout> layouts;
+        WGPUTextureFormat                format;
+        bool                             adds{false}; // to what is there, instead of replacing it
+        WGPUBlendFactor                  colorFactor{WGPUBlendFactor_One}; // of what it adds
+        uint32_t                         numSamples{1};
     };
 
     // Pipelines must know if there is a depth buffer. Only frames with 3D in them have one,
@@ -108,6 +133,17 @@ private:
     FrameBuffer      lightBuffer;
     FrameBuffer      vertexBuffer3d;
     FrameBuffer      instanceBuffer;
+    WebGpuPipeline   haloPipeline;        // for the shapes that halos are made from
+    WebGpuPipeline   skinnedHaloPipeline;
+
+    // These are made when the first halo needs them
+    WebGpuShader     haloShader;
+    WebGpuBindLayout haloShapesLayout;
+    WebGpuBuffer     haloStrengthBuffer;
+    WebGpuPipeline   shrinkPipeline;
+    WebGpuPipeline   growPipeline;
+    WebGpuPipeline   addHalosPipeline;
+    Halos            halos;
 
     std::map<TextureId, Texture> textures;
     TextureId nextTextureId{1};
@@ -143,23 +179,24 @@ private:
     WebGpuTexture createTarget(WGPUTextureFormat format);
     WebGpuPipeline createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, WGPUPipelineLayout layout,
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d,
-                                  EffectBlend blend = EffectBlend::over);
+                                  EffectBlend blend = EffectBlend::over, bool isHalo = false);
     WebGpuPipeline createPipeline2d(bool hasDepth);
     void prepareEffects();
     WebGpuPipeline createEffectPipeline(const EffectPipelines& effect, bool hasDepth);
     WGPUBindGroup effectBindGroupOf(const CanvasTextures& ids);
     void uploadEffectNumbers(const CanvasFrame& frame);
-    void drawEffect(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw);
+    void drawEffect(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, bool hasDepth);
     void prepare3d();
     void createPipelines3d(); // those that draw to the target, and those for casters
     void setSmoothEdges(bool smooth);
-    WebGpuPipeline createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction);
+    WebGpuPipeline createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction, const CopySettings& settings);
     WebGpuBindGroup createSkyBindGroup(WGPUTextureView sky, WGPUTextureView blurred);
     void createShadowMap(uint32_t width, uint32_t height);
     WebGpuPipeline createCasterPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction);
 
     void createSamples();
     void createDepth();
+    void prepareHalos(const CanvasFrame& frame);
     // Returns true if there is a new, larger buffer
     bool upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes);
     void uploadEllipses(const CanvasFrame& frame);
@@ -168,12 +205,13 @@ private:
     void makeSmallerCopies(WGPUCommandEncoder encoder, Texture& texture);
     void makeBlurredSkies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of skies that changed
     void makeBlurredSkies(WGPUCommandEncoder encoder, Texture& texture);
-    static void fillTexture(WGPUCommandEncoder encoder, WGPUTextureView to, WGPURenderPipeline pipeline, WGPUBindGroup from);
+    static void fillTexture(WGPUCommandEncoder encoder, WGPUTextureView to, WGPURenderPipeline pipeline, WGPUBindGroup from, bool adds = false);
 
     void drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame);
-    void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame);
-    void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw);
-    void draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index);
+    void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t numDraws2d);
+    void makeHalos(WGPUCommandEncoder encoder, const CanvasFrame& frame);
+    void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, bool hasDepth);
+    void draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index, bool isHalo = false);
 
 public:
     // The context must already be connected, and must outlive this object
