@@ -15,9 +15,9 @@ class WebGpuCanvasBackend : public CanvasBackend {
 private:
     struct Texture {
         WebGpuTexture   texture;
-        WebGpuBindGroup bindGroup;
         WebGpuBindGroup repeatingBindGroup; // for meshes. Only RGBA textures have it.
         TextureFormat   format;
+        bool            isSharp{false};
         uint32_t        numSizes{1};        // its own, and those of its smaller copies
         bool            hasOldCopies{true}; // whether it changed since its smaller copies were made
 
@@ -35,6 +35,11 @@ private:
         bool         hasBones;
     };
 
+    struct BindGroup2d {
+        WebGpuBindGroup bindGroup;
+        bool            isInUse{false}; // whether this frame has drawn it
+    };
+
     // A buffer that gets new contents every frame, and grows when they don't fit
     struct FrameBuffer {
         WebGpuBuffer buffer;
@@ -43,23 +48,18 @@ private:
 
     // Pipelines must know if there is a depth buffer. Only frames with 3D in them have one,
     // because it uses a lot of memory.
-    struct Pipelines2d {
-        WebGpuPipeline color; // for plain colors and RGBA textures
-        WebGpuPipeline alpha; // for Alpha textures
-        WebGpuPipeline ellipse;
-    };
-
     WebGpuContext&    context;
     WGPUTextureFormat targetFormat;
 
     WebGpuSampler    smoothSampler;
     WebGpuSampler    sharpSampler;
     WebGpuSampler    repeatingSampler;
-    WebGpuBindLayout frameLayout;   // group 0: canvas size, the same for the whole frame
-    WebGpuBindLayout textureLayout; // group 1: the texture and its sampler
+    WebGpuBindLayout frameLayout;      // 2D group 0: canvas size and ellipses, the same for the whole frame
+    WebGpuBindLayout texturesLayout2d; // 2D group 1: CanvasTextures and their samplers
+    WebGpuBindLayout textureLayout;    // one texture and its sampler
     WebGpuPipelineLayout layout2d;
     WebGpuShader     shader2d;
-    Pipelines2d      pipelines2d;
+    WebGpuPipeline   pipeline2d;
     WebGpuBuffer     canvasSize;
     WebGpuBindGroup  frameBindGroup;
 
@@ -67,7 +67,7 @@ private:
     FrameBuffer      ellipseBuffer;
 
     // These are made when the first 3D frame needs them
-    Pipelines2d      pipelines2dWithDepth;
+    WebGpuPipeline   pipeline2dWithDepth;
     WebGpuBindLayout settingsLayout; // 3D group 0: Settings3d, different for each draw
     WebGpuBindLayout mapsLayout;     // 3D group 2: CanvasMaps
     WebGpuBindLayout skyLayout;      // 3D group 3: the sky and its blurred copies
@@ -96,6 +96,7 @@ private:
     std::map<TextureId, Texture> textures;
     TextureId nextTextureId{1};
     std::map<CanvasMaps, WebGpuBindGroup> mapsBindGroups; // made when they are first drawn
+    std::map<CanvasTextures, BindGroup2d> bindGroups2d;   // the same, but only of the last frame
     std::map<MeshId, Mesh> meshes;
     MeshId nextMeshId{1};
     TextureId white{NoTexture}; // one white pixel, for drawing plain colors
@@ -114,6 +115,7 @@ private:
 
     WebGpuShader createShader(const char* code);
     WebGpuBindGroup createTextureBindGroup(WGPUTextureView view, WGPUSampler sampler);
+    WGPUBindGroup bindGroupOf(const CanvasTextures& ids);
     WGPUBindGroup bindGroupOf(const CanvasMaps& maps);
     WebGpuBuffer createBuffer(WGPUBufferUsage usage, const void* data, uint64_t numBytes);
     template <typename TVertex>
@@ -121,7 +123,7 @@ private:
     WebGpuTexture createTarget(WGPUTextureFormat format);
     WebGpuPipeline createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, WGPUPipelineLayout layout,
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d);
-    Pipelines2d createPipelines2d(bool hasDepth);
+    WebGpuPipeline createPipeline2d(bool hasDepth);
     void prepare3d();
     WebGpuPipeline createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction);
     WebGpuBindGroup createSkyBindGroup(WGPUTextureView sky, WGPUTextureView blurred);
@@ -132,6 +134,7 @@ private:
     void createDepth();
     // Returns true if there is a new, larger buffer
     bool upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes);
+    void uploadEllipses(const CanvasFrame& frame);
     void upload3d(const CanvasFrame& frame);
     void makeSmallerCopies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of textures that changed
     void makeSmallerCopies(WGPUCommandEncoder encoder, Texture& texture);

@@ -2,6 +2,7 @@
 #include <cmath>
 #include <filesystem>
 #include <gtest/gtest.h>
+#include <memory>
 #include <numbers>
 #include <stdexcept>
 #include <vector>
@@ -131,7 +132,11 @@ TEST_F(CanvasBackendTest, DrawsMoreEllipsesInLaterFrames)
         for (int i = 0; i < count; i++) {
             canvas->ellipse({5 + i % 3 * 30, 10}, 8, 8, TRANSPARENT, WHITE);
         }
+        canvas->ellipse({50, 40}, 30, 10, TRANSPARENT, Color(0, count % 256, 200));
         finish();
+        EXPECT_EQ(at(50, 40), Color(0, count % 256, 200));
+        EXPECT_EQ(at(38, 40), Color(0, count % 256, 200));
+        EXPECT_EQ(at(50, 47), BLACK);
         for (int i = 0; i < 3; i++) {
             EXPECT_EQ(at(5 + i * 30, 10), i < count ? WHITE : BLACK);
         }
@@ -203,9 +208,10 @@ TEST_F(CanvasBackendTest, UpdatesPartOfATexture)
     frame.width = 100;
     frame.height = 60;
     // Two triangles that cover the top left 4 x 2 pixels
-    frame.vertices = {{0, 0, 0, 0, WHITE}, {4, 0, 1, 0, WHITE}, {4, 2, 1, 1, WHITE},
-                      {0, 0, 0, 0, WHITE}, {4, 2, 1, 1, WHITE}, {0, 2, 0, 1, WHITE}};
-    frame.draws = {{texture, {0, 0, 100, 60}, 0, 6}};
+    const uint32_t kind = makeKind(CanvasKind::Picture, 0);
+    frame.vertices = {{0, 0, 0, 0, WHITE, kind}, {4, 0, 1, 0, WHITE, kind}, {4, 2, 1, 1, WHITE, kind},
+                      {0, 0, 0, 0, WHITE, kind}, {4, 2, 1, 1, WHITE, kind}, {0, 2, 0, 1, WHITE, kind}};
+    frame.draws = {{{texture}, {0, 0, 100, 60}, 0, 6}};
     pixels = screen->draw(100, 60, [&] { backend().draw(frame); });
 
     EXPECT_EQ(at(0, 0), RED);
@@ -213,7 +219,16 @@ TEST_F(CanvasBackendTest, UpdatesPartOfATexture)
     EXPECT_EQ(at(2, 0), BLUE);
     EXPECT_EQ(at(3, 0), RED);
     EXPECT_EQ(at(3, 1), BLUE);
+
+    // A draw can still have a texture that is gone, if nothing uses it
     backend().destroyTexture(texture);
+    for (auto& vertex : frame.vertices) {
+        vertex.kind = makeKind(CanvasKind::Plain, 0);
+    }
+    for (int i = 0; i < 6; i++) {
+        pixels = screen->draw(100, 60, [&] { backend().draw(frame); });
+        EXPECT_EQ(numDrawn(), 8);
+    }
 }
 
 TEST_F(CanvasBackendTest, DrawsImagesSharpOrSmooth)
@@ -242,6 +257,79 @@ TEST_F(CanvasBackendTest, DrawsImagesSharpOrSmooth)
     EXPECT_NEAR(at(9, 25).r, 140, 15);
     EXPECT_NEAR(at(9, 25).b, 115, 15);
     EXPECT_NEAR(at(40, 5).r, 128, 1);
+}
+
+TEST_F(CanvasBackendTest, DrawsAllKindsOfShapesInOrder)
+{
+    CanvasImageLoader loader(backend());
+    Image image(loader, 4, 4, GREEN);
+    for (int i = 0; i < 3; i++) {
+        canvas->rect({0, 0}, 40, 40, TRANSPARENT, BLUE);
+        canvas->image({5, 5}, 30, 30, image);
+        canvas->ellipse({20, 20}, 20, 20, TRANSPARENT, RED);
+        canvas->image({18, 18}, image);
+        canvas->rect({19, 19}, 1, 1, TRANSPARENT, WHITE);
+        canvas->text({45, 40}, 40, "I", RED);
+        canvas->rect({45, 30}, 40, 5, TRANSPARENT, BLUE);
+    }
+    finish();
+    EXPECT_EQ(at(2, 2), BLUE);
+    EXPECT_EQ(at(7, 7), GREEN);
+    EXPECT_EQ(at(13, 20), RED);
+    EXPECT_EQ(at(18, 18), GREEN);
+    EXPECT_EQ(at(19, 19), WHITE);
+    EXPECT_GT(std::count(pixels.begin() + 5 * 100, pixels.begin() + 30 * 100, RED), 200);
+    for (int x = 45; x < 85; x++) {
+        ASSERT_EQ(at(x, 32), BLUE);
+    }
+}
+
+TEST_F(CanvasBackendTest, DrawsMoreImagesThanFitInOneDraw)
+{
+    CanvasImageLoader loader(backend());
+    std::vector<Image> images;
+    auto colorOf = [](int i) { return Color(5 * i + 20, 255 - 5 * i, 100); };
+    for (int i = 0; i < 40; i++) {
+        images.emplace_back(loader, 2, 2, colorOf(i));
+    }
+    // In different orders, so an image isn't always in the same place
+    for (int step : {1, 1, 7, 11, 1}) {
+        canvas->beginFrame(100, 60);
+        for (int n = 0; n < 80; n++) {
+            int i = n * step % 40;
+            canvas->image({i * 2, n < 40 ? 0 : 10}, images[i]);
+        }
+        finish();
+        for (int i = 0; i < 40; i++) {
+            ASSERT_EQ(at(i * 2, 0), colorOf(i)) << i << " with step " << step;
+            ASSERT_EQ(at(i * 2 + 1, 11), colorOf(i)) << i << " with step " << step;
+        }
+    }
+}
+
+TEST_F(CanvasBackendTest, ImagesCanGoAwayBetweenFrames)
+{
+    CanvasImageLoader loader(backend());
+    auto kept = std::make_unique<Image>(loader, 2, 2, GREEN);
+    for (int frame = 0; frame < 30; frame++) {
+        Image shortLived(loader, 2, 2, Color(200, 8 * frame, 0));
+        canvas->beginFrame(100, 60);
+        canvas->image({0, 0}, shortLived);
+        canvas->image({10, 0}, *kept);
+        if (frame % 3 == 0) {
+            shortLived = Image(loader, 2, 2, BLUE); // the first one is still drawn
+            canvas->image({20, 0}, shortLived);
+        }
+        finish();
+        ASSERT_EQ(at(0, 0), Color(200, 8 * frame, 0));
+        ASSERT_EQ(at(10, 0), GREEN);
+        ASSERT_EQ(at(20, 0), frame % 3 == 0 ? BLUE : BLACK);
+    }
+    kept.reset();
+    canvas->beginFrame(100, 60);
+    canvas->rect({0, 0}, 10, 10, TRANSPARENT, RED); // its draw starts with the textures of the last one
+    finish();
+    EXPECT_EQ(numDrawn(), 100);
 }
 
 TEST_F(CanvasBackendTest, RefusesHugeImages)

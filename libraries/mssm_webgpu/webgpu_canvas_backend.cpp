@@ -7,6 +7,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace mssm {
 
@@ -17,80 +18,128 @@ constexpr uint32_t NumSamples = 4;
 constexpr WGPUTextureFormat DepthFormat = WGPUTextureFormat_Depth32Float;
 
 const char* const ShaderCode2d = R"(
+// The same as CanvasEllipse in canvasbackend.h
+struct Ellipse {
+    radiusX: f32,
+    radiusY: f32,
+    fill: u32,
+}
+
 @group(0) @binding(0) var<uniform> canvasSize: vec2f;
-@group(1) @binding(0) var image: texture_2d<f32>;
-@group(1) @binding(1) var textureSampler: sampler;
+@group(0) @binding(1) var<storage, read> ellipses: array<Ellipse>; // has one that isn't used if there are none
+
+// The ones in CanvasDraw::textures. WebGPU has no arrays of them.
+@group(1) @binding(0) var texture0: texture_2d<f32>;
+@group(1) @binding(16) var sampler0: sampler;
+@group(1) @binding(1) var texture1: texture_2d<f32>;
+@group(1) @binding(17) var sampler1: sampler;
+@group(1) @binding(2) var texture2: texture_2d<f32>;
+@group(1) @binding(18) var sampler2: sampler;
+@group(1) @binding(3) var texture3: texture_2d<f32>;
+@group(1) @binding(19) var sampler3: sampler;
+@group(1) @binding(4) var texture4: texture_2d<f32>;
+@group(1) @binding(20) var sampler4: sampler;
+@group(1) @binding(5) var texture5: texture_2d<f32>;
+@group(1) @binding(21) var sampler5: sampler;
+@group(1) @binding(6) var texture6: texture_2d<f32>;
+@group(1) @binding(22) var sampler6: sampler;
+@group(1) @binding(7) var texture7: texture_2d<f32>;
+@group(1) @binding(23) var sampler7: sampler;
+@group(1) @binding(8) var texture8: texture_2d<f32>;
+@group(1) @binding(24) var sampler8: sampler;
+@group(1) @binding(9) var texture9: texture_2d<f32>;
+@group(1) @binding(25) var sampler9: sampler;
+@group(1) @binding(10) var texture10: texture_2d<f32>;
+@group(1) @binding(26) var sampler10: sampler;
+@group(1) @binding(11) var texture11: texture_2d<f32>;
+@group(1) @binding(27) var sampler11: sampler;
+@group(1) @binding(12) var texture12: texture_2d<f32>;
+@group(1) @binding(28) var sampler12: sampler;
+@group(1) @binding(13) var texture13: texture_2d<f32>;
+@group(1) @binding(29) var sampler13: sampler;
+@group(1) @binding(14) var texture14: texture_2d<f32>;
+@group(1) @binding(30) var sampler14: sampler;
+@group(1) @binding(15) var texture15: texture_2d<f32>;
+@group(1) @binding(31) var sampler15: sampler;
 
 struct Vertex {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
-    @location(1) color: vec4f,
+    @location(1) @interpolate(flat) color: vec4f,
+    @location(2) @interpolate(flat) kind: u32,
+    @location(3) @interpolate(flat) radius: vec2f, // these are only for ellipses
+    @location(4) @interpolate(flat) fill: vec4f,
 }
 
 // The canvas has 0, 0 at the top left. WebGPU has -1, 1 there and 1, -1 at the bottom right.
 @vertex
-fn vertexMain(@location(0) position: vec2f, @location(1) uv: vec2f, @location(2) color: vec4f) -> Vertex {
+fn vertexMain(@location(0) position: vec2f, @location(1) uv: vec2f, @location(2) color: vec4f, @location(3) kind: u32) -> Vertex {
     let scaled = position / canvasSize * 2.0 - 1.0;
-    return Vertex(vec4f(scaled.x, -scaled.y, 0.0, 1.0), uv, color);
+    var vertex = Vertex(vec4f(scaled.x, -scaled.y, 0.0, 1.0), uv, color, kind, vec2f(1.0), vec4f(0.0));
+    if ((kind & 3u) == 3u) {
+        let ellipse = ellipses[kind >> 2u];
+        vertex.radius = vec2f(ellipse.radiusX, ellipse.radiusY);
+        vertex.fill = unpack4x8unorm(ellipse.fill);
+    }
+    return vertex;
 }
 
-@fragment
-fn colorMain(vertex: Vertex) -> @location(0) vec4f {
-    return vertex.color * textureSample(image, textureSampler, vertex.uv);
+fn colorInTexture(index: u32, uv: vec2f) -> vec4f {
+    switch (index) {
+        case 0u: { return textureSampleLevel(texture0, sampler0, uv, 0.0); }
+        case 1u: { return textureSampleLevel(texture1, sampler1, uv, 0.0); }
+        case 2u: { return textureSampleLevel(texture2, sampler2, uv, 0.0); }
+        case 3u: { return textureSampleLevel(texture3, sampler3, uv, 0.0); }
+        case 4u: { return textureSampleLevel(texture4, sampler4, uv, 0.0); }
+        case 5u: { return textureSampleLevel(texture5, sampler5, uv, 0.0); }
+        case 6u: { return textureSampleLevel(texture6, sampler6, uv, 0.0); }
+        case 7u: { return textureSampleLevel(texture7, sampler7, uv, 0.0); }
+        case 8u: { return textureSampleLevel(texture8, sampler8, uv, 0.0); }
+        case 9u: { return textureSampleLevel(texture9, sampler9, uv, 0.0); }
+        case 10u: { return textureSampleLevel(texture10, sampler10, uv, 0.0); }
+        case 11u: { return textureSampleLevel(texture11, sampler11, uv, 0.0); }
+        case 12u: { return textureSampleLevel(texture12, sampler12, uv, 0.0); }
+        case 13u: { return textureSampleLevel(texture13, sampler13, uv, 0.0); }
+        case 14u: { return textureSampleLevel(texture14, sampler14, uv, 0.0); }
+        default: { return textureSampleLevel(texture15, sampler15, uv, 0.0); }
+    }
 }
 
-@fragment
-fn alphaMain(vertex: Vertex) -> @location(0) vec4f {
-    return vec4f(vertex.color.rgb, vertex.color.a * textureSample(image, textureSampler, vertex.uv).r);
-}
-
-struct Ellipse {
-    @builtin(position) position: vec4f,
-    @location(0) fromCenter: vec2f,
-    @location(1) @interpolate(flat) radius: vec2f,
-    @location(2) @interpolate(flat) border: vec4f,
-    @location(3) @interpolate(flat) fill: vec4f,
-}
-
-// Each instance is an ellipse, and becomes a rectangle a bit larger than it. The fragment
-// shader decides which pixels are in the ellipse.
-@vertex
-fn ellipseVertexMain(@builtin(vertex_index) vertex: u32, @location(0) center: vec2f, @location(1) radius: vec2f,
-                     @location(2) border: vec4f, @location(3) fill: vec4f) -> Ellipse {
-    var corners = array(vec2f(-1, -1), vec2f(1, -1), vec2f(1, 1), vec2f(-1, -1), vec2f(1, 1), vec2f(-1, 1));
-
-    // Half of the border is outside of the ellipse, and the edge is blended
-    let fromCenter = corners[vertex] * (radius + 1.5);
-    let scaled = (center + fromCenter) / canvasSize * 2.0 - 1.0;
-    return Ellipse(vec4f(scaled.x, -scaled.y, 0.0, 1.0), fromCenter, radius, border, fill);
-}
-
-// The Vulkan shader does the same, so a program looks the same with both
-@fragment
-fn ellipseMain(ellipse: Ellipse) -> @location(0) vec4f {
-    let radius = ellipse.radius;
-
+fn ellipseColor(fromCenter: vec2f, radius: vec2f, border: vec4f, fill: vec4f, unitsPerPixel: f32) -> vec4f {
     // How far the pixel is outside of the edge (or inside, if negative), in the canvas's units.
     // This is exact for a circle, and close to it near the edge of an ellipse.
-    let size = length(ellipse.fromCenter / radius); // 1 at the edge
-    let slope = length(ellipse.fromCenter / (radius * radius));
+    let size = length(fromCenter / radius); // 1 at the edge
+    let slope = length(fromCenter / (radius * radius));
     let outside = (size - 1.0) * select(min(radius.x, radius.y), size / slope, slope > 0.0);
 
     // How much of the pixel is inside of the edge, and on the border, which is 1 unit wide
-    let pixelsPerUnit = 1.0 / fwidth(ellipse.fromCenter.y);
+    let pixelsPerUnit = 1.0 / unitsPerPixel;
     let pixels = outside * pixelsPerUnit;
     let halfLine = 0.5 * pixelsPerUnit;
     let inside = clamp(0.5 - pixels, 0.0, 1.0);
     let onBorder = clamp(0.5 - (pixels - halfLine), 0.0, 1.0) - clamp(0.5 - (pixels + halfLine), 0.0, 1.0);
 
     // The border goes on top of the fill
-    let borderAlpha = ellipse.border.a * onBorder;
-    let fillAlpha = ellipse.fill.a * inside * (1.0 - borderAlpha);
+    let borderAlpha = border.a * onBorder;
+    let fillAlpha = fill.a * inside * (1.0 - borderAlpha);
     let alpha = borderAlpha + fillAlpha;
     if (alpha <= 0.0) {
         discard;
     }
-    return vec4f((ellipse.border.rgb * borderAlpha + ellipse.fill.rgb * fillAlpha) / alpha, alpha);
+    return vec4f((border.rgb * borderAlpha + fill.rgb * fillAlpha) / alpha, alpha);
+}
+
+// See CanvasKind in canvasbackend.h. The Vulkan shader does the same, so a program looks the same with both.
+@fragment
+fn fragmentMain(vertex: Vertex) -> @location(0) vec4f {
+    let unitsPerPixel = fwidth(vertex.uv.y); // the changes are only known before the code depends on the pixel
+    let index = vertex.kind >> 2u;
+    switch (vertex.kind & 3u) {
+        case 0u: { return vertex.color; }
+        case 1u: { return vertex.color * colorInTexture(index, vertex.uv); }
+        case 2u: { return vec4f(vertex.color.rgb, vertex.color.a * colorInTexture(index, vertex.uv).r); }
+        default: { return ellipseColor(vertex.uv, vertex.radius, vertex.color, vertex.fill, unitsPerPixel); }
+    }
 }
 )";
 
@@ -607,13 +656,17 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     samplerDesc.maxAnisotropy = MaxAnisotropy;
     repeatingSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
 
-    WGPUBindGroupLayoutEntry frameEntry{};
-    frameEntry.binding = 0;
-    frameEntry.visibility = WGPUShaderStage_Vertex;
-    frameEntry.buffer.type = WGPUBufferBindingType_Uniform;
+    WGPUBindGroupLayoutEntry frameEntries[2]{};
+    frameEntries[0].binding = 0;
+    frameEntries[0].visibility = WGPUShaderStage_Vertex;
+    frameEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
+    frameEntries[1].binding = 1;
+    frameEntries[1].visibility = WGPUShaderStage_Vertex;
+    frameEntries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+    frameEntries[1].buffer.minBindingSize = sizeof(CanvasEllipse);
     WGPUBindGroupLayoutDescriptor layoutDesc{};
-    layoutDesc.entryCount = 1;
-    layoutDesc.entries = &frameEntry;
+    layoutDesc.entryCount = 2;
+    layoutDesc.entries = frameEntries;
     frameLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
     WGPUBindGroupLayoutEntry textureEntries[2]{};
@@ -628,29 +681,30 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     layoutDesc.entries = textureEntries;
     textureLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
-    const WGPUBindGroupLayout layouts[] = {frameLayout.get(), textureLayout.get()};
+    WGPUBindGroupLayoutEntry entries2d[2 * MaxCanvasTextures]{};
+    for (uint32_t i = 0; i < MaxCanvasTextures; i++) {
+        entries2d[i] = textureEntries[0];
+        entries2d[i].binding = i;
+        entries2d[MaxCanvasTextures + i] = textureEntries[1];
+        entries2d[MaxCanvasTextures + i].binding = MaxCanvasTextures + i;
+    }
+    layoutDesc.entryCount = 2 * MaxCanvasTextures;
+    layoutDesc.entries = entries2d;
+    texturesLayout2d.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
+
+    const WGPUBindGroupLayout layouts[] = {frameLayout.get(), texturesLayout2d.get()};
     WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
     pipelineLayoutDesc.bindGroupLayoutCount = 2;
     pipelineLayoutDesc.bindGroupLayouts = layouts;
     layout2d.reset(wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc));
 
     shader2d = createShader(ShaderCode2d);
-    pipelines2d = createPipelines2d(false);
+    pipeline2d = createPipeline2d(false);
 
     WGPUBufferDescriptor sizeDesc{};
     sizeDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     sizeDesc.size = 2 * sizeof(float);
     canvasSize.reset(wgpuDeviceCreateBuffer(device, &sizeDesc));
-
-    WGPUBindGroupEntry entry{};
-    entry.binding = 0;
-    entry.buffer = canvasSize.get();
-    entry.size = sizeDesc.size;
-    WGPUBindGroupDescriptor groupDesc{};
-    groupDesc.layout = frameLayout.get();
-    groupDesc.entryCount = 1;
-    groupDesc.entries = &entry;
-    frameBindGroup.reset(wgpuDeviceCreateBindGroup(device, &groupDesc));
 
     white = createTexture(1, 1, TextureFormat::RGBA, TextureFilter::Sharp);
     updateTexture(white, {0, 0, 1, 1}, &WHITE, sizeof(Color));
@@ -716,11 +770,11 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     return pipeline;
 }
 
-WebGpuCanvasBackend::Pipelines2d WebGpuCanvasBackend::createPipelines2d(bool hasDepth)
+WebGpuPipeline WebGpuCanvasBackend::createPipeline2d(bool hasDepth)
 {
     static_assert(sizeof(Color) == 4, "the shader reads a color as 4 bytes");
 
-    WGPUVertexAttribute attributes[3]{};
+    WGPUVertexAttribute attributes[4]{};
     attributes[0].format = WGPUVertexFormat_Float32x2;
     attributes[0].offset = offsetof(CanvasVertex, x);
     attributes[0].shaderLocation = 0;
@@ -730,39 +784,18 @@ WebGpuCanvasBackend::Pipelines2d WebGpuCanvasBackend::createPipelines2d(bool has
     attributes[2].format = WGPUVertexFormat_Unorm8x4;
     attributes[2].offset = offsetof(CanvasVertex, color);
     attributes[2].shaderLocation = 2;
+    attributes[3].format = WGPUVertexFormat_Uint32;
+    attributes[3].offset = offsetof(CanvasVertex, kind);
+    attributes[3].shaderLocation = 3;
 
     WGPUVertexBufferLayout vertices{};
     vertices.stepMode = WGPUVertexStepMode_Vertex;
     vertices.arrayStride = sizeof(CanvasVertex);
-    vertices.attributeCount = 3;
+    vertices.attributeCount = 4;
     vertices.attributes = attributes;
 
-    WGPUVertexAttribute ellipseAttributes[4]{};
-    ellipseAttributes[0].format = WGPUVertexFormat_Float32x2;
-    ellipseAttributes[0].offset = offsetof(CanvasEllipse, x);
-    ellipseAttributes[0].shaderLocation = 0;
-    ellipseAttributes[1].format = WGPUVertexFormat_Float32x2;
-    ellipseAttributes[1].offset = offsetof(CanvasEllipse, radiusX);
-    ellipseAttributes[1].shaderLocation = 1;
-    ellipseAttributes[2].format = WGPUVertexFormat_Unorm8x4;
-    ellipseAttributes[2].offset = offsetof(CanvasEllipse, border);
-    ellipseAttributes[2].shaderLocation = 2;
-    ellipseAttributes[3].format = WGPUVertexFormat_Unorm8x4;
-    ellipseAttributes[3].offset = offsetof(CanvasEllipse, fill);
-    ellipseAttributes[3].shaderLocation = 3;
-
-    WGPUVertexBufferLayout ellipses{};
-    ellipses.stepMode = WGPUVertexStepMode_Instance;
-    ellipses.arrayStride = sizeof(CanvasEllipse);
-    ellipses.attributeCount = 4;
-    ellipses.attributes = ellipseAttributes;
-
-    auto create = [&](const WGPUVertexBufferLayout& buffer, const char* vertexFunction, const char* fragmentFunction) {
-        return createPipeline({&buffer, 1}, shader2d.get(), layout2d.get(), vertexFunction, fragmentFunction,
-                              WGPUPrimitiveTopology_TriangleList, hasDepth, false);
-    };
-    return {create(vertices, "vertexMain", "colorMain"), create(vertices, "vertexMain", "alphaMain"),
-            create(ellipses, "ellipseVertexMain", "ellipseMain")};
+    return createPipeline({&vertices, 1}, shader2d.get(), layout2d.get(), "vertexMain", "fragmentMain",
+                          WGPUPrimitiveTopology_TriangleList, hasDepth, false);
 }
 
 void WebGpuCanvasBackend::prepare3d()
@@ -772,7 +805,7 @@ void WebGpuCanvasBackend::prepare3d()
     }
     WGPUDevice device = context.getDevice();
 
-    pipelines2dWithDepth = createPipelines2d(true);
+    pipeline2dWithDepth = createPipeline2d(true);
 
     WGPUBindGroupLayoutEntry entries[5]{};
     entries[0].binding = 0;
@@ -1037,7 +1070,7 @@ TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureForma
     texture.texture.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
     WebGpuTextureView textureView{wgpuTextureCreateView(texture.texture.get(), nullptr)};
 
-    texture.bindGroup = createTextureBindGroup(textureView.get(), filter == TextureFilter::Smooth ? smoothSampler.get() : sharpSampler.get());
+    texture.isSharp = filter == TextureFilter::Sharp;
     if (format == TextureFormat::RGBA) {
         texture.repeatingBindGroup = createTextureBindGroup(textureView.get(), repeatingSampler.get());
     }
@@ -1071,7 +1104,33 @@ void WebGpuCanvasBackend::updateTexture(TextureId id, const CanvasRect& rect, co
 void WebGpuCanvasBackend::destroyTexture(TextureId texture)
 {
     std::erase_if(mapsBindGroups, [texture](auto& group) { return group.first.has(texture); });
+    std::erase_if(bindGroups2d, [texture](auto& group) { return std::ranges::find(group.first, texture) != group.first.end(); });
     textures.erase(texture);
+}
+
+WGPUBindGroup WebGpuCanvasBackend::bindGroupOf(const CanvasTextures& ids)
+{
+    auto& group = bindGroups2d[ids];
+    group.isInUse = true;
+    if (!group.bindGroup) {
+        WebGpuTextureView views[MaxCanvasTextures];
+        WGPUBindGroupEntry entries[2 * MaxCanvasTextures]{};
+        for (uint32_t i = 0; i < MaxCanvasTextures; i++) {
+            auto found = textures.find(ids[i]);
+            auto& texture = found == textures.end() ? textures.at(white) : found->second; // the shader doesn't read the white ones
+            views[i].reset(wgpuTextureCreateView(texture.texture.get(), nullptr));
+            entries[i].binding = i;
+            entries[i].textureView = views[i].get();
+            entries[MaxCanvasTextures + i].binding = MaxCanvasTextures + i;
+            entries[MaxCanvasTextures + i].sampler = texture.isSharp ? sharpSampler.get() : smoothSampler.get();
+        }
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.layout = texturesLayout2d.get();
+        descriptor.entryCount = 2 * MaxCanvasTextures;
+        descriptor.entries = entries;
+        group.bindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
+    }
+    return group.bindGroup.get();
 }
 
 WGPUBindGroup WebGpuCanvasBackend::bindGroupOf(const CanvasMaps& maps)
@@ -1206,6 +1265,27 @@ bool WebGpuCanvasBackend::upload(FrameBuffer& buffer, WGPUBufferUsage usage, con
     return mustGrow;
 }
 
+void WebGpuCanvasBackend::uploadEllipses(const CanvasFrame& frame)
+{
+    const CanvasEllipse unused{};
+    auto ellipses = frame.ellipses.empty() ? std::span{&unused, 1} : std::span{frame.ellipses};
+    if (!upload(ellipseBuffer, WGPUBufferUsage_Storage, ellipses.data(), ellipses.size_bytes())) {
+        return;
+    }
+    WGPUBindGroupEntry entries[2]{};
+    entries[0].binding = 0;
+    entries[0].buffer = canvasSize.get();
+    entries[0].size = 2 * sizeof(float);
+    entries[1].binding = 1;
+    entries[1].buffer = ellipseBuffer.buffer.get();
+    entries[1].size = WGPU_WHOLE_SIZE;
+    WGPUBindGroupDescriptor descriptor{};
+    descriptor.layout = frameLayout.get();
+    descriptor.entryCount = 2;
+    descriptor.entries = entries;
+    frameBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
+}
+
 void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
 {
     upload(vertexBuffer3d, WGPUBufferUsage_Vertex, frame.vertices3d.data(), frame.vertices3d.size() * sizeof(Vertex3dUV));
@@ -1285,23 +1365,13 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
 
 void WebGpuCanvasBackend::draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw)
 {
-    auto& pipelines = frame.draws3d.empty() ? pipelines2d : pipelines2dWithDepth;
-    auto& texture = textures.at(draw.texture == NoTexture ? white : draw.texture);
     auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
-
+    wgpuRenderPassEncoderSetPipeline(pass, frame.draws3d.empty() ? pipeline2d.get() : pipeline2dWithDepth.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, frameBindGroup.get(), 0, nullptr);
-    wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.bindGroup.get(), 0, nullptr); // ellipses don't use it, but it has to be there
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, bindGroupOf(draw.textures), 0, nullptr);
     wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
-    if (draw.ellipseCount > 0) {
-        wgpuRenderPassEncoderSetPipeline(pass, pipelines.ellipse.get());
-        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, ellipseBuffer.buffer.get(), 0, frame.ellipses.size() * sizeof(CanvasEllipse));
-        wgpuRenderPassEncoderDraw(pass, 6, draw.ellipseCount, 0, draw.firstEllipse);
-    }
-    else {
-        wgpuRenderPassEncoderSetPipeline(pass, texture.format == TextureFormat::Alpha ? pipelines.alpha.get() : pipelines.color.get());
-        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.buffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
-        wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
-    }
+    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.buffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
+    wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
 }
 
 void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index)
@@ -1482,7 +1552,7 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     }
     createSamples();
     upload(vertexBuffer, WGPUBufferUsage_Vertex, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
-    upload(ellipseBuffer, WGPUBufferUsage_Vertex, frame.ellipses.data(), frame.ellipses.size() * sizeof(CanvasEllipse));
+    uploadEllipses(frame);
 
     const float size[] = {static_cast<float>(frame.width), static_cast<float>(frame.height)};
     wgpuQueueWriteBuffer(context.getQueue(), canvasSize.get(), 0, size, sizeof(size));
@@ -1530,6 +1600,9 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     WebGpuCommandBuffer commands{wgpuCommandEncoderFinish(encoder.get(), nullptr)};
     WGPUCommandBuffer commandList = commands.get();
     wgpuQueueSubmit(context.getQueue(), 1, &commandList);
+
+    // Most programs draw the same textures in every frame. Others could need new groups all the time.
+    std::erase_if(bindGroups2d, [](auto& group) { return !std::exchange(group.second.isInUse, false); });
 }
 
 } // namespace mssm
