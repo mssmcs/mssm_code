@@ -236,6 +236,27 @@ elseif(count GREATER 1)
     message(FATAL_ERROR "There are several programs called ${name}. Choose one of these: ${matches}")
 endif()
 
+# ---------------- file dates ----------------
+
+# Unpacking a zip from another time zone can give files a time in the future. Then CMake would run
+# again and again, because its own output always looks older.
+file(GLOB_RECURSE files "${ROOT}/${matches}/*")
+list(FILTER files EXCLUDE REGEX "/\\.git/")
+string(TIMESTAMP now "%s" UTC)
+math(EXPR latest "${now} + 2")
+set(future_files "")
+foreach(file IN LISTS files)
+    file(TIMESTAMP "${file}" time "%s" UTC)
+    if(time GREATER latest)
+        list(APPEND future_files "${file}")
+    endif()
+endforeach()
+if(future_files)
+    list(LENGTH future_files count)
+    message("Files in ${matches} that are dated in the future, which now get the current time: ${count}")
+    file(TOUCH ${future_files})
+endif()
+
 # ---------------- build ----------------
 
 string(REGEX MATCH "^([^/]+)/(.+)$" _ "${matches}")
@@ -308,6 +329,39 @@ if(EXISTS "${build}/build.ninja")
     put_compiler_first_in_path()
 endif()
 
+# The build folders that run.bat makes share one copy of the downloaded libraries. CPM trusts every
+# folder in there, so what an interrupted run left behind has to go first. The list of what was there
+# before tells which ones those are.
+set(downloads "${ROOT}/.library_downloads")
+set(unfinished "${downloads}/unfinished.txt")
+
+function(start_downloads)
+    file(MAKE_DIRECTORY "${downloads}")
+    file(LOCK "${downloads}/run.lock" GUARD PROCESS TIMEOUT 0 RESULT_VARIABLE busy)
+    if(busy)
+        message("Waiting for the run in another window to finish its CMake step")
+        file(LOCK "${downloads}/run.lock" GUARD PROCESS)
+    endif()
+    file(GLOB libraries RELATIVE "${downloads}" "${downloads}/*/*")
+    if(EXISTS "${unfinished}")
+        file(STRINGS "${unfinished}" complete)
+        foreach(library IN LISTS libraries)
+            if(NOT library IN_LIST complete)
+                message("Removing ${library}, because its download may not have finished")
+                file(REMOVE_RECURSE "${downloads}/${library}")
+            endif()
+        endforeach()
+    else()
+        list(JOIN libraries "\n" libraries)
+        file(WRITE "${unfinished}" "${libraries}\n")
+    endif()
+endfunction()
+
+function(finish_downloads)
+    file(REMOVE "${unfinished}")
+    file(LOCK "${downloads}/run.lock" RELEASE)
+endfunction()
+
 # CMake only has to run for a new build folder or a new program. After that, building runs it if needed.
 is_in_build(ready)
 if(NOT ready)
@@ -322,8 +376,13 @@ if(NOT ready)
         set(ENV{PATH} "${compiler_folder};$ENV{PATH}")
         message("Making the build folder ${build} with ${CXX}. The first time takes a while.")
         list(APPEND configure -G Ninja "-DCMAKE_BUILD_TYPE=${build_type}" "-DCMAKE_C_COMPILER=${CC}" "-DCMAKE_CXX_COMPILER=${CXX}")
+        if(NOT DEFINED ENV{CPM_SOURCE_CACHE}) # CPM's own setting for the same thing
+            list(APPEND configure "-DCPM_SOURCE_CACHE=${downloads}")
+        endif()
     endif()
+    start_downloads()
     run_or_stop(${configure})
+    finish_downloads()
     is_in_build(ready)
     if(NOT ready)
         message(FATAL_ERROR "CMake left ${name} out. Its output above says why. For example, the programs that use Vulkan need the Vulkan SDK.")
