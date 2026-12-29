@@ -57,6 +57,8 @@ Hold **Alt** during run to see per-frame stats such as `resized:` in the overlay
 
 `LayoutContext` has a `mssm::Theme` (`theme.h`), which every widget reads when it is measured and drawn. So don't put colors or sizes in a widget's own code, and don't copy them when it is made: `context->setTheme()` can change them at any time. The settings of a widget itself, such as `LayoutLabel::textColor` or `setInnerMargins()`, win over the theme.
 
+A theme can have a `Skin` (`skin.h`) for a kind of widget, which is drawn instead of the plain shape. The built-in pictures are in `assets/skins`.
+
 Text boxes use `LayoutContext::defaultFont()`. `Widgets` sets it to the theme's font.
 
 ## LayoutHelper DSL

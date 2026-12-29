@@ -30,7 +30,7 @@ public:
     void resize(const PropertyBag& parentProps, const RectI& rect) override
     {
         setRect(rect);
-        const int padding = context->getTheme().padding;
+        const int padding = context->getTheme().panelInset();
         const auto bound = child->getBound(parentProps);
         const int w = std::min(std::max(bound.xBound.minSize + 2 * padding, minWidth), std::max(0, rect.width - 2 * gap));
         const int h = std::min(bound.yBound.minSize + 2 * padding, std::max(0, rect.height - 2 * gap));
@@ -45,7 +45,12 @@ public:
     void draw(const PropertyBag& parentProps, Canvas2d& g) override
     {
         const Theme& theme = context->getTheme();
-        drawRoundedRect(g, background, 0, theme.corners, theme.border, theme.background);
+        if (theme.panelSkin) {
+            drawSkin(g, background, theme.panelSkin);
+        }
+        else {
+            drawRoundedRect(g, background, 0, theme.corners, theme.border, theme.background);
+        }
         child->draw(parentProps, g);
     }
 };

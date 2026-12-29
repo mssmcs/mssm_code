@@ -1,3 +1,4 @@
+#include "canvasimageloader.h"
 #include "canvasrenderer.h"
 #include "paths.h"
 #include "settingspanel.h"
@@ -69,6 +70,7 @@ protected:
         fs::remove_all(assets);
         fs::create_directories(assets);
         fs::copy(SHARED_FONTS_DIR, assets / "fonts");
+        fs::copy(SKINS_DIR, assets / "skins");
         canvas = std::make_unique<CanvasRenderer>(backend);
         canvas->beginFrame(windowWidth, windowHeight);
         g = std::make_unique<TestGraphics>(window, *canvas);
@@ -362,11 +364,108 @@ TEST_F(WidgetsTest, SeparatorGoesAcrossAColumnAndDownARow)
     EXPECT_GT(longestLines().second, 20);
 }
 
+// A picture of 4 x 4 pixels, with red corners, blue edges and a green middle
+class SkinTest : public WidgetsTest
+{
+protected:
+    CanvasImageLoader loader{backend};
+    std::string file;
+
+    void SetUp() override
+    {
+        WidgetsTest::SetUp();
+        file = (assets / "frame.png").string();
+        Image image(loader, 4, 4, GREEN, true);
+        for (int i = 0; i < 4; i++) {
+            for (Vec2i32 p : {Vec2i32{i, 0}, Vec2i32{i, 3}, Vec2i32{0, i}, Vec2i32{3, i}}) {
+                image.setPixel(p.x, p.y, i == 0 || i == 3 ? RED : BLUE);
+            }
+        }
+        image.save(file);
+    }
+
+    void drawSkin(const Skin& skin, int width, int height, Skin::Look look = Skin::Look::normal)
+    {
+        canvas->beginFrame(windowWidth, windowHeight);
+        skin.draw(*canvas, {10, 20}, width, height, look);
+        canvas->endFrame();
+    }
+};
+
+TEST_F(SkinTest, KeepsItsCornersAtAnySize)
+{
+    const Skin skin{loader, file, 1, 3};
+    for (auto [width, height] : {std::pair{12, 12}, {50, 31}, {101, 7}}) {
+        drawSkin(skin, width, height);
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                const bool atSide = x < 3 || x >= width - 3;
+                const bool atEnd = y < 3 || y >= height - 3;
+                ASSERT_EQ(backend.at(10 + x, 20 + y), atSide && atEnd ? RED : atSide || atEnd ? BLUE : GREEN) << x << ", " << y;
+            }
+        }
+        EXPECT_EQ(backend.numDrawn(), width * height);
+    }
+}
+
+TEST_F(SkinTest, SmallerThanItsCornersIsOnlyCorners)
+{
+    const Skin skin{loader, file, 1, 10};
+    drawSkin(skin, 9, 5);
+    EXPECT_EQ(backend.numDrawn(), 45);
+    EXPECT_EQ(std::count(backend.pixels.begin(), backend.pixels.end(), RED), 45);
+}
+
+TEST_F(SkinTest, IsLighterWhenHoveredAndDarkerWhenPressed)
+{
+    const Skin skin{loader, file, 1};
+    drawSkin(skin, 10, 10, Skin::Look::hovered);
+    EXPECT_GT(backend.at(15, 25).r, 0);
+    drawSkin(skin, 10, 10, Skin::Look::pressed);
+    EXPECT_LT(backend.at(15, 25).g, 255);
+}
+
+TEST_F(SkinTest, SaysWhatIsWrongWithTheSizes)
+{
+    EXPECT_THROW((Skin{loader, file, 2}), std::invalid_argument);
+    EXPECT_THROW((Skin{loader, file, -1}), std::invalid_argument);
+    EXPECT_THROW((Skin{loader, file, 1, 0}), std::invalid_argument);
+}
+
+TEST_F(SkinTest, WhatHasNoPictureKeepsItsPlainShape)
+{
+    Theme theme = Theme::dark();
+    theme.panelSkin = Skin{loader, file, 1, 2};
+    int presses = 0;
+    Widgets ui(*g, Corner::topLeft, theme, VStack{MainButton{"Start", [&] { presses++; }}});
+    frame(ui, {move(outside)});
+    EXPECT_EQ(backend.at(10, 10), RED);
+    EXPECT_EQ(backend.at(100, 10), BLUE);
+    EXPECT_GT(std::count(backend.pixels.begin(), backend.pixels.end(), theme.accent), 1000);
+    click(ui, firstRow);
+    EXPECT_EQ(presses, 1);
+}
+
+TEST_F(SkinTest, BuiltInSkinsHaveTheirPictures)
+{
+    double speed = 5;
+    bool sound = true;
+    std::string name = "Al";
+    for (const Theme& theme : {Theme::wood(loader), Theme::stone(loader), Theme::pixel(loader)}) {
+        EXPECT_TRUE(theme.panelSkin && theme.buttonSkin && theme.mainButtonSkin && theme.textBoxSkin);
+        Widgets ui(*g, Corner::topLeft, theme, VStack{Slider{"Speed", &speed, 0, 10}, CheckBox{"Sound", &sound}, TextBox{"Name", &name}, Button{"Restart"}});
+        frame(ui);
+        EXPECT_GT(backend.numDrawn(), 0);
+    }
+}
+
 TEST(ThemeTest, HeadingIsLargerAndBold)
 {
     Theme theme;
     EXPECT_GT(theme.headingFont().getSize(), theme.textSize);
     EXPECT_EQ(theme.headingFont().getFace(), FontFace::RobotoBold);
+    theme.font = FontFace::Pixel;
+    EXPECT_EQ(theme.headingFont().getFace(), FontFace::PixelBold);
     theme.font = FontFace::User1;
     EXPECT_EQ(theme.headingFont().getFace(), FontFace::User1);
 }

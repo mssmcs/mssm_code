@@ -39,10 +39,14 @@ TEST_F(FontSetTest, EachFaceGetsItsOwnFile)
     addFile("fonts/Roboto-Regular.ttf");
     addFile("fonts/Roboto-Bold.ttf");
     addFile("fonts/Roboto-Light.ttf");
+    addFile("fonts/PixelifySans-Regular.ttf");
+    addFile("fonts/PixelifySans-Bold.ttf");
     FontSet fonts = load();
     EXPECT_EQ(fonts.id(FontInfo::Normal(20)), loaded.at("Roboto-Regular.ttf"));
     EXPECT_EQ(fonts.id(FontInfo::Bold(20)), loaded.at("Roboto-Bold.ttf"));
     EXPECT_EQ(fonts.id(FontInfo::Light(20)), loaded.at("Roboto-Light.ttf"));
+    EXPECT_EQ(fonts.id(FontFace::Pixel), loaded.at("PixelifySans-Regular.ttf"));
+    EXPECT_EQ(fonts.id(FontFace::PixelBold), loaded.at("PixelifySans-Bold.ttf"));
 }
 
 TEST_F(FontSetTest, AppsOwnCopyWins)

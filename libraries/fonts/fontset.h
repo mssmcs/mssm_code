@@ -19,7 +19,7 @@ public:
     // or a negative number if it can't be loaded.
     using Loader = std::function<int(const std::string& name, const std::string& path)>;
 
-    static constexpr int NumBuiltIn = 3; // Roboto, RobotoBold, RobotoLight
+    static constexpr int NumBuiltIn = 5; // Roboto, RobotoBold, RobotoLight, Pixel, PixelBold
 
     // File name of a built-in face, such as "Roboto-Bold.ttf" (empty for the User faces)
     static std::string fileName(FontFace face);
