@@ -247,14 +247,15 @@ concept Showable = std::is_arithmetic_v<T> || std::same_as<T, std::string>;
 template <typename T>
 concept Number = std::is_arithmetic_v<T> && !std::same_as<T, bool> && !std::same_as<T, char>;
 
-// Text on the left, such as "Score: 10". The variable has to outlive the widget.
+// Text on the left. With a variable, its value is on the right. The variable has to outlive the widget.
 class Label : public BuilderBase<LayoutLabel>  {
 private:
-    std::function<std::string()> text;
+    std::string text;
+    std::function<std::string()> value{};
 public:
-    Label(std::string text) : text{[text] { return text; }} {}
+    Label(std::string text) : text{std::move(text)} {}
     template <Showable T>
-    Label(std::string name, const T* variable) : text{[name, variable] { return name + ": " + showValue(*variable); }} {}
+    Label(std::string name, const T* variable) : text{std::move(name)}, value{[variable] { return showValue(*variable); }} {}
     operator Builder() const override;
 };
 

@@ -3,25 +3,33 @@
 
 #include "layoutcore.h"
 
+#include <optional>
+
 class LayoutLabel : public LayoutBase {
     std::string text;
     std::function<std::string()> textSource;
     const std::string& currentText();
-    FontInfo sizeAndFace;
+    std::function<std::string()> valueSource;
+    std::optional<int> fontSize;
+    FontInfo font() const;
     HAlign hAlign;
     VAlign vAlign;
     Padding padding{4};
+    bool muted{false};
 public:
     mssm::Color borderColor{mssm::TRANS};
     mssm::Color backgroundColor{mssm::TRANS};
-    mssm::Color textColor{mssm::WHITE};
+    std::optional<mssm::Color> textColor{}; // the theme's if this is empty
 public:
-    LayoutLabel(Private privateTag, LayoutContext* context, std::string text, const FontInfo& sizeAndFace);
+    LayoutLabel(Private privateTag, LayoutContext* context, std::string text, std::optional<int> fontSize);
     virtual ~LayoutLabel();
-    static std::shared_ptr<LayoutLabel> make(LayoutContext* context, std::string text, int fontSize = 20) { return std::make_shared<LayoutLabel>(Private{}, context, text, fontSize); }
+    static std::shared_ptr<LayoutLabel> make(LayoutContext* context, std::string text, std::optional<int> fontSize = {}) { return std::make_shared<LayoutLabel>(Private{}, context, text, fontSize); }
     void setText(std::string newText);
     void setTextSource(std::function<std::string()> source) { textSource = std::move(source); } // asked for the text whenever it is needed
+    // Shown on the right, with the text as its name on the left. Also asked for whenever it is needed.
+    void setValueSource(std::function<std::string()> source) { valueSource = std::move(source); }
     void setHAlign(HAlign align) { hAlign = align; }
+    void setMuted(bool muted) { this->muted = muted; } // for the name of something else
     void setPadding(Padding pad) { padding = pad; }
     std::string getTypeStr() const override { return "Label"; }
     void draw(const PropertyBag& parentProps, mssm::Canvas2d& g) override;

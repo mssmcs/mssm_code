@@ -3,6 +3,7 @@
 #include "softwarebackend.h"
 #include "widgets.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <gtest/gtest.h>
 
@@ -288,6 +289,62 @@ TEST_F(WidgetsTest, GoesInTheChosenCorner)
             EXPECT_EQ(drawn, corner == other);
         }
     }
+}
+
+TEST_F(WidgetsTest, DrawsWithTheColorsOfTheTheme)
+{
+    double speed = 5;
+    bool sound = true;
+    Theme theme = Theme::light();
+    theme.background = Color{200, 100, 50};
+    theme.accent = Color{10, 200, 30};
+    theme.corners = 0;
+    Widgets ui(*g, Corner::topLeft, theme, VStack{Slider{"Speed", &speed, 0, 10}, CheckBox{"Sound", &sound}});
+    frame(ui, {move(outside)});
+    EXPECT_EQ(backend.at(14, 14), theme.background);
+
+    auto count = [&](Color color) { return std::count(backend.pixels.begin(), backend.pixels.end(), color); };
+    const auto halfway = count(theme.accent);
+    EXPECT_GT(halfway, 0);
+    speed = 10;
+    frame(ui);
+    EXPECT_GT(count(theme.accent), halfway); // more of the slider is filled
+    speed = 5;
+    sound = false;
+    frame(ui);
+    EXPECT_LT(count(theme.accent), halfway);
+}
+
+TEST_F(WidgetsTest, ThemeCanChangeWhileTheProgramRuns)
+{
+    std::string name = "Al";
+    Widgets ui(*g, Corner::topLeft, VStack{TextBox{"Name", &name}, Button{"Restart"}});
+    frame(ui, {move(outside)});
+    const auto dark = backend.pixels;
+
+    Theme theme = Theme::arcade();
+    theme.textSize = 30;
+    ui.setTheme(theme);
+    frame(ui);
+    EXPECT_FALSE(backend.pixels == dark);
+
+    Widgets same(*g, Corner::topLeft, theme, VStack{TextBox{"Name", &name}, Button{"Restart"}});
+    const auto changed = backend.pixels;
+    frame(same);
+    EXPECT_TRUE(backend.pixels == changed);
+
+    ui.setTheme(Theme::dark());
+    frame(ui);
+    EXPECT_TRUE(backend.pixels == dark);
+}
+
+TEST(ThemeTest, TextCanBeReadOnTheAccentColor)
+{
+    Theme theme;
+    theme.accent = YELLOW;
+    EXPECT_EQ(theme.textOnAccent(), BLACK);
+    theme.accent = BLUE;
+    EXPECT_EQ(theme.textOnAccent(), WHITE);
 }
 
 TEST(ShowValue, IsShort)

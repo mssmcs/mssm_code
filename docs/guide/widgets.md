@@ -96,6 +96,45 @@ Widgets ui(g, Corner::bottomRight, VStack{
 
 The corners are `topLeft`, `topRight`, `bottomLeft` and `bottomRight`.
 
+## Themes
+
+A theme changes how all the widgets look. Put it after the corner:
+
+```cpp
+Widgets ui(g, Corner::topLeft, Theme::parchment(), VStack{
+    Label{"Bounces", &bounces},
+});
+```
+
+The themes are `dark`, which you get when you don't choose one, `light`, `parchment` and `arcade`.
+
+![The same widgets with the dark, light, parchment and arcade themes](images/widget-themes.png)
+
+You can also start with one of them and change what you like:
+
+```cpp
+Theme theme = Theme::dark();
+theme.accent = ORANGE;
+theme.corners = 0;
+theme.textSize = 26;
+
+Widgets ui(g, Corner::topLeft, theme, VStack{
+    Label{"Bounces", &bounces},
+});
+```
+
+| Setting | What it is |
+|---------|------------|
+| `accent` | The color of the filled part of a slider, and of a check box that is on |
+| `background`, `border` | The colors of the panel |
+| `text`, `mutedText` | The colors of the text, and of the names of values |
+| `control`, `controlBorder` | The colors of buttons, text boxes and empty check boxes |
+| `corners` | How round the corners are, in pixels. 0 makes them square. |
+| `spacing`, `padding` | The space between the widgets, and around them |
+| `textSize`, `font` | The size and font of the text |
+
+To change it while the game runs, use `ui.setTheme(Theme::light());`.
+
 ## Clicks that aren't for the game
 
 A click on a button is still a click in your game, and typing a name still presses keys. Ask `ui` first:

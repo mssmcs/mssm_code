@@ -73,23 +73,30 @@ void LayoutSlider::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
     readVariable();
 
-    // do in resize?
-    handleSize = std::max(minHandleSize, static_cast<int>((isHorizontal ? width : height)*proportion));
-    int handlePos = posFromValue(value);
-    RectI handleRect = calcHandleRect(handlePos);
-    
-    const auto medGrey = rgb(35, 35, 35);
-    const auto darkGrey = rgb(10,10,10);
-    const auto ltGrey = rgb(84, 84, 84);
-    
-    drawRect(g, *this, TRANS, hovering ? medGrey : darkGrey);
-    handleRect.shrink(2);
-    drawRect(g, handleRect, TRANS, hovering ? rgb(130, 130, 130) : ltGrey);
+    const Theme& theme = context->getTheme();
+    const RectI handleRect = calcHandleRect(posFromValue(value));
+    const Vec2i32 middle = handleRect.center();
+
+    RectI track = isHorizontal ? RectI{{pos.x, middle.y - trackSize / 2}, width, trackSize}
+                               : RectI{{middle.x - trackSize / 2, pos.y}, trackSize, height};
+    drawRoundedRect(g, track, 0, std::min(theme.corners, trackSize / 3), theme.controlBorder, theme.control);
+
+    // from the smallest value to the handle
+    (isHorizontal ? track.width : track.height) = isHorizontal ? middle.x - pos.x : middle.y - pos.y;
+    drawRoundedRect(g, track, 0, std::min(theme.corners, trackSize / 3), theme.accent, theme.accent);
+
+    const Color handleColor = hovering ? theme.hovered(theme.accent) : theme.accent;
+    if (2 * theme.corners >= handleSize / 2) {
+        g.ellipse(cast<Vec2d>(middle), handleSize, handleSize, handleColor, handleColor);
+    }
+    else {
+        drawRoundedRect(g, handleRect, 0, 2 * theme.corners, handleColor, handleColor);
+    }
 }
 
 SizeBound2d LayoutSlider::getBound(const PropertyBag& parentProps)
 {
-    return SizeBound2d{SizeBound{50}, SizeBound{30}};
+    return isHorizontal ? SizeBound2d{SizeBound{50}, SizeBound{22}} : SizeBound2d{SizeBound{22}, SizeBound{50}};
 }
 
 void LayoutSlider::resize(const PropertyBag& parentProps, const RectI& rect)

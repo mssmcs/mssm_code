@@ -1,0 +1,58 @@
+#include "theme.h"
+
+#include <cmath>
+
+using namespace mssm;
+
+Theme Theme::light()
+{
+    Theme theme;
+    theme.background = Color{246, 247, 250, 245};
+    theme.border = Color{198, 204, 215};
+    theme.text = Color{31, 36, 48};
+    theme.mutedText = Color{92, 102, 122};
+    theme.control = Color{255, 255, 255};
+    theme.controlBorder = Color{180, 188, 202};
+    theme.accent = Color{47, 111, 237};
+    return theme;
+}
+
+Theme Theme::parchment()
+{
+    Theme theme;
+    theme.background = Color{239, 224, 189, 247};
+    theme.border = Color{138, 106, 58};
+    theme.text = Color{58, 41, 20};
+    theme.mutedText = Color{115, 88, 48};
+    theme.control = Color{226, 205, 157};
+    theme.controlBorder = Color{167, 134, 80};
+    theme.accent = Color{156, 61, 34};
+    theme.corners = 3;
+    return theme;
+}
+
+Theme Theme::arcade()
+{
+    Theme theme;
+    theme.background = Color{11, 6, 24, 245};
+    theme.border = Color{255, 63, 164};
+    theme.text = Color{233, 251, 255};
+    theme.mutedText = Color{143, 216, 232};
+    theme.control = Color{28, 16, 56};
+    theme.controlBorder = Color{91, 53, 176};
+    theme.accent = Color{39, 224, 255};
+    theme.corners = 0;
+    return theme;
+}
+
+Color Theme::textOnAccent() const
+{
+    const double brightness = 0.299 * accent.r + 0.587 * accent.g + 0.114 * accent.b;
+    return brightness > 145 ? BLACK : WHITE;
+}
+
+Color Theme::mix(Color a, Color b, double amount)
+{
+    auto between = [amount](int from, int to) { return static_cast<int>(std::lround(from + (to - from) * amount)); };
+    return Color{between(a.r, b.r), between(a.g, b.g), between(a.b, b.b), static_cast<int>(a.a)};
+}

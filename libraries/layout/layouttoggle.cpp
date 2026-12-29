@@ -13,25 +13,26 @@ LayoutToggle::LayoutToggle(Private privateTag, LayoutContext *context, ToggleSty
 void LayoutToggle::draw(const PropertyBag &parentProps, mssm::Canvas2d &g)
 {
     bool checked = parentProps.getProperty<bool>("Checked");
+    const Theme& theme = context->getTheme();
     switch (style) {
     case ToggleStyle::expander:
         if (checked) {
-            g.text(cast<Vec2d>(thisRect().center()), 30, "-", BLACK, HAlign::center, VAlign::center);
+            g.text(cast<Vec2d>(thisRect().center()), 30, "-", theme.text, HAlign::center, VAlign::center);
         }
         else {
-            g.text(cast<Vec2d>(thisRect().center()), 30, "+", BLACK, HAlign::center, VAlign::center);
+            g.text(cast<Vec2d>(thisRect().center()), 30, "+", theme.text, HAlign::center, VAlign::center);
         }
         break;
     case ToggleStyle::checkbox:
-        drawRect(g, thisRect(), WHITE, TRANS);
+        drawRect(g, thisRect(), theme.controlBorder, TRANS);
         if (checked) {
-            g.text(cast<Vec2d>(thisRect().center()), 30, "X", BLACK, HAlign::center, VAlign::center);
+            g.text(cast<Vec2d>(thisRect().center()), 30, "X", theme.text, HAlign::center, VAlign::center);
         }
         break;
     case ToggleStyle::radio:
-        g.ellipseV(thisRect().center(), width*3/4, height*3/4, BLACK);
+        g.ellipseV(thisRect().center(), width*3/4, height*3/4, theme.text);
         if (checked) {
-            g.ellipseV(thisRect().center(), width/2, height/2, BLACK, BLACK);
+            g.ellipseV(thisRect().center(), width/2, height/2, theme.text, theme.text);
         }
         break;
     }

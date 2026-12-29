@@ -53,6 +53,12 @@ Hold **Alt** during run to see per-frame stats such as `resized:` in the overlay
 | Scroll offset change (`LayoutScrollBar`, scroll wheel on content) | |
 | Any change that requires `resize()` to re-read child bounds or positions | |
 
+## Themes
+
+`LayoutContext` has a `mssm::Theme` (`theme.h`), which every widget reads when it is measured and drawn. So don't put colors or sizes in a widget's own code, and don't copy them when it is made: `context->setTheme()` can change them at any time. The settings of a widget itself, such as `LayoutLabel::textColor` or `setInnerMargins()`, win over the theme.
+
+Text boxes use `LayoutContext::defaultFont()`. `Widgets` sets it to the theme's font.
+
 ## LayoutHelper DSL
 
 Build UIs with `LayoutHelper::Builder` — a `std::function<LayoutPtr(LayoutContext*)>` — often produced by nested helpers in `layouthelper.h`.

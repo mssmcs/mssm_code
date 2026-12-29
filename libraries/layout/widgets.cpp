@@ -9,7 +9,6 @@ using namespace mssm;
 class Widgets::Panel : public LayoutAdapter
 {
     static constexpr int gap = 10;       // between the panel and the edge of the window
-    static constexpr int padding = 8;    // around the widgets
     static constexpr int minWidth = 200; // so the panel doesn't change size with every number
 
     Corner corner;
@@ -31,6 +30,7 @@ public:
     void resize(const PropertyBag& parentProps, const RectI& rect) override
     {
         setRect(rect);
+        const int padding = context->getTheme().padding;
         const auto bound = child->getBound(parentProps);
         const int w = std::min(std::max(bound.xBound.minSize + 2 * padding, minWidth), std::max(0, rect.width - 2 * gap));
         const int h = std::min(bound.yBound.minSize + 2 * padding, std::max(0, rect.height - 2 * gap));
@@ -44,22 +44,30 @@ public:
 
     void draw(const PropertyBag& parentProps, Canvas2d& g) override
     {
-        drawRoundedRect(g, background, 0, 6, rgb(70, 70, 70), Color{20, 20, 20, 210});
+        const Theme& theme = context->getTheme();
+        drawRoundedRect(g, background, 0, theme.corners, theme.border, theme.background);
         child->draw(parentProps, g);
     }
 };
 
-Widgets::Widgets(CoreWindow& window, Canvas2d& canvas, Corner corner, LayoutHelper::Builder widgets)
+Widgets::Widgets(CoreWindow& window, Canvas2d& canvas, Corner corner, const Theme& theme, LayoutHelper::Builder widgets)
     : window{window}
     , canvas{canvas}
-    , context{window, canvas}
+    , context{window, canvas, theme.fontInfo()}
     , panel{Panel::make(&context, corner, widgets(&context))}
     , manager{&context, panel}
 {
+    context.setTheme(theme);
     manager.showStatsOnAlt = false; // a game may use Alt
 }
 
 Widgets::~Widgets() = default;
+
+void Widgets::setTheme(const Theme& theme)
+{
+    context.setTheme(theme);
+    context.setDefaultFont(theme.fontInfo());
+}
 
 void Widgets::draw()
 {

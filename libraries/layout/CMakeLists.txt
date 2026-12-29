@@ -36,6 +36,7 @@ layoutlabel.cpp layoutlabel.h
 layoutimage.cpp layoutimage.h
 layouttoggle.cpp layouttoggle.h
 windowlayoutcontext.cpp windowlayoutcontext.h
+theme.cpp theme.h
 widgets.cpp widgets.h
 )
 

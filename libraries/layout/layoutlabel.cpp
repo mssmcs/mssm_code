@@ -4,8 +4,8 @@
 
 using namespace mssm;
 
-LayoutLabel::LayoutLabel(Private privateTag, LayoutContext *context, std::string text, const FontInfo &sizeAndFace)
-    : LayoutBase{context}, text{text}, sizeAndFace{sizeAndFace}
+LayoutLabel::LayoutLabel(Private privateTag, LayoutContext *context, std::string text, std::optional<int> fontSize)
+    : LayoutBase{context}, text{text}, fontSize{fontSize}
 {
     hAlign = HAlign::center;
     vAlign = VAlign::center;
@@ -15,6 +15,12 @@ LayoutLabel::LayoutLabel(Private privateTag, LayoutContext *context, std::string
 
 LayoutLabel::~LayoutLabel()
 {
+}
+
+FontInfo LayoutLabel::font() const
+{
+    const Theme& theme = context->getTheme();
+    return {theme.font, fontSize.value_or(theme.textSize)};
 }
 
 const std::string& LayoutLabel::currentText()
@@ -33,19 +39,39 @@ void LayoutLabel::setText(std::string newText)
 
 void LayoutLabel::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
-    const RectI contentRect = shrunk(thisRect(), padding);
+    RectI contentRect = shrunk(thisRect(), padding);
+    contentRect.pos.y += 1; // most letters have nothing below the line, so they look too high without this
     const Vec2d tPos = textPos(contentRect, hAlign, vAlign);
     if (borderColor.a > 0 || backgroundColor.a > 0) {
         drawRect(g, thisRect(), borderColor, backgroundColor);
     }
-    g.text(tPos, sizeAndFace, currentText(), textColor, hAlign, vAlign);
+    const Theme& theme = context->getTheme();
+    Color color = theme.text;
+    if (textColor) {
+        color = *textColor;
+    }
+    else if (parentProps.hasProperty("TextColor")) {
+        color = parentProps.getProperty<Color>("TextColor"); // on a button with the accent color
+    }
+    else if (valueSource || muted) {
+        color = theme.mutedText;
+    }
+    g.text(tPos, font(), currentText(), color, hAlign, vAlign);
+    if (valueSource) {
+        g.text(textPos(contentRect, HAlign::right, vAlign), font(), valueSource(), theme.text, HAlign::right, vAlign);
+    }
 }
 
 SizeBound2d LayoutLabel::getBound(const PropertyBag& parentProps)
 {
     TextExtents extents;
-    context->textExtents(sizeAndFace, currentText(), extents);
-    SizeBound2d bound{SizeBound(extents.textWidth), SizeBound(extents.fontHeight, extents.fontHeight)};
+    context->textExtents(font(), currentText(), extents);
+    double textWidth = extents.textWidth;
+    if (valueSource) {
+        constexpr int gap = 12; // between the name and the value
+        textWidth += gap + context->textWidth(font(), valueSource());
+    }
+    SizeBound2d bound{SizeBound(textWidth), SizeBound(extents.fontHeight, extents.fontHeight)};
     grow(bound, padding);
     return bound;
     

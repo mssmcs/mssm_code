@@ -8,9 +8,8 @@ class LayoutSlider : public LayoutBase {
     bool isHorizontal{false};
     bool hovering = false;
 public:
-    double proportion{0.2}; // proportion of the length of the overall slider taken up by handle
-    int minHandleSize{20};  // lower bound on handle size (pixels)
-    int handleSize{20};     // size in pixels of the handle
+    static constexpr int handleSize{16}; // pixels
+    static constexpr int trackSize{6};   // how thick the line is that the handle is on
     // int sliderLength{}   // width of control for now
     
     // next three values describe the current and range of possible values
@@ -50,9 +49,9 @@ public:
     constexpr double valueFromPos(double pos) const { return valueFromT(tFromPos(pos)); }
     constexpr RectI calcHandleRect(int handlePos) const {
         if (isHorizontal) {
-            return {pos.x+handlePos, pos.y, handleSize, height};
+            return {pos.x+handlePos, pos.y+(height-handleSize)/2, handleSize, handleSize};
         }
-        return {pos.x, pos.y+handlePos, width, handleSize};
+        return {pos.x+(width-handleSize)/2, pos.y+handlePos, handleSize, handleSize};
     }
 };
 

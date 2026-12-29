@@ -55,7 +55,7 @@ LayoutBase::EvtRes LayoutDragHandle::onMouse(const PropertyBag& parentProps, Mou
 
 void LayoutDragHandle::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
 {
-    drawRect(g, thisRect(), WHITE, BLUE);
+    drawRect(g, thisRect(), context->getTheme().text, context->getTheme().accent);
 }
 
 SizeBound2d LayoutDragHandle::getBound(const PropertyBag& parentProps)

@@ -175,153 +175,93 @@ void LayoutButton::draw(const PropertyBag& parentProps, mssm::Canvas2d& g)
     if (checkedVariable) {
         checked = *checkedVariable;
     }
-    switch (type) {
-    case ButtonType::normal:
-        drawMomentary(parentProps, g, mode);
-        break;
-    case ButtonType::checkbox:
-        drawCheckbox(parentProps, g, mode);
-        break;
-    case ButtonType::radio:
-        drawRadio(parentProps, g, mode);
-        break;
+    if (showCheckMark) {
+        drawCheckMark(g);
+        child->draw(parentProps, g);
+        return;
     }
-}
 
-void LayoutButton::drawCommon(const PropertyBag &parentProps, mssm::Canvas2d &g, mssm::Color color)
-{
-    RectI buttonRect = thisRect();
-    
-    
-    switch (style) {
-    case DrawStyle::button:
-        if (roundRadius > 0) {
-            drawRoundedRect(g, buttonRect, 0, roundRadius, light(color), color);
+    const Theme& theme = context->getTheme();
+    const bool isTab = style != DrawStyle::button && style != DrawStyle::menu;
+    const bool isOn = checked && type != ButtonType::normal;
+    const bool isAccent = isOn && style == DrawStyle::button;
+
+    Color fill = theme.control;
+    if (isAccent) {
+        fill = theme.accent;
+    }
+    else if (isOn && style == DrawStyle::menu) {
+        fill = theme.pressed(fill);
+    }
+    else if (isTab && !isOn) {
+        fill = theme.background;
+    }
+    if (mode == DrawMode::hover && !(isTab && isOn)) {
+        fill = theme.hovered(fill);
+    }
+    else if (mode == DrawMode::pressing && !isTab) {
+        fill = theme.pressed(fill);
+    }
+    drawFrame(g, isAccent ? fill : theme.controlBorder, fill);
+
+    if (child) {
+        if (isAccent) {
+            child->draw(parentProps.withModification("TextColor", theme.textOnAccent()), g);
         }
         else {
-            drawRect(g, buttonRect, light(color), color);
+            child->draw(parentProps, g);
         }
-        break;
-    case DrawStyle::tabTop:
-        buttonRect.growDown(roundRadius);
-        drawRoundedRect(g, buttonRect, 0, roundRadius, light(color), color);
-        break;
-    case DrawStyle::tabBottom:
-        buttonRect.growUp(roundRadius);
-        drawRoundedRect(g, buttonRect, 0, roundRadius, light(color), color);
-        break;
-    case DrawStyle::tabLeft:
-        buttonRect.growRight(roundRadius);
-        drawRoundedRect(g, buttonRect, 0, roundRadius, light(color), color);
-        break;
-    case DrawStyle::tabRight:
-        buttonRect.growLeft(roundRadius);
-        drawRoundedRect(g, buttonRect, 0, roundRadius, light(color), color);
-        break;
-    case DrawStyle::menu:
-        drawRect(g, *this, light(color), color);
-        break;
     }
-    
-    //drawRect(g, buttonRect, RED, TRANSPARENT);
 }
 
-void LayoutButton::drawMomentary(const PropertyBag &parentProps, mssm::Canvas2d &g, DrawMode mode)
+void LayoutButton::drawFrame(mssm::Canvas2d &g, mssm::Color border, mssm::Color fill)
 {
-    mssm::Color color;
-    
-    switch (mode) {
-    case DrawMode::normal:
-        color = rgb(40, 40, 40);
+    const int corners = context->getTheme().corners;
+    RectI rect = thisRect();
+    switch (style) {
+    case DrawStyle::button:
         break;
-    case DrawMode::hover:
-        color = rgb(70, 70, 70);
+    case DrawStyle::tabTop: // a tab's other side is under what it belongs to
+        rect.growDown(corners);
         break;
-    case DrawMode::pressing:
-        color = rgb(101, 101, 101);
+    case DrawStyle::tabBottom:
+        rect.growUp(corners);
         break;
+    case DrawStyle::tabLeft:
+        rect.growRight(corners);
+        break;
+    case DrawStyle::tabRight:
+        rect.growLeft(corners);
+        break;
+    case DrawStyle::menu:
+        drawRect(g, rect, border, fill);
+        return;
     }
-    
-    drawCommon(parentProps, g, color);
-    
-    if (child) {
-        child->draw(parentProps, g);
-    }
+    drawRoundedRect(g, rect, 0, corners, border, fill);
 }
 
 void LayoutButton::drawCheckMark(mssm::Canvas2d &g)
 {
-    constexpr double size = 14;
-    const RectI rect = thisRect();
-    const Vec2d corner{rect.left() + roundRadius / 2 + 4.0, rect.pos.y + (rect.height - size) / 2};
-    g.rect(corner, size, size, GREY, rgb(10, 10, 10));
+    constexpr int size = 18;
+    const Theme& theme = context->getTheme();
+    const RectI box{{pos.x, pos.y + (height - size) / 2}, size, size};
+    Color fill = checked ? theme.accent : theme.control;
+    if (mode != DrawMode::normal) {
+        fill = theme.hovered(fill);
+    }
+    drawRoundedRect(g, box, 0, std::min(theme.corners, 5), checked ? fill : theme.controlBorder, fill);
     if (checked) {
-        for (double thickness : {0.0, 1.0}) {
-            g.polyline({corner + Vec2d{3, 6 + thickness}, corner + Vec2d{6, 9 + thickness}, corner + Vec2d{11, 3 + thickness}}, WHITE);
+        const Vec2d corner = cast<Vec2d>(box.upperLeft());
+        for (double thickness : {0.0, 0.5, 1.0}) {
+            g.polyline({corner + Vec2d{4, 8.5 + thickness}, corner + Vec2d{7.5, 12 + thickness}, corner + Vec2d{14, 5 + thickness}}, theme.textOnAccent());
         }
     }
-}
-
-void LayoutButton::drawCheckbox(const PropertyBag &parentProps, mssm::Canvas2d &g, DrawMode mode)
-{
-    mssm::Color color;
-    
-    if (checked && !showCheckMark) {
-        color = rgb(101, 101, 101);
-    }
-    else {
-        switch (mode) {
-        case DrawMode::normal:
-            color = rgb(40, 40, 40);
-            break;
-        case DrawMode::hover:
-            color = rgb(70, 70, 70);
-            break;
-        case DrawMode::pressing:
-            color = rgb(101, 101, 101);
-            break;
-        }
-    }
-    
-    drawCommon(parentProps, g, color);
-    
-    child->draw(parentProps, g);
-
-    if (showCheckMark) {
-        drawCheckMark(g);
-    }
-}
-
-void LayoutButton::drawRadio(const PropertyBag &parentProps, mssm::Canvas2d &g, DrawMode mode)
-{
-    mssm::Color color;
-    
-    if (checked) {
-        color = rgb(101, 101, 101);
-    }
-    else {
-        switch (mode) {
-        case DrawMode::normal:
-            color = rgb(40, 40, 40);
-            break;
-        case DrawMode::hover:
-            color = rgb(70, 70, 70);
-            break;
-        case DrawMode::pressing:
-            color = rgb(101, 101, 101);
-            break;
-        }
-    }
-    
-    drawCommon(parentProps, g, color);
-    
-    child->draw(parentProps, g);
 }
 
 SizeBound2d LayoutButton::getBound(const PropertyBag& parentProps)
 {
     auto bound = child->getBound(parentProps);
-    bound.grow(roundRadius/2,roundRadius/2);
+    bound.grow(contentInset(), contentInset());
     return bound;
 }
 
@@ -329,7 +269,7 @@ void LayoutButton::resize(const PropertyBag& parentProps, const RectI& rect)
 {
     setRect(rect);
     if (child) {
-        child->resize(parentProps, rect.makeInset(roundRadius/2));
+        child->resize(parentProps, rect.makeInset(contentInset()));
     }
 }
 
