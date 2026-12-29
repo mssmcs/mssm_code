@@ -4,6 +4,7 @@ mssm_add_gtest(window_tests
         frame_test.cpp
         gamepad_test.cpp
         mouse_test.cpp
+        settings_test.cpp
         testwindow.h
     LINK_LIBS
         mssm_window

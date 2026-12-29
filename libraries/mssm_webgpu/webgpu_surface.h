@@ -31,8 +31,12 @@ public:
     // this time, for example because the window is minimized.
     WGPUTextureView beginFrame(uint32_t newWidth, uint32_t newHeight);
 
-    // Shows the frame. This waits for the monitor's refresh.
+    // Shows the frame. This waits for the monitor's refresh, unless vsync is off.
     void present();
+
+    // Whether present waits for the monitor's refresh, as it does at first. Without that, a frame can
+    // replace the one before while the monitor shows it. Call this between frames.
+    void setVsync(bool vsync);
 
     WGPUTextureFormat getFormat() const { return format; }
 };

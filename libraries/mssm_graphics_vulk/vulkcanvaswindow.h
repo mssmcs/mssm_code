@@ -47,6 +47,7 @@ protected:
     void configure() override;
     bool beginDrawing(bool wasResized) override;
     void endDrawing(bool isClosing) override;
+    void handleVsync(bool vsync) override;
 };
 
 #endif // VULKCANVASWINDOW_H

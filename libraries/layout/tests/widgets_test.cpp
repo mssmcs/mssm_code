@@ -1,5 +1,6 @@
 #include "canvasrenderer.h"
 #include "paths.h"
+#include "settingspanel.h"
 #include "softwarebackend.h"
 #include "widgets.h"
 
@@ -415,3 +416,110 @@ TEST(ShowValue, IsShort)
 }
 
 } // namespace
+
+class SettingsPanelTest : public WidgetsTest
+{
+protected:
+    std::string file = (fs::temp_directory_path() / "mssm_settings_panel_test.txt").string();
+
+    void SetUp() override
+    {
+        fs::remove(file);
+        WidgetsTest::SetUp();
+    }
+    void TearDown() override
+    {
+        WidgetsTest::TearDown();
+        fs::remove(file);
+    }
+
+    void frame(SettingsPanel& panel, std::vector<Event> events = {})
+    {
+        startFrame(std::move(events));
+        panel.draw();
+        canvas->endFrame();
+    }
+    void click(SettingsPanel& panel, Vec2d pos)
+    {
+        frame(panel, {press(pos)});
+        frame(panel, {release(pos)});
+    }
+
+    // Clicks down the panel until something changes
+    template <typename CHANGED>
+    bool clickUntil(SettingsPanel& panel, int x, CHANGED changed)
+    {
+        for (int y = 20; y < windowHeight && !changed(); y += 8) {
+            click(panel, {double(x), double(y)});
+        }
+        return changed();
+    }
+};
+
+TEST_F(SettingsPanelTest, KeyOpensAndClosesIt)
+{
+    SettingsPanel panel(*g, {}, file);
+    frame(panel);
+    EXPECT_FALSE(panel.isOpen());
+    frame(panel, {key(Key::F10)});
+    EXPECT_TRUE(panel.isOpen());
+    EXPECT_TRUE(window.isInputMuted());
+    frame(panel, {key(Key::F10)});
+    EXPECT_FALSE(panel.isOpen());
+    EXPECT_FALSE(window.isInputMuted());
+
+    panel.setKey(Key::F9);
+    frame(panel, {key(Key::F10)});
+    EXPECT_FALSE(panel.isOpen());
+    frame(panel, {key(Key::F9)});
+    EXPECT_TRUE(panel.isOpen());
+    frame(panel, {key(Key::ESC)});
+    EXPECT_FALSE(panel.isOpen());
+}
+
+TEST_F(SettingsPanelTest, InputComesBackWhenThePanelIsGone)
+{
+    {
+        SettingsPanel panel(*g, {}, file);
+        panel.setOpen(true);
+        EXPECT_TRUE(window.isInputMuted());
+    }
+    EXPECT_FALSE(window.isInputMuted());
+}
+
+TEST_F(SettingsPanelTest, ChoicesAreSavedForTheNextTime)
+{
+    const auto vsyncIsOff = [&] { return !window.settings().vsync; };
+    {
+        SettingsPanel panel(*g, {}, file);
+        frame(panel);
+        EXPECT_FALSE(clickUntil(panel, 120, vsyncIsOff)); // it's closed
+        EXPECT_FALSE(fs::exists(file));
+        panel.setOpen(true);
+        frame(panel);
+        EXPECT_TRUE(clickUntil(panel, 120, vsyncIsOff));
+        frame(panel);
+    }
+    window.settings() = {};
+    SettingsPanel panel(*g, {}, file);
+    EXPECT_FALSE(window.settings().vsync);
+    EXPECT_FALSE(window.settings().fullScreen);
+}
+
+TEST_F(SettingsPanelTest, DefaultsAreWhatTheProgramChose)
+{
+    window.settings().fullScreen = true;
+    GraphicsSettings{.vsync = false, .fullScreen = false}.save(file);
+    SettingsPanel panel(*g, {}, file);
+    EXPECT_FALSE(window.settings().vsync);
+    EXPECT_FALSE(window.settings().fullScreen);
+
+    panel.setOpen(true);
+    frame(panel);
+    // From the bottom, so that this gets to the button before the check boxes
+    for (int y = windowHeight - 10; y > 0 && !window.settings().vsync; y -= 8) {
+        click(panel, {120, double(y)});
+    }
+    EXPECT_TRUE(window.settings().vsync);
+    EXPECT_TRUE(window.settings().fullScreen);
+}

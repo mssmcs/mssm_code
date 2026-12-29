@@ -22,6 +22,7 @@
 #include <GLFW/glfw3native.h>
 #include <X11/Xutil.h>
 #undef None
+#undef KeyPress
 
 using namespace mssm;
 namespace fs = std::filesystem;
@@ -51,6 +52,7 @@ int numWindows()
 // getWindow is only for derived classes
 struct WindowAccess : CoreWindowGLFW {
     using CoreWindowGLFW::getWindow;
+    using CoreWindowGLFW::postEvent;
 };
 
 template <typename G>
@@ -303,6 +305,72 @@ TEST_F(GraphicsWindowTest, DrawsEverywhereAfterResizing)
         }
         EXPECT_TRUE(shows(g, size - 5, size - 5, GREEN));
     }
+}
+
+TEST_F(GraphicsWindowTest, KeepsDrawingWhenVsyncChanges)
+{
+    Graphics g("test", 200, 200);
+    Image    red(g, 40, 40, RED);
+    Image    green(g, 40, 40, GREEN);
+    for (bool vsync : {false, true, false}) {
+        g.settings().vsync = vsync;
+        drawFrames(g, vsync ? red : green);
+        EXPECT_TRUE(shows(g, 20, 20, vsync ? RED : GREEN));
+    }
+}
+
+TEST_F(GraphicsWindowTest, FullScreenComesAndGoes)
+{
+    Graphics g("test", 200, 150);
+    auto*    window = (dynamic_cast<CoreWindowGLFW&>(*g.getWindow()).*&WindowAccess::getWindow)();
+    glfwSetWindowPos(window, 70, 30);
+    const GLFWvidmode* screen = glfwGetVideoMode(glfwGetPrimaryMonitor());
+
+    auto drawUntilWidthIs = [&](int width) {
+        for (int i = 0; i < 1000 && (g.width() != width || i < 3); i++) {
+            ASSERT_TRUE(g.draw());
+            g.rect({0, 0}, g.width(), g.height(), GREEN, GREEN);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        EXPECT_EQ(g.width(), width);
+        EXPECT_TRUE(shows(g, width - 5, g.height() - 5, GREEN));
+    };
+    drawUntilWidthIs(200);
+    g.settings().fullScreen = true;
+    drawUntilWidthIs(screen->width);
+    EXPECT_NE(glfwGetWindowMonitor(window), nullptr);
+
+    g.settings().fullScreen = false;
+    drawUntilWidthIs(200);
+    EXPECT_EQ(glfwGetWindowMonitor(window), nullptr);
+    EXPECT_EQ(g.height(), 150);
+    int x{};
+    int y{};
+    glfwGetWindowPos(window, &x, &y);
+    EXPECT_EQ(x, 70);
+    EXPECT_EQ(y, 30);
+}
+
+TEST_F(GraphicsWindowTest, MutedInputStaysWithTheWindow)
+{
+    Graphics g("test", 200, 200);
+    auto&    window = dynamic_cast<CoreWindowGLFW&>(*g.getWindow());
+    auto     press = [&] { (window.*&WindowAccess::postEvent)(0, 0, EvtType::KeyPress, ModKey::None, 'A'); };
+    g.draw();
+    press();
+    EXPECT_TRUE(g.onKeyPress('A'));
+
+    window.muteInput(true);
+    g.draw();
+    press();
+    EXPECT_FALSE(g.onKeyPress('A'));
+    EXPECT_TRUE(window.onKeyPress('A'));
+
+    window.muteInput(false);
+    g.draw();
+    press();
+    EXPECT_TRUE(g.onKeyPress('A'));
+    EXPECT_EQ(g.events().size(), 1);
 }
 
 #ifdef TEST_TIME_STATS

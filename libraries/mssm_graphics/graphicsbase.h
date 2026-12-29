@@ -15,6 +15,7 @@
 #include "soundengine.h"
 
 #include "graphicsbackend.h"
+#include "mutedevents.h"
 #include "windowevents.h"
 
 void splitRows(std::deque<std::string>& lines, const std::string& str, size_t keepLast);
@@ -67,6 +68,7 @@ protected:
     std::unique_ptr<GraphicsBackendBase<WINDOW, CANVAS>> backend; // owns the window and the canvas
     WINDOW *window{};
     CANVAS *canvas{};
+    std::unique_ptr<mssm::MutedEvents> mutedEvents; // used instead of the window's while its input is muted
 public:
     GraphicsBase(std::string title, int width, int height, std::function<GraphicsBackendBase<WINDOW, CANVAS> *(std::string title, int width, int height)> loadGraphicsBackend);
     virtual ~GraphicsBase() {}
@@ -124,6 +126,10 @@ public:
     // the player a key that ends it, such as Esc.
     void captureMouse(bool capture) { window->captureMouse(capture); }
 
+    // Vsync and full screen. Changes take effect at the next draw. To let the player change them,
+    // use SettingsPanel in settingspanel.h.
+    GraphicsSettings& settings() { return window->settings(); }
+
     bool draw();
     void drawFromStream(std::stringstream &ss, std::deque<std::string> &lines, Vec2d start, Color c);
 
@@ -150,6 +156,7 @@ mssm::GraphicsBase<WINDOW, CANVAS>::GraphicsBase(std::string title,
     canvas = backend->getCanvas1();
     window = backend->getWindow1();
     eventSource = backend->eventSource();
+    mutedEvents = std::make_unique<MutedEvents>(eventSource);
 }
 
 template <typename WINDOW, typename CANVAS>
@@ -174,7 +181,10 @@ bool mssm::GraphicsBase<WINDOW, CANVAS>::draw()
     std::deque<std::string> lines;
     drawFromStream(cout, lines, { 10, 20 }, PURPLE);
     drawFromStream(cerr, cerrLines, { canvas->width()/2, 20 }, RED);
-    return window->update(true);
+    const bool isOpen = window->update(true);
+    mutedEvents->update();
+    eventSource = window->isInputMuted() ? mutedEvents.get() : backend->eventSource();
+    return isOpen;
 }
 
 

@@ -23,7 +23,7 @@ void VulkCanvasSurface::configure(uint32_t newWidth, uint32_t newHeight)
     device.waitForIdle();
     pictures.clear();
     swapChain.reset(); // a window can only have one
-    swapChain = std::make_unique<VulkSwapChain>(device, surface, VkExtent2D{newWidth, newHeight});
+    swapChain = std::make_unique<VulkSwapChain>(device, surface, VkExtent2D{newWidth, newHeight}, hasVsync);
     width = newWidth;
     height = newHeight;
     isOutdated = false;
@@ -38,6 +38,12 @@ void VulkCanvasSurface::configure(uint32_t newWidth, uint32_t newHeight)
         debugVkCall("vkCreateSemaphore", device.fn.vkCreateSemaphore(device, &info, nullptr, &semaphore));
         pictures.push_back({view, VulkHandle<VkSemaphore>{device, semaphore}});
     }
+}
+
+void VulkCanvasSurface::setVsync(bool vsync)
+{
+    hasVsync = vsync;
+    isOutdated = true; // so the next frame makes a new swap chain
 }
 
 bool VulkCanvasSurface::beginFrame(VulkCanvasBackend& backend, uint32_t newWidth, uint32_t newHeight)

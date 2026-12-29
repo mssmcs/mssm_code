@@ -29,6 +29,7 @@ class VulkCanvasSurface
     uint32_t width{0}; // what the swap chain was made for
     uint32_t height{0};
     bool isOutdated{false};
+    bool hasVsync{true};
 
 public:
     // Both must outlive this object. The surface is the window's.
@@ -41,6 +42,10 @@ public:
 
     // Shows the frame
     void present();
+
+    // Whether frames wait for the monitor's refresh, as they do at first. Without that, a frame can
+    // replace the one before while the monitor shows it. Call this between frames.
+    void setVsync(bool vsync);
 
     VkFormat getFormat() const { return swapChain->getImageFormat(); }
 

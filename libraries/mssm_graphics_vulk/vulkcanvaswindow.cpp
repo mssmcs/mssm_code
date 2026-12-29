@@ -67,3 +67,8 @@ void VulkCanvasWindow::endDrawing(bool /*isClosing*/)
     surface->present();
     frameTimes.finish(FrameTimes::Present);
 }
+
+void VulkCanvasWindow::handleVsync(bool vsync)
+{
+    surface->setVsync(vsync);
+}

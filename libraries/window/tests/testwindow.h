@@ -13,6 +13,9 @@ public:
 
     TestWindow() : CoreWindow{"Test", 100, 100} {}
     using CoreWindow::postEvent;
+    std::vector<bool> vsyncChanges;
+    int fullScreenChanges{0};
+
     void nextFrame() { update(true); }
     void press(mssm::Key key) { postEvent(0, 0, mssm::EvtType::KeyPress, mssm::ModKey::None, key); }
     void moveMouse(double x, double y) { setMousePos(x, y); }
@@ -27,7 +30,8 @@ public:
     void setCursor(mssm::CoreWindowCursor) override {}
 protected:
     bool shouldClose() const override { return false; }
-    void handleToggleFullScreen() override {}
+    void handleToggleFullScreen() override { fullScreenChanges++; }
+    void handleVsync(bool vsync) override { vsyncChanges.push_back(vsync); }
     void handleCaptureMouse(bool) override {}
     void pollEvents() override { updateGamepads(devices); }
     bool beginDrawing(bool) override { return true; }

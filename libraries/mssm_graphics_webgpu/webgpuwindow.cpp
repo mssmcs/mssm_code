@@ -65,3 +65,8 @@ void WebGpuWindow::endDrawing(bool /*isClosing*/)
     surface->present();
     frameTimes.finish(FrameTimes::Present);
 }
+
+void WebGpuWindow::handleVsync(bool vsync)
+{
+    surface->setVsync(vsync);
+}

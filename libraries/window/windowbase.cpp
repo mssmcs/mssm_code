@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <limits>
+#include <string_view>
 
 using namespace std;
 
@@ -17,6 +18,9 @@ CoreWindow::CoreWindow(string title, int width, int height)
 
     if (const char* frames = std::getenv("MSSM_CLOSE_AFTER_FRAMES")) {
         setCloseAfterFrames(std::atoi(frames));
+    }
+    if (const char* vsync = std::getenv("MSSM_VSYNC")) {
+        forcedVsync = std::string_view(vsync) != "0";
     }
 }
 
@@ -58,14 +62,19 @@ bool CoreWindow::update(bool autoEndDrawing)
         return false;
     }
 
-    if (requestToggleFullScreen) {
-        requestToggleFullScreen = false;
+    if (graphicsSettings.fullScreen != isFullScreen) {
+        isFullScreen = graphicsSettings.fullScreen;
         handleToggleFullScreen();
     }
 
-    if (requestCapturedMouse != isMouseCaptured()) {
-        handleCaptureMouse(requestCapturedMouse);
-        setMouseCaptured(requestCapturedMouse);
+    if (bool vsync = forcedVsync.value_or(graphicsSettings.vsync); vsync != hasVsync) {
+        hasVsync = vsync;
+        handleVsync(vsync);
+    }
+
+    if (bool capture = requestCapturedMouse && !inputIsMuted; capture != isMouseCaptured()) {
+        handleCaptureMouse(capture);
+        setMouseCaptured(capture);
     }
 
     updateInputs();
@@ -93,7 +102,7 @@ bool CoreWindow::update(bool autoEndDrawing)
 
 void CoreWindow::toggleFullScreen()
 {
-    requestToggleFullScreen = true;
+    graphicsSettings.fullScreen = !graphicsSettings.fullScreen;
 }
 
 //#include <utility>

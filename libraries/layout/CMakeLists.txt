@@ -39,6 +39,7 @@ layoutseparator.cpp layoutseparator.h
 windowlayoutcontext.cpp windowlayoutcontext.h
 theme.cpp theme.h
 widgets.cpp widgets.h
+settingspanel.cpp settingspanel.h
 )
 
 target_link_libraries(${NAME} PUBLIC  image_base mssm_paths mssm_window mssm_vec canvas2d mssm_fontinfo svg2)

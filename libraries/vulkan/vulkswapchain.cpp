@@ -2,15 +2,13 @@
 #include "vulkdevice.h"
 #include "vulkutil.h"
 #include <algorithm>
-#include <cstdlib>
 #include <limits>
 #include <stdexcept>
-#include <string_view>
 
-VulkSwapChain::VulkSwapChain(VulkDevice &device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent)
+VulkSwapChain::VulkSwapChain(VulkDevice &device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent, bool vsync)
     : VulkHandle<VkSwapchainKHR>(device) //, window(window)
 {
-    handle = createSwapchain(device, surface, actualWindowExtent, VK_NULL_HANDLE, imageFormat, imageExtent);
+    handle = createSwapchain(device, surface, actualWindowExtent, vsync, VK_NULL_HANDLE, imageFormat, imageExtent);
     if (handle) {
         swapChainImages = getSwapChainImages(device, handle);
     }
@@ -23,6 +21,7 @@ VulkSwapChain::VulkSwapChain(VulkDevice &device, VkSurfaceKHR surface, VkExtent2
 VkSwapchainKHR VulkSwapChain::createSwapchain(VulkDevice &device,
                                               VkSurfaceKHR surface,
                                               VkExtent2D actualWindowExtent,
+                                              bool vsync,
                                               VkSwapchainKHR oldSwapChain,
                                               VkFormat &imageFormatOut,
                                               VkExtent2D &imageExtentOut)
@@ -74,7 +73,7 @@ VkSwapchainKHR VulkSwapChain::createSwapchain(VulkDevice &device,
     createInfo.preTransform = supportDetails.capabilities.currentTransform;
     createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
 
-    createInfo.presentMode = supportDetails.choosePresentMode();
+    createInfo.presentMode = supportDetails.choosePresentMode(vsync);
 
     createInfo.clipped = VK_TRUE;
 
@@ -177,11 +176,9 @@ int VulkSwapChain::SwapChainSupportDetails::chooseImageCount()
     return imageCount;
 }
 
-VkPresentModeKHR VulkSwapChain::SwapChainSupportDetails::choosePresentMode()
+VkPresentModeKHR VulkSwapChain::SwapChainSupportDetails::choosePresentMode(bool vsync)
 {
-    // For measuring how fast a program could be without waiting for the monitor
-    const char* vsync = std::getenv("MSSM_VSYNC");
-    if (vsync && std::string_view(vsync) == "0") {
+    if (!vsync) {
         for (VkPresentModeKHR wanted : {VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR}) {
             if (std::ranges::find(presentModes, wanted) != presentModes.end()) {
                 return wanted;

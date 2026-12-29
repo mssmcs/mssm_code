@@ -28,6 +28,7 @@ public:
    // CoreWindow interface
 protected:
    virtual void configure() override;
+   virtual void handleVsync(bool vsync) override; // for OpenGL. Other windows do it in their own way.
 
 private:
    virtual bool shouldClose() const override;
