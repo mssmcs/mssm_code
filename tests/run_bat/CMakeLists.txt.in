@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.22)
 
 # SUPPORTS_OS_Windows
 
+set(LIBRARIES fmt) # a small one that is downloaded
+
 include(${CMAKE_SOURCE_DIR}/../libraries/cmake/ProjectInit.cmake)
 
 add_executable(${PROJECT_NAME}

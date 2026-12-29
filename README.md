@@ -90,6 +90,10 @@ The benchmarks are Release builds unless you add `-debug`, and the other program
 
 A new build folder gets the compiler of the command window, or else the newest MinGW in `C:\Qt\Tools`. It keeps that one, so delete the folder to change to another. Programs that use Qt itself need the command window that comes with Qt.
 
+The libraries that these build folders download are in `.library_downloads`, so each one is only downloaded once. Folders made before that keep their own copies. Delete a build folder to let it use the shared ones.
+
+If files of the program are dated in the future, which happens with some zip files, `run` gives them the current time. Otherwise CMake would run over and over.
+
 After `-code` or `-examples`, that repository isn't on a branch. Before you commit something there, run `git switch -c some-name`. Edits that you haven't committed stay when you switch, and if a version would overwrite them, `run` stops.
 
 ### Windows Helper Scripts

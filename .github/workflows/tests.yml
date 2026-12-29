@@ -127,6 +127,7 @@ jobs:
           rmdir /s /q apps\build\cmd
           set "PATH=%SystemRoot%\System32;%SystemRoot%;%TOOLS%"
           call tests\run_bat\test.bat || exit /b 1
+          if not exist .library_downloads\fmt echo The libraries should be in .library_downloads& exit /b 1
           findstr /b /c:"CMAKE_CXX_COMPILER:" apps\build\cmd\CMakeCache.txt | findstr /c:"C:/Qt/Tools/mingw1_64/bin/g++.exe"
 
       # The benchmarks have code that is only for Windows. This only checks that they

@@ -26,6 +26,13 @@ if not %ERRORLEVEL%==3 echo Wrong exit code: %ERRORLEVEL%& set FAILED=1
 type "%OUT%"
 call :expect "vsync=unset"
 
+rem CMake would run over and over with this date
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command "(Get-Item apps\run_bat_test\CMakeLists.txt).LastWriteTime = (Get-Date).AddHours(3)"
+echo hello| call run.bat run_bat_test > "%OUT%" 2>&1
+if not %ERRORLEVEL%==3 echo Wrong exit code: %ERRORLEVEL%& set FAILED=1
+type "%OUT%"
+call :expect "dated in the future, which now get the current time: 1"
+
 echo this is not C++ >> apps\run_bat_test\main.cpp
 echo hello| call run.bat run_bat_test > "%OUT%" 2>&1
 if %ERRORLEVEL%==0 echo A failed build should be an error& set FAILED=1
