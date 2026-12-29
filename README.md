@@ -60,6 +60,30 @@ Equivalent CLI pattern:
 & "C:/Qt/Tools/CMake_64/bin/cmake.exe" --build apps/build/<build-dir>
 ```
 
+### Windows: build and run from a command prompt
+
+`run.bat` builds one program and runs it. Open the command window that comes with Qt (search for **Qt** in the Start menu, and choose the one with MinGW in its name), and go to the `mssm_code` folder:
+
+```bat
+cd /d C:\github\mssm_code
+run maze
+```
+
+It finds the program by the name of its folder, in every bundle. The first time, it also makes the build folder, which takes a while.
+
+| Command | What it does |
+|---------|--------------|
+| `run` | Lists the options and the programs |
+| `run maze` | Builds `maze` and runs it |
+| `run -pull maze` | Runs `git pull` first, in `mssm_code` and in the repository that `maze` is in |
+| `run -release maze` | Makes a Release build |
+| `run -novsync graphics_benchmark` | Doesn't wait for the screen (`MSSM_VSYNC=0`) |
+| `run -build maze` | Builds it, but doesn't run it |
+
+Options go before the name. Everything after the name goes to the program.
+
+The benchmarks are Release builds unless you add `-debug`, and the other programs are Debug builds. The build folders are `build\cmd` and `build\cmd-release` in each bundle, so Qt Creator's own build folders stay as they are. A build folder keeps the compiler that it was made with. To change to another one, delete the folder.
+
 ### Windows Helper Scripts
 
 From repo root:

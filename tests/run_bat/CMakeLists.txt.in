@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.22)
+
+# SUPPORTS_OS_Windows
+
+include(${CMAKE_SOURCE_DIR}/../libraries/cmake/ProjectInit.cmake)
+
+add_executable(${PROJECT_NAME}
+  main.cpp
+)
+
+include(${CMAKE_SOURCE_DIR}/../libraries/cmake/ProjectFinalize.cmake)

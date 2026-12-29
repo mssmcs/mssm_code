@@ -108,6 +108,11 @@ jobs:
       - name: Test
         run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} ctest --test-dir tests/build/ci --output-on-failure --no-tests=error
 
+      - name: Test run.bat
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call tests\run_bat\test.bat
+
       # The benchmarks have code that is only for Windows. This only checks that they
       # compile. The Vulkan one is left out where glslangValidator isn't installed.
       - name: Configure the benchmarks

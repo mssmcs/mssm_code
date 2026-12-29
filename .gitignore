@@ -5,9 +5,11 @@
 !/apps
 
 !/.gitignore
+!/.gitattributes
 !/.aiexclude
 !/.DS_Store
 !/README.md
+!/run.bat
 
 !/.github/
 !/.github/**
