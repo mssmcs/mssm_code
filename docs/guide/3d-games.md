@@ -346,4 +346,4 @@ A `tint` multiplies the model's own colors, and `WHITE` leaves them as they are.
 
 See `solar_system`, `gem_hunt`, `maze`, `planet_tour` and `night_street` in the examples for complete programs.
 
-Back to the [student guide](README.md)
+Next: [Graphics settings](settings.md)

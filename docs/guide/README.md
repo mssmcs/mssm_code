@@ -7,6 +7,7 @@ Short pages for making games and other programs with a window. Each one has comp
 3. [Physics](physics.md): things that fall, bounce, stack and tip over
 4. [Widgets](widgets.md): buttons, sliders and text boxes on top of a game
 5. [3D games](3d-games.md): shapes, models, walls and cameras
+6. [Graphics settings](settings.md): let the player choose full screen, shadows and more
 
 Start with the first one. After that, go to the one that you need.
 
@@ -21,7 +22,7 @@ Each project's `CMakeLists.txt` has a line that starts with `set(LIBRARIES`. It 
 | 2D games with physics | `set(LIBRARIES mssm_graphics_nanovg physics2d)` | `graphics.h`, `physics2d.h` |
 | 3D games | `set(LIBRARIES mssm_graphics_webgpu game3d)` | `graphics3d.h`, `game3d.h` |
 
-For widgets, add `layout` to any of these, and include `widgets.h`.
+For widgets, add `layout` to any of these, and include `widgets.h`. The [settings panel](settings.md) needs `layout` too, and `settingspanel.h`.
 
 ## Finished games to learn from
 
@@ -32,7 +33,7 @@ These are in the [examples](https://github.com/mssmcs/mssm_examples). [Start a p
 | `catch_the_fruit` | Sprites, animations and collisions |
 | `coin_run` | A level, a camera that scrolls, and a timer |
 | `slingshot` | Physics |
-| `widgets_example` | Every kind of widget |
+| `widgets_example` | Every kind of widget, all of the themes, and the settings panel |
 | `solar_system` | 3D shapes, and a camera to look around with |
 | `gem_hunt` | 3D models from files, an animated character, walls and jumping |
 | `maze` | A first-person camera, and clicking on things in 3D |
