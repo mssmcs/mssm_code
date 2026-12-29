@@ -372,6 +372,12 @@ void CanvasRenderer::clearSky()
     sharedSettingsChanged3d();
 }
 
+void CanvasRenderer::setSkyLight(double amount)
+{
+    skyLight = std::isfinite(amount) ? std::max(amount, 0.0) : 1;
+    sharedSettingsChanged3d();
+}
+
 void CanvasRenderer::showSky()
 {
     CanvasRect visible = intersect(clip, viewport);
@@ -449,6 +455,7 @@ CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow, const MeshBox* box)
     if (sky) {
         draw.sky = sky->textureIndex();
         draw.skyTurn = static_cast<float>(skyTurn);
+        draw.skyLight = static_cast<float>(0.4 * skyLight); // so white in full light under a bright sky is just white
         if (imagesInUse.empty() || imagesInUse.back() != sky) {
             imagesInUse.push_back(sky);
         }

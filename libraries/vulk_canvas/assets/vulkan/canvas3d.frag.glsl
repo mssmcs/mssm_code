@@ -13,9 +13,9 @@ layout(set = 1, binding = 0) uniform Settings {
     float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
     float shadowViewSize; // how many of the map's pixels each view is wide and high
-    int numLightViews; // 1 or 6
+    float skyLight; // how much light the sky gives, or 0 without one
     int numLights; // besides the one above
-    int flags; // as in CanvasDraw3d::flags
+    int flags; // as in CanvasDraw3d::flags, plus 32 if the light has six views
     float skyTurn; // to the left, in radians
     mat4 lightViews[6]; // from the world to the shadow map
 } settings;
@@ -79,7 +79,7 @@ float lightAt(vec3 position, vec3 normal, vec3 toLight) {
     // the light. So this uses a point far enough above the surface that it can't be in its shadow.
     int view = 0;
     mat4 lightView = settings.lightViews[0];
-    if (settings.numLightViews > 1) {
+    if ((settings.flags & 32) != 0) {
         view = lightViewOf(-toLight);
         lightView = settings.lightViews[view];
     }
@@ -109,7 +109,7 @@ float lightAt(vec3 position, vec3 normal, vec3 toLight) {
     // Shadows fade out where they end. With six views, another view follows at the edge.
     float farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
     float strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0);
-    if (settings.numLightViews == 1) {
+    if ((settings.flags & 32) == 0) {
         strength *= clamp(toEdge * 20.0, 0.0, 1.0);
     }
     return mix(1.0, sum / 9.0, strength);
@@ -155,7 +155,7 @@ const float Pi = 3.14159265;
 // Where the sky's picture has a direction. The WebGPU shader does the same for all of the sky.
 vec2 placeInSky(vec3 toward) {
     float across = atan(toward.x, 1e-20 - toward.z); // never of 0 and 0
-    return vec2(0.5 + (across + settings.skyTurn) / (2.0 * Pi), atan(length(toward.xz), toward.y) / Pi);
+    return vec2(0.5 + (across + settings.skyTurn) / (2.0 * Pi), atan(length(toward.xz), toward.y + 1e-20) / Pi);
 }
 
 // change: how far the direction turns from one pixel of the screen to the next, in radians
@@ -168,17 +168,19 @@ vec3 sharpSky(vec3 toward, float change) {
     return textureLod(sky, place, copy).rgb;
 }
 
-// See NumBlurredSkies in canvasbackend.h
-vec3 blurredSky(vec3 toward, float roughness) {
+// One of the blurred copies, from 0 to 6. See NumBlurredSkies in canvasbackend.h.
+vec3 blurredCopy(vec2 place, float number) {
     vec2 size = vec2(textureSize(blurredSkies, 0));
     float height = size.y / 7.0; // of each
+    float down = clamp(place.y * height, 0.5, height - 0.5); // so it doesn't mix with the next one
+    return textureLod(blurredSkies, vec2(place.x, (number * height + down) / size.y), 0.0).rgb;
+}
+
+vec3 blurredSky(vec3 toward, float roughness) {
     vec2 place = placeInSky(toward);
-    place.y = clamp(place.y * height, 0.5, height - 0.5);
     float number = clamp(2.0 * log2(roughness / 0.125), 0.0, 6.0);
     float first = floor(number);
-    vec3 sharper = textureLod(blurredSkies, vec2(place.x, (first * height + place.y) / size.y), 0.0).rgb;
-    vec3 blurrier = textureLod(blurredSkies, vec2(place.x, (min(first + 1.0, 6.0) * height + place.y) / size.y), 0.0).rgb;
-    return mix(sharper, blurrier, number - first);
+    return mix(blurredCopy(place, first), blurredCopy(place, min(first + 1.0, 6.0)), number - first);
 }
 
 vec3 reflectedSky(vec3 toward, float roughness, float change) {
@@ -295,10 +297,14 @@ void main() {
     }
     vec3 ambient = 0.1 * surface.color;
     vec3 skyLight = vec3(0.0); // the program's light doesn't change this
+    if (settings.skyLight > 0.0) {
+        // The blurriest copy is the average light that comes to a surface that faces each direction
+        skyLight = settings.skyLight * surface.color * blurredCopy(placeInSky(normal), 6.0);
+    }
     if (surface.roughness >= 0.0) {
         vec3 amount = amountReflected(surface);
         if ((settings.flags & 8) != 0) {
-            skyLight = amount * reflectedSky(toward, surface.roughness, change);
+            skyLight += amount * reflectedSky(toward, surface.roughness, change);
         }
         else {
             ambient += amount * surroundings(toward, surface.roughness);

@@ -751,6 +751,36 @@ TEST_F(CanvasRenderer3dTest, SkyBelongsToTheFirstCameraInEachPartOfTheWindow)
     }
 }
 
+TEST_F(CanvasRenderer3dTest, SkyLightStaysAndCanChangeBetweenShapes)
+{
+    CanvasImageLoader images{backend};
+    Image             sky{images, 4, 2, BLUE};
+    StaticMesh        mesh{loader, triangle()};
+    mat4x4            model;
+    mat4x4_identity(model);
+    canvas->setSkyLight(0.5);
+    canvas->drawMesh(mesh, model);
+    EXPECT_EQ(finish().at(0).skyLight, 0); // there is no sky
+
+    canvas->beginFrame(200, 100);
+    canvas->setSky(sky);
+    canvas->drawMesh(mesh, model);
+    canvas->drawMesh(mesh, model); // together with the first
+    canvas->setSkyLight(0);
+    canvas->drawMesh(mesh, model);
+    canvas->setSkyLight(-1);
+    canvas->drawMesh(mesh, model);
+    canvas->setSkyLight(NAN);
+    canvas->drawMesh(mesh, model);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 5);
+    EXPECT_FLOAT_EQ(draws[1].skyLight, 0.2F);
+    EXPECT_EQ(draws[1].instanceCount, 2);
+    EXPECT_EQ(draws[2].skyLight, 0);
+    EXPECT_EQ(draws[3].skyLight, 0);
+    EXPECT_FLOAT_EQ(draws[4].skyLight, 0.4F);
+}
+
 TEST_F(CanvasRenderer3dTest, SkyKeepsItsImageAlive)
 {
     CanvasImageLoader images{backend};

@@ -883,6 +883,15 @@ protected:
     // Where the camera of setCamera looks at a pixel
     static Vec3d towardPixel(int x, int y) { return Vec3d{x + 0.5 - 50, 30 - y - 0.5, -10}.unit(); }
 
+    // Turns the front of a square around the y axis (across) and then up, in radians
+    static void turn(mat4x4& matrix, double across, double up)
+    {
+        mat4x4 turned;
+        mat4x4_identity(turned);
+        mat4x4_rotate_Y(matrix, turned, static_cast<float>(across));
+        mat4x4_rotate_X(matrix, matrix, static_cast<float>(-up));
+    }
+
     // What a metal square with this roughness has in the middle, where it reflects what is behind the camera
     Color reflectedAt(int x, int y, double roughness)
     {
@@ -1041,8 +1050,62 @@ TEST_F(CanvasBackendSkyTest, ChangesWithItsImageAndCanBeRemoved)
     EXPECT_EQ(reflectedAt(50, 30, 0.5), BLACK); // the light is black, and so is the made-up sky
 }
 
+TEST_F(CanvasBackendSkyTest, LightComesFromWhereASurfaceFaces)
+{
+    // The average of what a surface faces, by how much it faces each direction, is two thirds as far
+    // from gray as the color straight ahead
+    canvas->setSky(*sky);
+    canvas->setLightParams({0, 0, 1000}, BLACK);
+    StaticMesh mesh{*loader, square(-5, -5, 10, 0, Color(255, 204, 153))};
+    for (double across : {0.0, 0.7, -1.2}) {
+        for (double up : {0.0, 0.9, -0.9}) {
+            canvas->beginFrame(100, 60);
+            turn(model, across, up);
+            canvas->drawMesh(mesh, model);
+            finish();
+            Vec3d toward{std::sin(across) * std::cos(up), std::sin(up), std::cos(across) * std::cos(up)};
+            Color color = at(50, 30);
+            std::string what = std::to_string(across) + " across, " + std::to_string(up) + " up";
+            EXPECT_NEAR(color.r, 0.4 * 127.5 * (1 + toward.x * 2 / 3), 3) << what;
+            EXPECT_NEAR(color.g, 0.8 * 0.4 * 127.5 * (1 + toward.y * 2 / 3), 3) << what;
+            EXPECT_NEAR(color.b, 0.6 * 0.4 * 127.5 * (1 + toward.z * 2 / 3), 3) << what;
+        }
+    }
+}
+
+TEST_F(CanvasBackendSkyTest, LightIsAddedToTheOthers)
+{
+    fillSky([](Vec3d) { return Vec3d{0.6, 0.2, -0.2}; }); // 204, 153, 102
+    StaticMesh mesh{*loader, square(-50, -30, 100, 0, Color(100, 100, 100))};
+    auto draw = [&](double amount, const MeshLook& look) {
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams({0, 0, 1000}, Color(128, 128, 128));
+        canvas->setSkyLight(amount);
+        canvas->drawMesh(mesh, model, look);
+        finish();
+        return at(70, 30);
+    };
+    canvas->setSky(*sky);
+    for (const MeshLook& look : {MeshLook{}, MeshLook{.roughness = 0.6}, MeshLook{.roughness = 0.6, .metal = 0.5}}) {
+        Color without = draw(0, look);
+        for (double amount : {0.5, 1.0, 2.0}) {
+            double part = 0.4 * amount * 100 / 255 * (1 - look.metal.value_or(0));
+            Color with = draw(amount, look);
+            EXPECT_NEAR(with.r - without.r, 204 * part, 1.5) << amount;
+            EXPECT_NEAR(with.g - without.g, 153 * part, 1.5) << amount;
+            EXPECT_NEAR(with.b - without.b, 102 * part, 1.5) << amount;
+        }
+    }
+
+    // It has no light without a sky. Without a material, no light is the same as no sky.
+    Color noLight = draw(0, {});
+    canvas->clearSky();
+    EXPECT_EQ(draw(1, {}), noLight);
+}
+
 TEST_F(CanvasBackendSkyTest, OnlyMaterialsReflectIt)
 {
+    canvas->setSkyLight(0);
     StaticMesh mesh{*loader, square(-50, -30, 100, 0, Color(128, 128, 128))};
     auto draw = [&](bool hasSky, bool glows) {
         canvas->beginFrame(100, 60);

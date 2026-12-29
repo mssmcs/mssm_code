@@ -106,10 +106,14 @@ public:
     // a roughness or metal reflect it. The picture is twice as wide as it is high, like a map of the
     // world. Its middle is in the direction of -z, and turnLeft turns it to the left, in radians.
     //
-    // It stays until clearSky or another setSky. The sky is as bright as the picture, and doesn't
-    // light anything up. It belongs to the first camera that draws in each part of the window.
+    // It stays until clearSky or another setSky. The sky is as bright as the picture, and gives light
+    // from everywhere. It belongs to the first camera that draws in each part of the window.
     virtual void setSky(const Image& panorama, double turnLeft = 0) = 0;
     virtual void clearSky() = 0;
+
+    // How much light the sky gives, besides the light of setLightParams. 1 is normal. The sky's light
+    // also comes through walls, so 0 is better inside of a building. It stays until it's set again.
+    virtual void setSkyLight(double amount) = 0;
 
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
@@ -193,6 +197,7 @@ public:
     void setShadowDistance(double distance) override { canvas->setShadowDistance(distance); }
     void setSky(const Image& panorama, double turnLeft = 0) override { canvas->setSky(panorama, turnLeft); }
     void clearSky() override { canvas->clearSky(); }
+    void setSkyLight(double amount) override { canvas->setSkyLight(amount); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
 

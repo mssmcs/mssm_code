@@ -103,9 +103,9 @@ struct Settings {
     shadowPixelSize: f32, // at a distance of 1 from the light
     lightColor: vec3f,
     shadowViewSize: f32, // how many of the map's pixels each view is wide and high
-    numLightViews: i32, // 1 or 6
+    skyLight: f32, // how much light the sky gives, or 0 without one
     numLights: i32, // besides the one above
-    flags: i32, // as in CanvasDraw3d::flags
+    flags: i32, // as in CanvasDraw3d::flags, plus 32 if the light has six views
     skyTurn: f32, // to the left, in radians
     lightViews: array<mat4x4f, 6>, // from the world to the shadow map
 }
@@ -236,7 +236,7 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
     // the light. So this uses a point far enough above the surface that it can't be in its shadow.
     var view = 0;
     var lightView = settings.lightViews[0];
-    if (settings.numLightViews > 1) {
+    if ((settings.flags & 32) != 0) {
         view = lightViewOf(-toLight);
         lightView = settings.lightViews[view];
     }
@@ -266,7 +266,7 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
     // Shadows fade out where they end. With six views, another view follows at the edge.
     let farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
     var strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0);
-    if (settings.numLightViews == 1) {
+    if ((settings.flags & 32) == 0) {
         strength *= clamp(toEdge * 20.0, 0.0, 1.0);
     }
     return mix(1.0, sum / 9.0, strength);
@@ -312,7 +312,7 @@ const Pi = 3.14159265;
 // Where the sky's picture has a direction. The Vulkan shader does the same for all of the sky.
 fn placeInSky(toward: vec3f) -> vec2f {
     let across = atan2(toward.x, 1e-20 - toward.z); // never of 0 and 0
-    return vec2f(0.5 + (across + settings.skyTurn) / (2.0 * Pi), atan2(length(toward.xz), toward.y) / Pi);
+    return vec2f(0.5 + (across + settings.skyTurn) / (2.0 * Pi), atan2(length(toward.xz), toward.y + 1e-20) / Pi);
 }
 
 // change: how far the direction turns from one pixel of the screen to the next, in radians
@@ -325,17 +325,19 @@ fn sharpSky(toward: vec3f, change: f32) -> vec3f {
     return textureSampleLevel(sky, textureSampler, place, copy).rgb;
 }
 
-// See NumBlurredSkies in canvasbackend.h
-fn blurredSky(toward: vec3f, roughness: f32) -> vec3f {
+// One of the blurred copies, from 0 to 6. See NumBlurredSkies in canvasbackend.h.
+fn blurredCopy(place: vec2f, number: f32) -> vec3f {
     let size = vec2f(textureDimensions(blurredSkies));
     let height = size.y / 7.0; // of each
-    var place = placeInSky(toward);
-    place.y = clamp(place.y * height, 0.5, height - 0.5);
+    let down = clamp(place.y * height, 0.5, height - 0.5); // so it doesn't mix with the next one
+    return textureSampleLevel(blurredSkies, textureSampler, vec2f(place.x, (number * height + down) / size.y), 0.0).rgb;
+}
+
+fn blurredSky(toward: vec3f, roughness: f32) -> vec3f {
+    let place = placeInSky(toward);
     let number = clamp(2.0 * log2(roughness / 0.125), 0.0, 6.0);
     let first = floor(number);
-    let sharper = textureSampleLevel(blurredSkies, textureSampler, vec2f(place.x, (first * height + place.y) / size.y), 0.0).rgb;
-    let blurrier = textureSampleLevel(blurredSkies, textureSampler, vec2f(place.x, (min(first + 1.0, 6.0) * height + place.y) / size.y), 0.0).rgb;
-    return mix(sharper, blurrier, number - first);
+    return mix(blurredCopy(place, first), blurredCopy(place, min(first + 1.0, 6.0)), number - first);
 }
 
 fn reflectedSky(toward: vec3f, roughness: f32, change: f32) -> vec3f {
@@ -450,10 +452,14 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     }
     var ambient = 0.1 * surface.color;
     var skyLight = vec3f(0.0); // the program's light doesn't change this
+    if (settings.skyLight > 0.0) {
+        // The blurriest copy is the average light that comes to a surface that faces each direction
+        skyLight = settings.skyLight * surface.color * blurredCopy(placeInSky(normal), 6.0);
+    }
     if (surface.roughness >= 0.0) {
         let amount = amountReflected(surface);
         if ((settings.flags & 8) != 0) {
-            skyLight = amount * reflectedSky(toward, surface.roughness, change);
+            skyLight += amount * reflectedSky(toward, surface.roughness, change);
         }
         else {
             ambient += amount * surroundings(toward, surface.roughness);
@@ -499,7 +505,6 @@ fn copyMain(vertex: Vertex) -> @location(0) vec4f {
 }
 
 const Pi = 3.14159265;
-const NumLookups = 64u;
 
 // Makes the blurred copies of a sky. See NumBlurredSkies in canvasbackend.h. Each pixel is what a
 // surface of that roughness reflects if it's seen from the front, with the GGX formula for materials.
@@ -507,6 +512,7 @@ const NumLookups = 64u;
 fn blurMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let copy = floor(position.y / 128.0);
     let roughness = 0.125 * exp2(0.5 * copy);
+    let numLookups = select(64u, 256u, copy > 5.5); // the last one looks at half of the sky
     let a2 = pow(roughness, 4.0);
 
     // The direction of this pixel, and two others at right angles to it
@@ -520,9 +526,9 @@ fn blurMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let numCopies = f32(textureNumLevels(image));
     var sum = vec3f(0.0);
     var weights = 0.0;
-    for (var i = 0u; i < NumLookups; i++) {
+    for (var i = 0u; i < numLookups; i++) {
         // The lookups are spread evenly over the directions that matter the most
-        let part = (f32(i) + 0.5) / f32(NumLookups);
+        let part = (f32(i) + 0.5) / f32(numLookups);
         let around = 2.0 * Pi * f32(reverseBits(i)) / 4294967296.0;
         let tilt = sqrt((1.0 - part) / (1.0 + (a2 - 1.0) * part)); // cosine of the tilt of a tiny mirror
         let weight = 2.0 * tilt * tilt - 1.0; // cosine of the angle to what it reflects
@@ -534,7 +540,7 @@ fn blurMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
 
         // Each lookup is the average of its part of the picture, which is larger where there are fewer
         let spread = tilt * tilt * (a2 - 1.0) + 1.0;
-        let size = sqrt(4.0 * Pi * spread * spread / (a2 * f32(NumLookups))); // in radians
+        let size = sqrt(4.0 * Pi * spread * spread / (a2 * f32(numLookups))); // in radians
         let smaller = clamp(log2(size * height / Pi) + 1.0, 0.0, numCopies - 1.0);
         let edge = min(0.5 * exp2(ceil(smaller)) / height, 0.5);
         let place = vec2f(0.5 + atan2(toward.x, 1e-20 - toward.z) / (2.0 * Pi),
@@ -559,7 +565,7 @@ struct alignas(256) Settings3d {
     float shadowPixelSize;
     alignas(16) float lightColor[3];
     float shadowViewSize;
-    int32_t numLightViews;
+    float skyLight;
     int32_t numLights;
     int32_t flags;
     float skyTurn;
@@ -1224,7 +1230,6 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         auto& s = settings[i];
         if (draw.hasShadows) {
             std::memcpy(s.lightViews, shadows.lightViews, shadows.numViews * sizeof(mat4x4));
-            s.numLightViews = shadows.numViews;
             s.shadowViewSize = static_cast<float>(shadows.viewSize());
             s.shadowPixelSize = shadows.pixelSize;
             s.shadowDistance = shadows.distance;
@@ -1239,7 +1244,8 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
         s.numLights = static_cast<int32_t>(frame.lights.size());
-        s.flags = draw.flags();
+        s.flags = draw.flags() + (draw.hasShadows && shadows.numViews > 1 ? 32 : 0);
+        s.skyLight = draw.skyLight;
         s.skyTurn = draw.skyTurn;
     }
 
