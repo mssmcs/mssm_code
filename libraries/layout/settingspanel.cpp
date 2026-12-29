@@ -16,12 +16,14 @@ std::string SettingsPanel::defaultFile()
     return (std::filesystem::path(Paths::executablePath()).parent_path() / "graphics_settings.txt").string();
 }
 
-LayoutHelper::Wrapper SettingsPanel::makeShadowButton(const std::string& label, ShadowQuality quality)
+template <typename T>
+LayoutHelper::Wrapper SettingsPanel::makeChoice(const std::string& label, T GraphicsSettings::* setting, T value)
 {
-    LayoutHelper::Builder button = Button{label, [this, quality] { window.settings().shadows = quality; }};
-    return LayoutHelper::Builder{[this, quality, button](LayoutContext* context) {
+    LayoutHelper::Builder button = Button{label, [this, setting, value] { window.settings().*setting = value; }};
+    return LayoutHelper::Builder{[this, setting, value, button](LayoutContext* context) {
         LayoutPtr widget = button(context);
-        shadowButtons.push_back({quality, static_cast<LayoutButton*>(widget.get())});
+        choiceButtons.push_back({static_cast<LayoutButton*>(widget.get()),
+                                 [this, setting, value] { return window.settings().*setting == value; }});
         return widget;
     }};
 }
@@ -38,14 +40,23 @@ LayoutHelper::Wrapper SettingsPanel::makeWidgets(bool is3d)
         rows.push_back(CheckBox{"Wait for the monitor (vsync)", &settings.vsync});
     }
     rows.push_back(CheckBox{"Full screen", &settings.fullScreen});
+    // This is near the top, so it can always be made smaller again
+    rows.push_back(HStack{
+        Label{"UI size"},
+        makeChoice("75%", &GraphicsSettings::uiSize, 0.75),
+        makeChoice("100%", &GraphicsSettings::uiSize, 1.0),
+        makeChoice("125%", &GraphicsSettings::uiSize, 1.25),
+        makeChoice("150%", &GraphicsSettings::uiSize, 1.5),
+        makeChoice("200%", &GraphicsSettings::uiSize, 2.0),
+    });
     if (window.hasQualitySettings()) {
         rows.push_back(CheckBox{"Smooth edges", &settings.smoothEdges});
         if (is3d) {
             rows.push_back(HStack{
                 Label{"Shadows"},
-                makeShadowButton("Off", ShadowQuality::Off),
-                makeShadowButton("Low", ShadowQuality::Low),
-                makeShadowButton("High", ShadowQuality::High),
+                makeChoice("Off", &GraphicsSettings::shadows, ShadowQuality::Off),
+                makeChoice("Low", &GraphicsSettings::shadows, ShadowQuality::Low),
+                makeChoice("High", &GraphicsSettings::shadows, ShadowQuality::High),
             });
         }
         rows.push_back(CheckBox{"Show frame times", &settings.showFrameTimes});
@@ -87,8 +98,8 @@ void SettingsPanel::draw()
     if (!open) {
         return;
     }
-    for (auto& [quality, button] : shadowButtons) {
-        button->standsOut = quality == window.settings().shadows;
+    for (auto& [button, isChosen] : choiceButtons) {
+        button->standsOut = isChosen();
     }
     ui.draw();
 

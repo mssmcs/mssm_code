@@ -57,6 +57,7 @@ class Widgets
     WindowLayoutContext context;
     std::shared_ptr<Panel> panel;
     LayoutManager manager;
+    double scale{1}; // what the program chose
 public:
     // g is the program's Graphics or Graphics3d. It has to outlive this, and so do the
     // variables that the widgets use.
@@ -89,14 +90,18 @@ public:
     // Makes everything larger or smaller: 1.5 is one and a half times as large. This can also be
     // done while the program runs. To follow the size that the player chose for the whole computer:
     //     ui.setScale(g.displayScale());
+    // The player can also choose a size in the SettingsPanel. That goes on top of this one.
     void setScale(double scale);
-    double getScale() const { return context.getScale(); }
+    double getScale() const { return scale; }
 
     // Is the mouse on a widget? While a button is held down, this is about where it was pressed.
     bool usesMouse() const;
 
     // Is the user typing in a text box?
     bool usesKeyboard() const { return context.isAnyKeyboardFocus(); }
+
+private:
+    void applyScale(double newScale);
 };
 
 } // namespace mssm

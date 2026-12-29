@@ -75,10 +75,16 @@ void Widgets::setTheme(const Theme& theme)
     context.setDefaultFont(context.getTheme().fontInfo());
 }
 
-void Widgets::setScale(double scale)
+void Widgets::setScale(double newScale)
 {
-    if (scale != context.getScale()) {
-        context.setScale(scale);
+    applyScale(newScale * window.settings().uiSize); // throws if it isn't more than 0
+    scale = newScale;
+}
+
+void Widgets::applyScale(double newScale)
+{
+    if (newScale != context.getScale()) {
+        context.setScale(newScale);
         context.setDefaultFont(context.getTheme().fontInfo());
     }
 }
@@ -91,6 +97,7 @@ void Widgets::draw()
     if (window.getMousePressed() != MouseButton::None) {
         context.setKeyboardFocus({}); // a text box takes it back if the click was on it
     }
+    applyScale(scale * window.settings().uiSize);
     context.setNeedsResize(); // the program may have changed a variable that is shown
     manager.draw(window, canvas);
 }

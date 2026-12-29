@@ -15,6 +15,7 @@
 #include "graphicssettings.h"
 #include "widgets.h"
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,11 +29,11 @@ class SettingsPanel
     GraphicsSettings saved;
     Key              key{Key::F10};
     bool             open{false};
-    struct ShadowButton {
-        ShadowQuality quality;
-        LayoutButton* button; // belongs to ui
+    struct ChoiceButton {
+        LayoutButton*         button; // belongs to ui
+        std::function<bool()> isChosen;
     };
-    std::vector<ShadowButton> shadowButtons;
+    std::vector<ChoiceButton> choiceButtons;
     Widgets          ui;
 public:
     // g is the program's Graphics or Graphics3d, and has to outlive this. The settings that it has
@@ -73,7 +74,10 @@ public:
 
 private:
     LayoutHelper::Wrapper makeWidgets(bool is3d);
-    LayoutHelper::Wrapper makeShadowButton(const std::string& label, ShadowQuality quality);
+
+    // Sets one of the window's settings to this value, and stands out while it has it
+    template <typename T>
+    LayoutHelper::Wrapper makeChoice(const std::string& label, T GraphicsSettings::* setting, T value);
     void load();
 };
 
