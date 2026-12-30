@@ -33,6 +33,17 @@ if not %ERRORLEVEL%==3 echo Wrong exit code: %ERRORLEVEL%& set FAILED=1
 type "%OUT%"
 call :expect "dated in the future, which now get the current time: 1"
 
+rem A shortcut like fate.bat, from another folder
+echo @"%CD%\run.bat" -short run_bat_test %%*> "%TEMP%\run_bat_shortcut.bat"
+pushd "%TEMP%"
+echo hello| call run_bat_shortcut.bat -novsync here "two words" > "%OUT%" 2>&1
+if not %ERRORLEVEL%==3 echo Wrong exit code: %ERRORLEVEL%& set FAILED=1
+popd
+type "%OUT%"
+call :expect "vsync=0"
+call :expect "argument 1=[two words]"
+call :expect "(Release)"
+
 echo this is not C++ >> apps\run_bat_test\main.cpp
 echo hello| call run.bat run_bat_test > "%OUT%" 2>&1
 if %ERRORLEVEL%==0 echo A failed build should be an error& set FAILED=1

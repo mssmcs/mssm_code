@@ -90,6 +90,16 @@ The benchmarks are Release builds unless you add `-debug`, and the other program
 
 A new build folder gets the compiler of the command window, or else the newest MinGW in `C:\Qt\Tools`. It keeps that one, so delete the folder to change to another. Programs that use Qt itself need the command window that comes with Qt.
 
+`fate` is a shortcut for `apps\fate_proto`, which has its own repository. It makes a Release build:
+
+| Command | What it does |
+|---------|--------------|
+| `fate` | The newest `main` of `fate_proto` and of `mssm_code` |
+| `fate 3` | Pull request 3 of `fate_proto`, with the newest `main` of `mssm_code` |
+| `fate here` | What is checked out now |
+
+The other options work too, before the number, such as `fate -code 12 3` for a change that has a pull request in each. For a shortcut to another program, copy `fate.bat` and change the name in it. To use it from any folder, put a small batch file that calls it in a folder that is in `PATH`.
+
 The libraries that these build folders download are in `.library_downloads`, so each one is only downloaded once. Folders made before that keep their own copies. Delete a build folder to let it use the shared ones.
 
 If files of the program are dated in the future, which happens with some zip files, `run` gives them the current time. Otherwise CMake would run over and over.
