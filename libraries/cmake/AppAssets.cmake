@@ -3,10 +3,6 @@ include(${CMAKE_SOURCE_DIR}/../libraries/cmake/util.cmake)
 # Assets for all platforms
 # set(STATIC_ASSETS ${PROJECT_SOURCE_DIR}/assets/fonts/Manrope.ttf)
 
-message("PROJECT_SOURCE_DIR: ${PROJECT_SOURCE_DIR}")
-message("CMAKE_SOURCE_DIR: ${CMAKE_SOURCE_DIR}")
-message("CMAKE_CURRENT_SOURCE_DIR: ${CMAKE_CURRENT_SOURCE_DIR}")
-
 get_filename_component(MSSM_CODE_ROOT "${CMAKE_SOURCE_DIR}/.." ABSOLUTE)
 
 if(EXISTS "${PROJECT_SOURCE_DIR}/assets/icons")
