@@ -304,11 +304,20 @@ void CanvasRenderer::setLightViews(const Vec3d& center, double radius)
     shadows.pixelSize = static_cast<float>(2 * slope / shadows.viewSize());
 }
 
+void CanvasRenderer::addBones(CanvasInstance& instance, std::span<const BoneMatrix> bones, const std::optional<MeshBox>& box)
+{
+    instance.firstBone = static_cast<uint32_t>(frame.bones.size());
+    frame.bones.insert(frame.bones.end(), bones.begin(), bones.end());
+    if (!bones.empty() && box) {
+        bentBoxes.insert_or_assign(instance.firstBone, *box);
+    }
+}
+
 void CanvasRenderer::addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, const CanvasInstance& instance)
 {
     auto [found, isNew] = hiddenCasterOf.try_emplace(canvasMesh.id(), hiddenCasters.size());
     if (isNew) {
-        hiddenCasters.push_back({canvasMesh.id(), &canvasMesh.getBox(), {}});
+        hiddenCasters.push_back({canvasMesh.id(), canvasMesh.getBoneCount() == 0 ? &canvasMesh.getBox() : nullptr, {}});
         meshesInUse.push_back(mesh.internal);
     }
     hiddenCasters[found->second].instances.push_back(instance);
@@ -346,7 +355,12 @@ void CanvasRenderer::sortCastersByView()
         auto& caster = shadows.casters[i];
         for (uint32_t copy = 0; copy < caster.instanceCount; copy++) {
             auto& instance = frame.instances[caster.firstInstance + copy];
-            viewsOfInstances.push_back(casterBoxes[i] ? viewsWith(*casterBoxes[i], instance.model, shadowLight) : AllViews);
+            const MeshBox* box = casterBoxes[i];
+            if (!box && caster.mesh != NoMesh) {
+                auto bent = bentBoxes.find(instance.firstBone);
+                box = bent == bentBoxes.end() ? nullptr : &bent->second;
+            }
+            viewsOfInstances.push_back(box ? viewsWith(*box, instance.model, shadowLight) : AllViews);
         }
     }
 
@@ -732,9 +746,11 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
 
     bool isOpaque = look.tint.a == 255 && canvasMesh->isOpaque();
     bool castsShadow = isOpaque && !look.glows && updateShadows();
-    if (canvasMesh->getBoneCount() == 0 && !canSee(canvasMesh->getBox(), model)) {
-        auto& shadows = frame.shadows;
-        if (castsShadow && (shadows.numViews > 1 || isInView(canvasMesh->getBox(), model, shadows.lightViews[0], {}))) {
+    auto& shadows = frame.shadows;
+    std::optional<MeshBox> box = canvasMesh->boxWith(look.bones);
+    if (box && !canSee(*box, model)) {
+        if (castsShadow && (shadows.numViews > 1 || isInView(*box, model, shadows.lightViews[0], {}))) {
+            addBones(instance, look.bones, shadows.numViews > 1 ? box : std::nullopt);
             addHiddenCaster(mesh, *canvasMesh, instance);
         }
         return;
@@ -766,8 +782,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         lastDrawOf[canvasMesh->id()] = static_cast<uint32_t>(index);
     }
 
-    instance.firstBone = static_cast<uint32_t>(frame.bones.size());
-    frame.bones.insert(frame.bones.end(), look.bones.begin(), look.bones.end());
+    addBones(instance, look.bones, castsShadow && shadows.numViews > 1 ? box : std::nullopt);
     frame.draws3d[index].hasHalo |= instance.halo > 0;
     frame.glow = std::max(frame.glow, instance.halo);
     addInstance(index, instance);

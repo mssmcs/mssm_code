@@ -195,6 +195,30 @@ int main(int argc, char** argv)
         }
     };
 
+    // The same balls, but bones move them as in an animated character
+    constexpr int NumBones = 40;
+    TriangularMesh<SkinnedVertex> bent;
+    auto ballTriangles = sphereTriangles(2, ORANGE);
+    for (size_t i = 0; i < ballTriangles.vertices.size(); i++) {
+        auto bone = static_cast<uint16_t>(i * NumBones / ballTriangles.vertices.size());
+        bent.vertices.push_back({ballTriangles.vertices[i], {bone, static_cast<uint16_t>((bone + 1) % NumBones), 0, 0}, {0.5, 0.5, 0, 0}});
+    }
+    bent.indices = ballTriangles.indices;
+    StaticMesh bentBall(g, bent, checkers);
+    vector<BoneMatrix> bones(NumBones);
+    auto drawBentBalls = [&] {
+        for (int bone = 0; bone < NumBones; bone++) {
+            bones[bone] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, static_cast<float>(0.2 * sin(bone)), 0, 0, 1};
+        }
+        for (int i = 0; i < 1000; i++) {
+            double angle = i * 0.1;
+            double distance = 10 + i * 0.1;
+            mat4x4 matrix;
+            mat4x4_translate(matrix, static_cast<float>(distance * sin(angle)), static_cast<float>(i % 5 * 6 - 12), static_cast<float>(60 + distance * cos(angle)));
+            g.drawMesh(bentBall, matrix, {.bones = bones});
+        }
+    };
+
     // With shadows in every direction, from a light in the middle of the scene
     auto drawAroundLight = [&](const function<void()>& drawScene) {
         g.setLightParams({0.5, 0.5, -5}, WHITE);
@@ -310,6 +334,7 @@ int main(int argc, char** argv)
         {"20,000 boxes, ambient occlusion", [&] { withOcclusion([&] { drawManyBoxes(box, box); }); }},
         {"1,000 detailed balls all around", drawBalls},
         {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
+        {"1,000 balls moved by bones", drawBentBalls},
         {"a wall", [&] { drawWall(); }},
         {"a wall, ambient occlusion", [&] { withOcclusion([&] { drawWall(); }); }},
         {"a wall and 20 glowing boxes", [&] { drawWall(); drawGlowingBoxes(); }},
@@ -357,7 +382,7 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 34 + 17 * i;
+                double y = 32 + 16.5 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;
