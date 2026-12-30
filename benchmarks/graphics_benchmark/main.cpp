@@ -337,6 +337,7 @@ int main(int argc, char** argv)
         {"1,000 balls moved by bones", drawBentBalls},
         {"a wall", [&] { drawWall(); }},
         {"a wall, ambient occlusion", [&] { withOcclusion([&] { drawWall(); }); }},
+        {"a wall with an exposure", [&] { g.setExposure(1.5); drawWall(); g.setExposure(0); }},
         {"a wall and 20 glowing boxes", [&] { drawWall(); drawGlowingBoxes(); }},
         {"a wall of metal", [&] { drawWall({.roughness = 0.5, .metal = 1}); }},
         {"a sky", [&] { withSky({}, false); }},
@@ -382,7 +383,7 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 32 + 16.5 * i;
+                double y = 32 + 16 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;

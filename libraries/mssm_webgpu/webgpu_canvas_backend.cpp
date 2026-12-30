@@ -186,6 +186,7 @@ struct Settings {
     numLights: i32, // besides the one above
     flags: i32, // as in CanvasDraw3d::flags, plus 32 if the light has six views
     skyTurn: f32, // to the left, in radians
+    exposure: f32, // as in CanvasDraw3d
     lightViews: array<mat4x4f, 6>, // from the world to the shadow map
 }
 
@@ -492,6 +493,26 @@ fn howOpen(pixel: vec2f) -> f32 {
     return textureSampleLevel(openness, textureSampler, place / size, 0.0).r;
 }
 
+// The color to show for this much light. See CanvasDraw3d::exposure. The Vulkan shader does the same.
+//
+// Most colors stay as they are. The brightest ones share what is left up to 1, and very bright ones
+// slowly turn white. This is close to the formula called Khronos PBR Neutral.
+fn exposed(light: vec3f) -> vec3f {
+    if (settings.exposure <= 0.0) {
+        return light;
+    }
+    const Start = 0.76; // colors up to here don't change
+    const Room = 1.0 - Start;
+    let color = light * settings.exposure;
+    let brightness = max(color.r, max(color.g, color.b));
+    if (brightness <= Start) {
+        return color;
+    }
+    let shown = 1.0 - Room * Room / (brightness - Start + Room);
+    let white = 1.0 - 1.0 / (0.15 * (brightness - shown) + 1.0);
+    return mix(color * (shown / brightness), vec3f(shown), white);
+}
+
 @fragment
 fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
@@ -513,7 +534,7 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let toward = select(reflect(-toCamera, normal), -toCamera, isSky);
     let change = max(length(dpdx(toward)), length(dpdy(toward)));
     if (isSky) {
-        return vec4f(sharpSky(toward, change), 1.0);
+        return vec4f(exposed(sharpSky(toward, change)), 1.0);
     }
     if (vertex.glows.x != 0.0) {
         return color;
@@ -561,7 +582,7 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
         direct *= mix(1.0, open, 0.35);
         lights *= mix(1.0, open, 0.35);
     }
-    return vec4f(settings.lightColor * (ambient + direct) + skyLight + lights, color.a);
+    return vec4f(exposed(settings.lightColor * (ambient + direct) + skyLight + lights), color.a);
 }
 
 // Draws what the halos are made from. Dark colors have much weaker ones, because they don't look
@@ -828,6 +849,7 @@ struct alignas(256) Settings3d {
     int32_t numLights;
     int32_t flags;
     float skyTurn;
+    float exposure;
     alignas(16) mat4x4 lightViews[6];
 };
 // The same as Occlusion in the shader
@@ -2035,6 +2057,7 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         s.flags = draw.flags() + (draw.hasShadows && shadows.numViews > 1 ? 32 : 0);
         s.skyLight = draw.skyLight;
         s.skyTurn = draw.skyTurn;
+        s.exposure = draw.exposure;
     }
 
     // The shader always has buffers for bones and lights, so without any it needs one that isn't used

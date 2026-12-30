@@ -272,6 +272,79 @@ TEST_F(CanvasBackend3dTest, AddedLightsFadeAndAddUp)
     EXPECT_EQ(at(20, 24), Color(0, 50, 0)); // light doesn't change lines
 }
 
+TEST_F(CanvasBackend3dTest, ExposureKeepsTheColorOfStrongLight)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-50, -30, 100, 0, Color(200, 120, 60))};
+    // The color of the middle with this many lamps, that each add 0.7 times the mesh's color
+    auto draw = [&](int numLamps, double exposure) {
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams({0, 0, 1000}, BLACK);
+        canvas->setExposure(exposure);
+        for (int i = 0; i < numLamps; i++) {
+            canvas->addLight({0.5, -0.5, 100}, WHITE, 1e6);
+        }
+        canvas->drawMesh(mesh, model, {.roughness = 1});
+        finish();
+        return at(50, 30);
+    };
+
+    // Without it, strong light turns orange into yellow and then white
+    Color cutOff = draw(6, 0);
+    EXPECT_EQ(cutOff.r, 255);
+    EXPECT_EQ(cutOff.g, 255);
+
+    // What isn't very bright stays the same
+    Color one = draw(1, 0);
+    EXPECT_GT(one.r, 130);
+    EXPECT_EQ(draw(1, 1), one);
+
+    // Twice as much is the same as twice the light, and less is the same as less
+    EXPECT_EQ(draw(1, 2), draw(2, 1));
+    EXPECT_EQ(draw(4, 0.5), draw(2, 1));
+    EXPECT_EQ(draw(4, 0.25), one);
+
+    // More light is always brighter, and slowly turns white
+    Color last = one;
+    for (int numLamps : {2, 3, 5, 9, 20}) {
+        Color color = draw(numLamps, 1);
+        EXPECT_GT(color.r, last.r) << numLamps;
+        EXPECT_GT(color.g, last.g) << numLamps;
+        EXPECT_GT(color.b, last.b) << numLamps;
+        EXPECT_LT(color.r, 255) << numLamps;
+        EXPECT_GT(color.r, color.g + 10) << numLamps;
+        EXPECT_GT(color.g, color.b + 10) << numLamps;
+        last = color;
+    }
+    Color blinding = draw(20, 1000);
+    EXPECT_GE(blinding.r, 254);
+    EXPECT_GE(blinding.b, 250);
+}
+
+TEST_F(CanvasBackend3dTest, ExposureOnlyChangesWhatIsLit)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh mesh{loader, square(-50, 10, 20, 0, WHITE)};
+    auto draw = [&](double exposure) {
+        canvas->beginFrame(100, 60);
+        canvas->setExposure(exposure);
+        canvas->drawMesh(mesh, model, {.glows = true});               // 0 to 20 across, 0 to 20 down
+        canvas->line3d({-20, 20.5, 0}, {0, 20.5, 0}, WHITE);          // 30 to 50 across, 9 down
+        canvas->rect({60, 0}, 20, 20, TRANSPARENT, WHITE);
+        drawSquare(-50, -30, 20, 0, WHITE);                           // 0 to 20 across, 40 to 60 down
+        finish();
+    };
+    draw(0);
+    Color lit = at(10, 50);
+    Color line = at(40, 9);
+    draw(0.5);
+    EXPECT_EQ(at(10, 10), WHITE);
+    EXPECT_EQ(at(40, 9), line);
+    EXPECT_EQ(at(70, 10), WHITE);
+    EXPECT_EQ(at(90, 50), BLACK); // the background
+    EXPECT_NEAR(at(10, 50).r, lit.r / 2.0, 1);
+}
+
 TEST_F(CanvasBackend3dTest, SpotLightsShineInACone)
 {
     canvas->setLightParams({0, 0, -100}, BLACK);
@@ -1634,6 +1707,30 @@ TEST_F(CanvasBackendSkyTest, IsInTheRightDirectionBehindEverything)
             }
         }
     }
+}
+
+TEST_F(CanvasBackendSkyTest, ExposureChangesItLikeItsReflection)
+{
+    fillSky([](Vec3d) { return Vec3d{0.6, 0.2, -0.2}; }); // 204, 153, 102
+    canvas->setSky(*sky);
+    auto draw = [&](double exposure) {
+        canvas->beginFrame(100, 60);
+        canvas->setExposure(exposure);
+        finish();
+        return at(50, 30);
+    };
+    EXPECT_NEAR(draw(0.5).r, 102, 1);
+    EXPECT_NEAR(at(50, 30).b, 51, 1);
+
+    Color bright = draw(2); // 1.6, 1.2 and 0.8 without the limit
+    double shown = 1 - 0.24 * 0.24 / (1.6 - 0.52);
+    double white = 1 - 1 / (0.15 * (1.6 - shown) + 1);
+    EXPECT_NEAR(bright.r, 255 * shown, 1);
+    EXPECT_NEAR(bright.g, 255 * shown * (0.75 * (1 - white) + white), 1);
+    EXPECT_NEAR(bright.b, 255 * shown * (0.5 * (1 - white) + white), 1);
+
+    canvas->setExposure(0.5);
+    EXPECT_NEAR(reflectedAt(50, 30, 0).r, 102 * (1 - 0.55 * 0.08), 2);
 }
 
 TEST_F(CanvasBackendSkyTest, TurnsToTheLeftAndHasNoSeam)

@@ -17,6 +17,7 @@ layout(set = 1, binding = 0) uniform Settings {
     int numLights; // besides the one above
     int flags; // as in CanvasDraw3d::flags, plus 32 if the light has six views
     float skyTurn; // to the left, in radians
+    float exposure; // as in CanvasDraw3d
     mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 
@@ -253,6 +254,26 @@ float howOpen() {
     return textureLod(openness, 0.5 * gl_FragCoord.xy / vec2(textureSize(openness, 0)), 0.0).r;
 }
 
+// The color to show for this much light. See CanvasDraw3d::exposure. The WebGPU shader does the same.
+//
+// Most colors stay as they are. The brightest ones share what is left up to 1, and very bright ones
+// slowly turn white. This is close to the formula called Khronos PBR Neutral.
+vec3 exposed(vec3 light) {
+    if (settings.exposure <= 0.0) {
+        return light;
+    }
+    const float Start = 0.76; // colors up to here don't change
+    const float Room = 1.0 - Start;
+    vec3 color = light * settings.exposure;
+    float brightness = max(color.r, max(color.g, color.b));
+    if (brightness <= Start) {
+        return color;
+    }
+    float shown = 1.0 - Room * Room / (brightness - Start + Room);
+    float white = 1.0 - 1.0 / (0.15 * (brightness - shown) + 1.0);
+    return mix(color * (shown / brightness), vec3(shown), white);
+}
+
 void main() {
     vec4 color = fragColor * texture(image, fragUv);
     vec3 flatNormal = direction(worldNormal);
@@ -274,7 +295,7 @@ void main() {
     vec3 toward = isSky ? -toCamera : reflect(-toCamera, normal);
     float change = max(length(dFdx(toward)), length(dFdy(toward)));
     if (isSky) {
-        outColor = vec4(sharpSky(toward, change), 1.0);
+        outColor = vec4(exposed(sharpSky(toward, change)), 1.0);
         return;
     }
     if (glows.x != 0.0) {
@@ -324,5 +345,5 @@ void main() {
         direct *= mix(1.0, open, 0.35);
         lights *= mix(1.0, open, 0.35);
     }
-    outColor = vec4(settings.lightColor * (ambient + direct) + skyLight + lights, color.a);
+    outColor = vec4(exposed(settings.lightColor * (ambient + direct) + skyLight + lights), color.a);
 }

@@ -83,6 +83,8 @@ private:
     double                         skyLight{1};
     std::vector<CanvasDraw3d>      skyDraws; // go before everything else. They don't have an instance yet.
 
+    double exposure{0}; // 0 is off
+
     double glow{1};        // of the program
     bool   hasGlow{true};  // whether the player wants it
 
@@ -259,6 +261,7 @@ public:
     void setSkyLight(double amount) override;
     void setGlow(double amount) override;
     void setAmbientOcclusion(double distance, double amount = 1) override;
+    void setExposure(double amount) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
     // if the mesh and its shadow are completely out of view.
