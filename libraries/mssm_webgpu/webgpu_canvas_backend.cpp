@@ -747,8 +747,16 @@ fn placeAt(anyPixel: vec2i) -> vec3f {
     return place.xyz / place.w;
 }
 
-fn shorter(a: vec3f, b: vec3f) -> vec3f {
-    return select(b, a, dot(a, a) < dot(b, b));
+// How far the surface goes from one pixel to the next. At the edge of a shape, the pixel on one
+// side is much farther away, so this uses the other one. The same at the edge of the picture.
+// If both are too far away to matter, it returns zero, and then the pixel is all open.
+fn alongSurface(pixel: vec2i, here: vec3f, step: vec2i) -> vec3f {
+    let after = placeAt(pixel + step) - here;
+    let before = here - placeAt(pixel - step);
+    let isFirst = any(pixel - step < vec2i(0));
+    let isLast = any(pixel + step >= vec2i(textureDimensions(depths)));
+    let nearer = select(before, after, isFirst || (!isLast && dot(after, after) < dot(before, before)));
+    return select(vec3f(0.0), nearer, length(nearer) < occlusion.distance);
 }
 
 @fragment
@@ -756,18 +764,15 @@ fn openMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let pixel = vec2i(position.xy);
     var open = 1.0;
     if (textureLoad(depths, pixel, 0) < 1.0) { // otherwise nothing is there
-        // The pixels next to this one tell how the surface leans. At the edge of a shape, the one
-        // on the other side is much farther away.
         let here = placeAt(pixel);
-        let right = shorter(placeAt(pixel + vec2i(1, 0)) - here, here - placeAt(pixel - vec2i(1, 0)));
-        let down = shorter(placeAt(pixel + vec2i(0, 1)) - here, here - placeAt(pixel - vec2i(0, 1)));
-        let across = cross(down, right);
+        let across = cross(alongSurface(pixel, here, vec2i(0, 1)), alongSurface(pixel, here, vec2i(1, 0)));
         let normal = across / max(length(across), 1e-30);
 
         // The places are on a spiral with 5 turns, which starts at a different angle in each pixel of 4 x 4
         let away = length(here);
         let height = f32(textureDimensions(depths).y);
-        let reach = min(occlusion.scale * height * occlusion.distance / away, 0.25 * height); // in pixels
+        let perDistance = (occlusion.toPlace * vec4f(0.0, 0.0, textureLoad(depths, pixel, 0), 1.0)).w; // 1 / how far ahead it is
+        let reach = min(occlusion.scale * height * occlusion.distance * perDistance, 0.25 * height); // in pixels
         let start = f32(((pixel.x & 3) * 5 + (pixel.y & 3) * 4) & 15) * 0.3927;
         var sum = 0.0;
         for (var i = 0; i < 12; i++) {

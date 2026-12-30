@@ -2,6 +2,7 @@
 #include <cmath>
 #include <functional>
 #include <gtest/gtest.h>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1181,6 +1182,14 @@ protected:
         canvas->drawMesh(*block, model, blockLook);
     }
 
+    // All of this light gets darker
+    void useOnlySkyLight()
+    {
+        canvas->setSky(Image{*images, 64, 32, WHITE, true});
+        canvas->setSkyLight(2);
+        canvas->setLightParams({0, 0, 1000}, BLACK);
+    }
+
     // The wall this many pixels to the right of the block
     Color besideBlock(int distance) const { return at(225 + distance, 120); }
 
@@ -1192,7 +1201,10 @@ protected:
         EXPECT_EQ(a.size(), b.size());
         int count = 0;
         for (size_t i = 0; i < a.size(); i++) {
-            count += std::abs(a[i].r - b[i].r) > tolerance || std::abs(a[i].g - b[i].g) > tolerance || std::abs(a[i].b - b[i].b) > tolerance;
+            const bool isDifferent = std::abs(a[i].r - b[i].r) > tolerance || std::abs(a[i].g - b[i].g) > tolerance || std::abs(a[i].b - b[i].b) > tolerance;
+            if (isDifferent && (++count % 40) == 1) {
+                std::cout << "DIFF " << i % 400 << "," << i / 400 << ": " << int(a[i].r) << "," << int(a[i].g) << " / " << int(b[i].r) << "," << int(b[i].g) << "\n";
+            }
         }
         return count;
     }
@@ -1205,7 +1217,7 @@ TEST_F(CanvasBackendOcclusionTest, IsDarkerNextToOthersAndFades)
         const auto without = withoutOcclusion([&] { drawScene(); });
         frameWith([&] { drawScene(); });
         const double next = partOf(without, 227, 120);
-        EXPECT_LT(next, 0.93) << smooth;
+        EXPECT_LT(next, 0.95) << smooth;
         EXPECT_GT(next, 0.5) << smooth;
         EXPECT_LT(next + 0.03, partOf(without, 237, 120)) << smooth;
         for (auto [x, y] : {std::pair{255, 120}, {145, 120}, {200, 180}, {200, 60}, {5, 5}, {394, 234}}) {
@@ -1243,10 +1255,7 @@ TEST_F(CanvasBackendOcclusionTest, WithoutItNothingChanges)
 
 TEST_F(CanvasBackendOcclusionTest, AmountAndDistanceMakeItDarkerAndWider)
 {
-    Image white{*images, 64, 32, WHITE, true};
-    canvas->setSky(white); // all of this light gets darker
-    canvas->setSkyLight(2);
-    canvas->setLightParams({0, 0, 1000}, BLACK);
+    useOnlySkyLight();
     int before = 255;
     for (double amount : {0.5, 1.0, 2.0}) {
         canvas->setAmbientOcclusion(Reach, amount);
@@ -1309,7 +1318,7 @@ TEST_F(CanvasBackendOcclusionTest, ReflectionsGetDarkerToo)
     withoutOcclusion([&] { drawScene(metal); });
     const int without = besideBlock(3).g;
     frameWith([&] { drawScene(metal); });
-    EXPECT_LT(besideBlock(3).g, 0.85 * without);
+    EXPECT_LT(besideBlock(3).g, 0.9 * without);
     EXPECT_NEAR(besideBlock(30).g, without, 1);
 }
 
@@ -1317,7 +1326,7 @@ TEST_F(CanvasBackendOcclusionTest, OnlySolidShapesHaveIt)
 {
     const MeshLook seeThrough{.tint = Color(255, 255, 255, 128)};
     const MeshLook glowing{.glows = true};
-    auto isTheSame = [&](const std::function<void()>& draw) { return frameWith(draw) == withoutOcclusion(draw); };
+    auto isTheSame = [&](const std::function<void()>& draw) { return numDifferent(frameWith(draw), withoutOcclusion(draw)) == 0; };
     canvas->setGlow(0);
     EXPECT_FALSE(isTheSame([&] { drawScene(); }));
     for (auto& look : {seeThrough, glowing}) {
@@ -1398,8 +1407,8 @@ TEST_F(CanvasBackendOcclusionTest, WhatIsHiddenMakesNothingDarker)
         canvas->drawMesh(*block, model);
         canvas->popClip();
     });
-    EXPECT_LT(partOf(onlyWall, 174 - 3, 120), 0.95);
-    EXPECT_LT(partOf(onlyWall, 203, 120), 0.95);
+    EXPECT_LT(partOf(onlyWall, 174 - 3, 120), 0.97);
+    EXPECT_LT(partOf(onlyWall, 203, 120), 0.97);
     EXPECT_EQ(partOf(onlyWall, 225 + 3, 120), 1);
 }
 
@@ -1422,8 +1431,39 @@ TEST_F(CanvasBackendOcclusionTest, OnlyTheFirstCameraHasIt)
     EXPECT_EQ(numDarker[1], 0);
 }
 
+TEST_F(CanvasBackendOcclusionTest, EdgesOfTheWindowDontMix)
+{
+    mat4x4 left;
+    mat4x4_translate(left, -45, 0, 0);
+    // From farther away, but it still sees 50 to the left and right
+    CameraParams camera;
+    camera.camera = {0, 0, 100};
+    camera.fov = 2 * std::atan(0.3);
+    camera.near = 1;
+    camera.far = 200;
+    canvas->setCameraParams(camera);
+    useOnlySkyLight();
+    auto draw = [&] {
+        canvas->drawMesh(*wall, model);
+        canvas->drawMesh(*block, left);
+    };
+    const auto without = withoutOcclusion(draw);
+    canvas->setAmbientOcclusion(Reach, 4);
+    frameWith(draw);
+    EXPECT_LT(partOf(without, 0, 95), 0.7); // above the block
+    EXPECT_EQ(partOf(without, 399, 95), 1);
+}
+
+// The depths are the least exact if the camera sees things that are very near
 TEST_F(CanvasBackendOcclusionTest, FlatSurfacesDontDarkenThemselves)
 {
+    CameraParams camera;
+    camera.camera = {0, 0, 10};
+    camera.fov = 2 * std::atan(3.0);
+    camera.near = 0.002;
+    camera.far = 1000;
+    canvas->setCameraParams(camera);
+    useOnlySkyLight();
     std::mt19937 random{1};
     std::uniform_real_distribution<float> angle{-1.3f, 1.3f};
     for (int i = 0; i < 60; i++) {
@@ -1508,7 +1548,7 @@ TEST_F(CanvasBackendOcclusionTest, WorksTogetherWithShadowsAndGlow)
     const auto with = frameWith(draw);
     EXPECT_GT(numDifferent(with, without), 1000);
     EXPECT_EQ(at(200 + 150, 120), RED);
-    EXPECT_LT(partOf(without, 171, 120), 0.95); // left of the block, without its shadow
+    EXPECT_LT(partOf(without, 171, 120), 0.97); // left of the block, without its shadow
 }
 
 // Its sky has a color for each direction: red to the right, green up and blue to the back

@@ -27,26 +27,31 @@ vec3 placeAt(ivec2 anyPixel) {
     return place.xyz / place.w;
 }
 
-vec3 shorter(vec3 a, vec3 b) {
-    return dot(a, a) < dot(b, b) ? a : b;
+// How far the surface goes from one pixel to the next. At the edge of a shape, the pixel on one
+// side is much farther away, so this uses the other one. The same at the edge of the picture.
+// If both are too far away to matter, it returns zero, and then the pixel is all open.
+vec3 alongSurface(ivec2 pixel, vec3 here, ivec2 step) {
+    vec3 after = placeAt(pixel + step) - here;
+    vec3 before = here - placeAt(pixel - step);
+    bool isFirst = any(lessThan(pixel - step, ivec2(0)));
+    bool isLast = any(greaterThanEqual(pixel + step, textureSize(depths, 0)));
+    vec3 nearer = isFirst || (!isLast && dot(after, after) < dot(before, before)) ? after : before;
+    return length(nearer) < occlusion.distance ? nearer : vec3(0.0);
 }
 
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     float open = 1.0;
     if (texelFetch(depths, pixel, 0).r < 1.0) { // otherwise nothing is there
-        // The pixels next to this one tell how the surface leans. At the edge of a shape, the one
-        // on the other side is much farther away.
         vec3 here = placeAt(pixel);
-        vec3 right = shorter(placeAt(pixel + ivec2(1, 0)) - here, here - placeAt(pixel - ivec2(1, 0)));
-        vec3 down = shorter(placeAt(pixel + ivec2(0, 1)) - here, here - placeAt(pixel - ivec2(0, 1)));
-        vec3 across = cross(down, right);
+        vec3 across = cross(alongSurface(pixel, here, ivec2(0, 1)), alongSurface(pixel, here, ivec2(1, 0)));
         vec3 normal = across / max(length(across), 1e-30);
 
         // The places are on a spiral with 5 turns, which starts at a different angle in each pixel of 4 x 4
         float away = length(here);
         float height = float(textureSize(depths, 0).y);
-        float reach = min(occlusion.scale * height * occlusion.distance / away, 0.25 * height); // in pixels
+        float perDistance = (occlusion.toPlace * vec4(0.0, 0.0, texelFetch(depths, pixel, 0).r, 1.0)).w; // 1 / how far ahead it is
+        float reach = min(occlusion.scale * height * occlusion.distance * perDistance, 0.25 * height); // in pixels
         float start = float(((pixel.x & 3) * 5 + (pixel.y & 3) * 4) & 15) * 0.3927;
         float sum = 0.0;
         for (int i = 0; i < 12; i++) {
