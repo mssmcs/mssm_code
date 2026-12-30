@@ -139,6 +139,7 @@ void CanvasRenderer::beginFrame(int width, int height)
     skyDraws.clear();
     frame.glow = 0;
     frame.shadows.distance = 0;
+    frame.occlusion.distance = 0;
     frame.shadows.casters.clear();
     hiddenCasters.clear();
     hiddenCasterOf.clear();

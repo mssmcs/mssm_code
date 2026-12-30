@@ -59,6 +59,7 @@ LayoutHelper::Wrapper SettingsPanel::makeWidgets(bool is3d)
                 makeChoice("High", &GraphicsSettings::shadows, ShadowQuality::High),
             });
             rows.push_back(CheckBox{"Glow", &settings.glow});
+            rows.push_back(CheckBox{"Dark corners (ambient occlusion)", &settings.ambientOcclusion});
         }
         rows.push_back(CheckBox{"Show frame times", &settings.showFrameTimes});
     }

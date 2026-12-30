@@ -41,6 +41,7 @@ bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
     canvas->setShadowMapSize(static_cast<int>(settings().shadows));
     canvas->setSmoothEdges(settings().smoothEdges);
     canvas->setGlowAllowed(settings().glow);
+    canvas->setOcclusionAllowed(settings().ambientOcclusion);
     canvas->beginFrame(width(), height());
 
     // The size in pixels, which is larger than width() and height() on some high resolution screens

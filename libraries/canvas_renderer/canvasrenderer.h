@@ -87,6 +87,14 @@ private:
     double glow{1};        // of the program
     bool   hasGlow{true};  // whether the player wants it
 
+    // The ambient occlusion is for the camera of the first shape that has it
+    double occlusionDistance{0};
+    double occlusionAmount{1};
+    bool   isOcclusionAllowed{true}; // whether the player wants it
+    mat4x4 occlusionView;            // the viewProjection of that camera
+    bool   occlusionChanged{true};   // whether to check again if new shapes have it
+    bool   hasOcclusion{false};      // whether they do
+
     // For lights with six views. The first two are only kept to use their memory again.
     std::vector<CanvasCaster>   sortedCasters;
     std::vector<uint8_t>        viewsOfInstances;
@@ -94,7 +102,7 @@ private:
 
     // Copies of a mesh join its last draw, even if other shapes came after that. Depth decides
     // what is in front, so the order only matters for see-through shapes. Those that cast a
-    // shadow and those that don't have different draws.
+    // shadow or have ambient occlusion are in different draws than those that don't.
     std::unordered_map<MeshId, uint32_t> lastDraws[2];  // index into CanvasFrame::draws3d
     std::vector<bool>           drawsCast;              // whether each draw casts a shadow
     std::vector<const MeshBox*> drawBoxes;              // the box of each draw's mesh, or null if it isn't known
@@ -147,6 +155,8 @@ private:
     bool startShadows();        // for the current camera and light. Returns false if there can't be any.
     void setLightViews(const Vec3d& center, double radius); // to see a ball
     void collectCasters();      // at the end of the frame
+    bool updateOcclusion();     // returns whether new solid shapes have ambient occlusion
+    bool startOcclusion();      // for the current camera. Returns false if there can't be any.
     void scaleHalos();          // at the end of the frame
     void showSky();             // if this part of the window doesn't have one yet
     void insertSkies();         // at the end of the frame
@@ -177,6 +187,7 @@ public:
     void setShadowMapSize(int size);
     void setSmoothEdges(bool smooth) { frame.smoothEdges = smooth; } // of everything but text and ellipses
     void setGlowAllowed(bool allowed) { hasGlow = allowed; } // without it, nothing has a halo
+    void setOcclusionAllowed(bool allowed); // without it, there is no ambient occlusion
 
     // Canvas2d interface
     bool isDrawable() override { return frame.width > 0 && frame.height > 0; }
@@ -246,6 +257,7 @@ public:
     void clearSky() override;
     void setSkyLight(double amount) override;
     void setGlow(double amount) override;
+    void setAmbientOcclusion(double distance, double amount = 1) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
     // if the mesh and its shadow are completely out of view, unless it has bones.

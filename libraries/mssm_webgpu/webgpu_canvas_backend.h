@@ -69,6 +69,20 @@ private:
         WebGpuBindGroup          shapesBindGroup;
     };
 
+    // What the ambient occlusion of a frame is made in. See CanvasOcclusion.
+    struct OcclusionPictures {
+        uint32_t          width{0};
+        uint32_t          height{0};
+        WebGpuTexture     depth;
+        WebGpuTextureView depthView;
+        WebGpuTexture     rough; // how open each pixel is, still with the pattern
+        WebGpuTextureView roughView;
+        WebGpuTexture     openness;
+        WebGpuTextureView opennessView; // of a white texture until there is some ambient occlusion
+        WebGpuBindGroup   forRough;     // what each of them is made from
+        WebGpuBindGroup   forOpenness;
+    };
+
     // For a pipeline that fills a whole texture
     struct CopySettings {
         std::vector<WGPUBindGroupLayout> layouts;
@@ -118,9 +132,11 @@ private:
     WebGpuPipeline   skinnedPipeline; // for meshes with bones
     WebGpuPipeline   copyPipeline;    // makes the smaller copies of textures
     WebGpuPipeline   blurPipeline;    // makes the blurred copies of a sky
-    WebGpuBindLayout casterLayout;    // the same as settingsLayout, without the shadow map
+    WebGpuBindLayout casterLayout;    // only the first two of settingsLayout, for the depth pipelines
     WebGpuPipeline   casterPipeline;  // for what casts shadows
     WebGpuPipeline   skinnedCasterPipeline;
+    WebGpuPipeline   occluderPipeline; // for what makes places darker with ambient occlusion
+    WebGpuPipeline   skinnedOccluderPipeline;
     WebGpuBindGroup  casterBindGroup;
     WebGpuSampler    shadowSampler;
     WebGpuTexture    shadowMap;
@@ -144,6 +160,13 @@ private:
     WebGpuPipeline   growPipeline;
     WebGpuPipeline   addHalosPipeline;
     Halos            halos;
+
+    // The same for ambient occlusion
+    WebGpuBindLayout occlusionLayout;
+    WebGpuBuffer     occlusionSettings;
+    WebGpuPipeline   openPipeline;
+    WebGpuPipeline   smoothPipeline;
+    OcclusionPictures occlusionPictures;
 
     std::map<TextureId, Texture> textures;
     TextureId nextTextureId{1};
@@ -192,11 +215,14 @@ private:
     WebGpuPipeline createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction, const CopySettings& settings);
     WebGpuBindGroup createSkyBindGroup(WGPUTextureView sky, WGPUTextureView blurred);
     void createShadowMap(uint32_t width, uint32_t height);
-    WebGpuPipeline createCasterPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction);
+    // Only draws the depth. nearer: when to draw over what is there
+    WebGpuPipeline createDepthPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction,
+                                       WGPUCullMode hides, WGPUCompareFunction nearer);
 
     void createSamples();
     void createDepth();
     void prepareHalos(const CanvasFrame& frame);
+    bool prepareOcclusion(const CanvasOcclusion& occlusion);
     // Returns true if there is a new, larger buffer
     bool upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes);
     void uploadEllipses(const CanvasFrame& frame);
@@ -208,6 +234,9 @@ private:
     static void fillTexture(WGPUCommandEncoder encoder, WGPUTextureView to, WGPURenderPipeline pipeline, WGPUBindGroup from, bool adds = false);
 
     void drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame);
+    void makeOcclusion(WGPUCommandEncoder encoder, const CanvasFrame& frame);
+    template <typename TDraw>
+    void drawCopies(WGPURenderPassEncoder pass, const CanvasFrame& frame, const Mesh* mesh, const TDraw& draw);
     void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t numDraws2d);
     void makeHalos(WGPUCommandEncoder encoder, const CanvasFrame& frame);
     void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, bool hasDepth);

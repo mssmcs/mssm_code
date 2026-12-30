@@ -51,6 +51,15 @@ struct alignas(256) Settings3d {
     float skyTurn;
     alignas(16) mat4x4 lightViews[6];
 };
+// The same as Occlusion in the shaders
+struct OcclusionConstants {
+    mat4x4 toPlace;
+    float distance;
+    float strength;
+    float scale;
+};
+constexpr VkFormat OcclusionFormat = VK_FORMAT_R8_UNORM;
+
 constexpr uint32_t InstanceBinding = 1; // where the 3D pipelines get their instances from
 constexpr VkDeviceSize SettingsSize = offsetof(Settings3d, lightViews) + sizeof(Settings3d::lightViews);
 
@@ -243,7 +252,8 @@ struct VulkCanvasBackend::PictureSet2d {
     bool isInUse{false}; // whether this frame has drawn it
 };
 
-// How far the light gets: 1 is right at the light, and 0 is as far away as possible
+// How far the light gets: 1 is right at the light, and 0 is as far away as possible. Also used for
+// the depths that ambient occlusion is made from, which are 0 at the camera.
 struct VulkCanvasBackend::ShadowMap {
     Image image;
     VulkHandle<VkFramebuffer> framebuffer;
@@ -401,6 +411,58 @@ struct VulkCanvasBackend::MeshUpload {
 };
 
 // What one frame needs until the GPU has finished it
+
+// These don't depend on numSamples
+struct VulkCanvasBackend::OcclusionPasses {
+    VulkHandle<VkRenderPass> openPass;
+    VulkHandle<VkPipelineLayout> openLayout;
+    VulkHandle<VkPipeline> openPipeline;
+    VulkHandle<VkPipeline> smoothPipeline;
+    VulkHandle<VkPipeline> occluderPipeline; // draws the depths, in the shadowPass
+    VulkHandle<VkPipeline> skinnedOccluderPipeline;
+
+    explicit OcclusionPasses(VulkDevice& device)
+        : openPass{device}, openLayout{device}, openPipeline{device}, smoothPipeline{device}, occluderPipeline{device}, skinnedOccluderPipeline{device}
+    {
+    }
+};
+
+// What the ambient occlusion of a frame is made in. See CanvasOcclusion.
+struct VulkCanvasBackend::OcclusionPictures {
+    struct Picture {
+        Image image;
+        VulkHandle<VkFramebuffer> framebuffer;
+
+        Picture(VulkDevice& device, uint32_t width, uint32_t height, VkRenderPass renderPass)
+            : image{device, width, height, OcclusionFormat, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
+              framebuffer{device}
+        {
+            const VkImageView view = image.view;
+            framebuffer.setHandle(createFramebuffer(device, renderPass, {&view, 1}, width, height));
+        }
+    };
+
+    ShadowMap  depths;
+    Picture    rough; // how open each pixel is, still with the pattern
+    Picture    openness;
+    PictureSet forRough; // what each of them is made from
+    PictureSet forOpenness;
+
+    OcclusionPictures(VulkDevice& device, uint32_t width, uint32_t height, VkRenderPass depthPass, VkRenderPass openPass, VkSampler sampler, VkImageView white, TextureSets& sets)
+        : depths{device, width, height, depthPass}, rough{device, width, height, openPass}, openness{device, width, height, openPass},
+          forRough{device, withDepths(sampler, white), sets}, // the shader doesn't read the white one
+          forOpenness{device, withDepths(sampler, rough.image.view), sets}
+    {
+    }
+
+private:
+    std::vector<VkDescriptorImageInfo> withDepths(VkSampler sampler, VkImageView other)
+    {
+        return {VkDescriptorImageInfo{sampler, depths.image.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+                VkDescriptorImageInfo{sampler, other, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    }
+};
+
 struct VulkCanvasBackend::Flight {
     VulkCommandBuffer commands;
     VulkHandle<VkFence> isDone;
@@ -414,8 +476,9 @@ struct VulkCanvasBackend::Flight {
     FrameBuffer settings;           // a Settings3d for each 3D draw
     FrameBuffer bones;
     FrameBuffer lights;
-    VkDescriptorSet settingsSet{};  // tells the shaders about settings, bones, lights and the shadow map
+    VkDescriptorSet settingsSet{};  // tells the shaders about settings, bones, lights, the shadow map and ambient occlusion
     const ShadowMap* shadowMap{};   // the one that the set has
+    std::shared_ptr<OcclusionPictures> occlusion; // also the ones that the set has. Null for a white texture.
     std::vector<std::shared_ptr<void>> garbage; // freed when the frame is done
     VulkHandle<VkQueryPool> times;  // when drawing started and ended, if that is measured
     bool hasTimes{false};
@@ -465,6 +528,7 @@ struct VulkCanvasBackend::PipelineSettings {
     bool is3d{false};
     bool isLines{false};
     bool isCaster{false}; // only draws the depth, into the shadow map
+    bool isOccluder{false}; // the same, but for ambient occlusion
     bool isCopy{false};   // draws one triangle without vertices, to fill a texture
     bool isHalo{false};   // draws what the halos are made from. It doesn't change the depths.
     std::optional<VkBlendFactor> addFactor{}; // adds this much of the color to what is there, instead of mixing them
@@ -891,6 +955,7 @@ void VulkCanvasBackend::createShadowSampler()
 
 void VulkCanvasBackend::createPipeline(VulkHandle<VkPipeline>& pipeline, const PipelineSettings& settings)
 {
+    const bool hasOnlyDepth = settings.isCaster || settings.isOccluder;
     VulkShaders shaders{device};
     shaders.addVertStage(settings.vertexShader);
     if (settings.fragmentShader) {
@@ -935,7 +1000,7 @@ void VulkCanvasBackend::createPipeline(VulkHandle<VkPipeline>& pipeline, const P
 
     VkPipelineMultisampleStateCreateInfo multisample{};
     multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisample.rasterizationSamples = settings.isCaster || (settings.isCopy && !settings.drawsToTarget) ? VK_SAMPLE_COUNT_1_BIT : numSamples;
+    multisample.rasterizationSamples = hasOnlyDepth || (settings.isCopy && !settings.drawsToTarget) ? VK_SAMPLE_COUNT_1_BIT : numSamples;
 
     // 2D shapes go on top of everything before them, and don't hide anything after them
     VkPipelineDepthStencilStateCreateInfo depthState{};
@@ -962,7 +1027,7 @@ void VulkCanvasBackend::createPipeline(VulkHandle<VkPipeline>& pipeline, const P
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     VkPipelineColorBlendStateCreateInfo blending{};
     blending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blending.attachmentCount = settings.isCaster ? 0 : 1;
+    blending.attachmentCount = hasOnlyDepth ? 0 : 1;
     blending.pAttachments = &blend;
 
     VkGraphicsPipelineCreateInfo info{};
@@ -1022,7 +1087,8 @@ void VulkCanvasBackend::prepare3d()
     createSetLayout(settingsLayout, {{0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
                                      {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
                                      {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
-                                     {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
+                                     {3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+                                     {4, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
     createSetLayout(mapsLayout, {{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
                                  {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
                                  {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}});
@@ -1036,35 +1102,20 @@ void VulkCanvasBackend::prepare3d()
 
     const auto settingsSets = createFlightSets(settingsPool, settingsLayout,
                                                {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, NumFlights}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * NumFlights},
-                                                {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NumFlights}});
+                                                {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * NumFlights}});
     for (size_t i = 0; i < NumFlights; i++) {
         flights[i]->settingsSet = settingsSets[i];
     }
 
     createPipelines3d();
 
-    // Casters only need their position
     createShadowPass();
     createShadowSampler();
     shadowMap = std::make_shared<ShadowMap>(device, 1, 1, shadowPass); // most programs don't need more
-    const auto forEachInstance = instanceAttributes();
-    PipelineSettings casters{.vertexShader = "canvas3dcaster.vert.glsl.spv",
-                             .fragmentShader = nullptr,
-                             .layout = layout3d,
-                             .renderPass = shadowPass,
-                             .vertexSize = sizeof(Vertex3dUV),
-                             .attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex3dUV, pos)}},
-                             .is3d = true,
-                             .isCaster = true};
-    casters.attributes.insert(casters.attributes.end(), forEachInstance.begin(), forEachInstance.begin() + 4); // the model matrix
+    auto casters = depthSettings();
+    casters.isCaster = true;
     createPipeline(casterPipeline, casters);
-
-    casters.vertexShader = "canvas3dskinnedcaster.vert.glsl.spv";
-    casters.vertexSize = sizeof(SkinnedVertex);
-    casters.attributes.push_back({4, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(SkinnedVertex, bones)});
-    casters.attributes.push_back({5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SkinnedVertex, weights)});
-    casters.attributes.push_back({12, InstanceBinding, VK_FORMAT_R32_UINT, offsetof(CanvasInstance, firstBone)});
-    createPipeline(skinnedCasterPipeline, casters);
+    createPipeline(skinnedCasterPipeline, withBones(casters, "canvas3dskinnedcaster.vert.glsl.spv"));
 
     createCopyPass(blurPass, VK_FORMAT_R8G8B8A8_UNORM, false);
     createPipelineLayout(blurLayout, {textureLayout}, 0);
@@ -1097,12 +1148,27 @@ VulkCanvasBackend::PipelineSettings VulkCanvasBackend::triangleSettings()
     return settings;
 }
 
+// To draw only the depth, in the shadowPass. That only needs the position.
+VulkCanvasBackend::PipelineSettings VulkCanvasBackend::depthSettings()
+{
+    const auto forEachInstance = instanceAttributes();
+    PipelineSettings settings{.vertexShader = "canvas3dcaster.vert.glsl.spv",
+                              .fragmentShader = nullptr,
+                              .layout = layout3d,
+                              .renderPass = shadowPass,
+                              .vertexSize = sizeof(Vertex3dUV),
+                              .attributes = {{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex3dUV, pos)}},
+                              .is3d = true};
+    settings.attributes.insert(settings.attributes.end(), forEachInstance.begin(), forEachInstance.begin() + 4); // the model matrix
+    return settings;
+}
+
 // The same for a mesh with bones
-VulkCanvasBackend::PipelineSettings VulkCanvasBackend::withBones(PipelineSettings skinned)
+VulkCanvasBackend::PipelineSettings VulkCanvasBackend::withBones(PipelineSettings skinned, const char* vertexShader)
 {
     // A vertex with bones starts with an ordinary one
     static_assert(offsetof(SkinnedVertex, corner) == 0);
-    skinned.vertexShader = "canvas3dskinned.vert.glsl.spv";
+    skinned.vertexShader = vertexShader;
     skinned.vertexSize = sizeof(SkinnedVertex);
     skinned.attributes.push_back({4, 0, VK_FORMAT_R16G16B16A16_UINT, offsetof(SkinnedVertex, bones)});
     skinned.attributes.push_back({5, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SkinnedVertex, weights)});
@@ -1116,7 +1182,7 @@ void VulkCanvasBackend::createPipelines3d()
 
     const auto settings = triangleSettings();
     createPipeline(trianglePipeline, settings);
-    createPipeline(skinnedPipeline, withBones(settings));
+    createPipeline(skinnedPipeline, withBones(settings, "canvas3dskinned.vert.glsl.spv"));
 
     // Lines have no light, so only their position and color matter
     const auto forEachInstance = instanceAttributes();
@@ -1148,7 +1214,7 @@ void VulkCanvasBackend::prepareHalos()
         shapes.renderPass = passes.shapesPass;
         shapes.isHalo = true;
         createPipeline(passes.shapesPipeline, shapes);
-        createPipeline(passes.skinnedShapesPipeline, withBones(shapes));
+        createPipeline(passes.skinnedShapesPipeline, withBones(shapes, "canvas3dskinned.vert.glsl.spv"));
 
         PipelineSettings copies{.vertexShader = "halo.vert.glsl.spv",
                                 .fragmentShader = "haloshrink.frag.glsl.spv",
@@ -1176,6 +1242,38 @@ void VulkCanvasBackend::prepareHalos()
             unused.push_back(std::move(halos));
         }
         halos = std::make_shared<Halos>(device, *haloPasses, depth, numSamples, smoothSampler, *textureSets);
+    }
+}
+
+void VulkCanvasBackend::prepareOcclusion()
+{
+    if (!occlusionPasses) {
+        occlusionPasses = std::make_unique<OcclusionPasses>(device);
+        auto& passes = *occlusionPasses;
+        createCopyPass(passes.openPass, OcclusionFormat, false);
+        createPipelineLayout(passes.openLayout, {skyLayout}, sizeof(OcclusionConstants), VK_SHADER_STAGE_FRAGMENT_BIT); // that also has two pictures
+        PipelineSettings copies{.vertexShader = "halo.vert.glsl.spv",
+                                .fragmentShader = "occlusion.frag.glsl.spv",
+                                .layout = passes.openLayout,
+                                .renderPass = passes.openPass,
+                                .vertexSize = 0,
+                                .attributes = {},
+                                .isCopy = true};
+        createPipeline(passes.openPipeline, copies);
+        copies.fragmentShader = "occlusionsmooth.frag.glsl.spv";
+        createPipeline(passes.smoothPipeline, copies);
+
+        auto occluders = depthSettings();
+        occluders.isOccluder = true;
+        createPipeline(passes.occluderPipeline, occluders);
+        createPipeline(passes.skinnedOccluderPipeline, withBones(occluders, "canvas3dskinnedcaster.vert.glsl.spv"));
+    }
+    const uint32_t width = (targetWidth + 1) / 2;
+    const uint32_t height = (targetHeight + 1) / 2;
+    auto& pictures = occlusionPictures;
+    if (!pictures || pictures->depths.image.width != width || pictures->depths.image.height != height) {
+        // The flights keep the old ones as long as they use them
+        pictures = std::make_shared<OcclusionPictures>(device, width, height, shadowPass, occlusionPasses->openPass, sharpSampler, textures.at(white)->image.view, *setsForSkies);
     }
 }
 
@@ -1594,13 +1692,15 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
     const CanvasLight noLight{};
     auto lights = frame.lights.empty() ? std::span{&noLight, 1} : std::span{frame.lights};
     bool hasNewLights = flight.lights.write(device, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, lights.data(), lights.size_bytes());
-    if (hasNewBones || hasNewLights || hasNewSettings || flight.shadowMap != shadowMap.get()) {
+    if (hasNewBones || hasNewLights || hasNewSettings || flight.shadowMap != shadowMap.get() || flight.occlusion != occlusionPictures) {
         flight.shadowMap = shadowMap.get();
+        flight.occlusion = occlusionPictures;
         const VkDescriptorImageInfo shadowInfo{shadowSampler, shadowMap->image.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        const VkDescriptorImageInfo opennessInfo{smoothSampler, occlusionPictures ? occlusionPictures->openness.image.view : textures.at(white)->image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         const VkDescriptorBufferInfo settingsInfo{*flight.settings.buffer, 0, SettingsSize};
         const VkDescriptorBufferInfo bonesInfo{*flight.bones.buffer, 0, VK_WHOLE_SIZE};
         const VkDescriptorBufferInfo lightsInfo{*flight.lights.buffer, 0, VK_WHOLE_SIZE};
-        VkWriteDescriptorSet writes[4]{};
+        VkWriteDescriptorSet writes[5]{};
         writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[0].dstSet = flight.settingsSet;
         writes[0].dstBinding = 0;
@@ -1619,7 +1719,10 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         writes[3] = writes[1];
         writes[3].dstBinding = 3;
         writes[3].pBufferInfo = &lightsInfo;
-        device.fn.vkUpdateDescriptorSets(device, 4, writes, 0, nullptr);
+        writes[4] = writes[2];
+        writes[4].dstBinding = 4;
+        writes[4].pImageInfo = &opennessInfo;
+        device.fn.vkUpdateDescriptorSets(device, 5, writes, 0, nullptr);
     }
 }
 
@@ -1651,20 +1754,71 @@ void VulkCanvasBackend::drawShadowMap(Flight& flight, const CanvasFrame& frame)
             const auto settingsOffset = static_cast<uint32_t>((frame.draws3d.size() + caster.view) * sizeof(Settings3d));
             device.fn.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 1, 1, &flight.settingsSet, 1, &settingsOffset);
         }
-        Mesh* mesh = caster.mesh == NoMesh ? nullptr : meshes.at(caster.mesh).get();
-        device.fn.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, mesh && mesh->hasBones ? skinnedCasterPipeline : casterPipeline);
-        const VkBuffer buffers[] = {mesh ? VkBuffer{mesh->vertices} : VkBuffer{*flight.vertices3d.buffer}, *flight.instances.buffer};
-        const VkDeviceSize offsets[] = {0, 0};
-        device.fn.vkCmdBindVertexBuffers(commands, 0, 2, buffers, offsets);
-        if (mesh) {
-            device.fn.vkCmdBindIndexBuffer(commands, mesh->indices, 0, VK_INDEX_TYPE_UINT32);
-            device.fn.vkCmdDrawIndexed(commands, mesh->indexCount, caster.instanceCount, 0, 0, caster.firstInstance);
-        }
-        else {
-            device.fn.vkCmdDraw(commands, caster.vertexCount, caster.instanceCount, caster.firstVertex, caster.firstInstance);
-        }
+        drawCopies(flight, caster, casterPipeline, skinnedCasterPipeline);
     }
     device.fn.vkCmdEndRenderPass(commands);
+}
+
+// Only the depth, of a CanvasDraw3d or CanvasCaster. The second pipeline is for meshes with bones.
+template <typename TDraw>
+void VulkCanvasBackend::drawCopies(Flight& flight, const TDraw& draw, VkPipeline pipeline, VkPipeline skinnedPipeline)
+{
+    const VkCommandBuffer commands = flight.commands;
+    Mesh* mesh = draw.mesh == NoMesh ? nullptr : meshes.at(draw.mesh).get();
+    device.fn.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, mesh && mesh->hasBones ? skinnedPipeline : pipeline);
+    const VkBuffer buffers[] = {mesh ? VkBuffer{mesh->vertices} : VkBuffer{*flight.vertices3d.buffer}, *flight.instances.buffer};
+    const VkDeviceSize offsets[] = {0, 0};
+    device.fn.vkCmdBindVertexBuffers(commands, 0, 2, buffers, offsets);
+    if (mesh) {
+        device.fn.vkCmdBindIndexBuffer(commands, mesh->indices, 0, VK_INDEX_TYPE_UINT32);
+        device.fn.vkCmdDrawIndexed(commands, mesh->indexCount, draw.instanceCount, 0, 0, draw.firstInstance);
+    }
+    else {
+        device.fn.vkCmdDraw(commands, draw.vertexCount, draw.instanceCount, draw.firstVertex, draw.firstInstance);
+    }
+}
+
+void VulkCanvasBackend::makeOcclusion(Flight& flight, const CanvasFrame& frame)
+{
+    const VkCommandBuffer commands = flight.commands;
+    auto& passes = *occlusionPasses;
+    auto& pictures = *occlusionPictures;
+    auto& depths = pictures.depths;
+
+    VkClearValue farthest{};
+    farthest.depthStencil.depth = 1;
+    VkRenderPassBeginInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    info.renderPass = shadowPass;
+    info.framebuffer = depths.framebuffer;
+    info.renderArea.extent = {depths.image.width, depths.image.height};
+    info.clearValueCount = 1;
+    info.pClearValues = &farthest;
+    device.fn.vkCmdBeginRenderPass(commands, &info, VK_SUBPASS_CONTENTS_INLINE);
+    const VkViewport viewport{0, 0, static_cast<float>(depths.image.width), static_cast<float>(depths.image.height), 0, 1};
+    device.fn.vkCmdSetViewport(commands, 0, 1, &viewport);
+    for (size_t i = 0; i < frame.draws3d.size(); i++) {
+        auto& draw = frame.draws3d[i];
+        if (!draw.hasOcclusion) {
+            continue;
+        }
+        const auto settingsOffset = static_cast<uint32_t>(i * sizeof(Settings3d));
+        const auto clip = toPixels(draw.clip, frame, depths.image.width, depths.image.height);
+        const VkRect2D scissor{{clip.x, clip.y}, {static_cast<uint32_t>(clip.width), static_cast<uint32_t>(clip.height)}};
+        device.fn.vkCmdSetScissor(commands, 0, 1, &scissor);
+        device.fn.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 1, 1, &flight.settingsSet, 1, &settingsOffset);
+        drawCopies(flight, draw, passes.occluderPipeline, passes.skinnedOccluderPipeline);
+    }
+    device.fn.vkCmdEndRenderPass(commands);
+
+    OcclusionConstants constants{};
+    mat4x4_dup(constants.toPlace, frame.occlusion.toPlace);
+    constants.distance = frame.occlusion.distance;
+    constants.strength = frame.occlusion.strength;
+    constants.scale = frame.occlusion.scale;
+    device.fn.vkCmdPushConstants(commands, passes.openLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), &constants);
+    fillTexture(commands, passes.openPass, pictures.rough.framebuffer, pictures.rough.image, passes.openPipeline, passes.openLayout, pictures.forRough.set);
+    fillTexture(commands, passes.openPass, pictures.openness.framebuffer, pictures.openness.image, passes.smoothPipeline, passes.openLayout, pictures.forOpenness.set);
 }
 
 std::shared_ptr<void> VulkCanvasBackend::beginRenderPass(VkCommandBuffer commands, const CanvasFrame& frame, FramePart part)
@@ -1933,6 +2087,9 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     if (has3d) {
         prepare3d();
         resize(depth, DepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+        if (frame.occlusion.distance > 0) {
+            prepareOcclusion();
+        }
         upload3d(flight, frame);
     }
     const bool hasHalos = has3d && frame.glow > 0;
@@ -1954,6 +2111,9 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
         makeBlurredSkies(flight.commands, frame);
         if (frame.shadows.distance > 0 || !shadowMap->isReady) {
             drawShadowMap(flight, frame);
+        }
+        if (frame.occlusion.distance > 0) {
+            makeOcclusion(flight, frame);
         }
     }
     if (hasTarget) {
