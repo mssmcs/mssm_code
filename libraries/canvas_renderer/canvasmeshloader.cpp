@@ -1,6 +1,7 @@
 #include "canvasmeshloader.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -11,18 +12,63 @@ namespace {
 const Vertex3dUV& corner(const Vertex3dUV& vertex) { return vertex; }
 const Vertex3dUV& corner(const SkinnedVertex& vertex) { return vertex.corner; }
 
+// Grows to fit everything that's added
+struct GrowingBox {
+    Vec3f low{};
+    Vec3f high{};
+    bool  isEmpty{true};
+
+    void add(const Vec3f& from, const Vec3f& to)
+    {
+        low = isEmpty ? from : Vec3f{std::min(low.x, from.x), std::min(low.y, from.y), std::min(low.z, from.z)};
+        high = isEmpty ? to : Vec3f{std::max(high.x, to.x), std::max(high.y, to.y), std::max(high.z, to.z)};
+        isEmpty = false;
+    }
+
+    MeshBox toMeshBox() const
+    {
+        return {{(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2},
+                {(high.x - low.x) / 2, (high.y - low.y) / 2, (high.z - low.z) / 2}};
+    }
+};
+
 template <typename TVertex>
 MeshBox findBox(const std::vector<TVertex>& vertices)
 {
-    Vec3f low = corner(vertices.at(0)).pos;
-    Vec3f high = low;
+    GrowingBox box;
     for (auto& vertex : vertices) {
-        auto& p = corner(vertex).pos;
-        low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
-        high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+        box.add(corner(vertex).pos, corner(vertex).pos);
     }
-    return {{(low.x + high.x) / 2, (low.y + high.y) / 2, (low.z + high.z) / 2},
-            {(high.x - low.x) / 2, (high.y - low.y) / 2, (high.z - low.z) / 2}};
+    return box.toMeshBox();
+}
+
+// Whether a vertex is always somewhere between the places where its bones would put it
+bool isBetweenBones(const SkinnedVertex& vertex)
+{
+    float total = 0;
+    for (float weight : vertex.weights) {
+        total += weight;
+    }
+    return std::abs(total - 1) < 0.001f && std::ranges::all_of(vertex.weights, [](float weight) { return weight >= 0; });
+}
+
+// One for each bone, and empty for those that move nothing
+std::vector<GrowingBox> findBoneBoxes(const std::vector<Vertex3dUV>& /*vertices*/) { return {}; }
+
+std::vector<GrowingBox> findBoneBoxes(const std::vector<SkinnedVertex>& vertices)
+{
+    if (!std::ranges::all_of(vertices, isBetweenBones)) {
+        return {};
+    }
+    std::vector<GrowingBox> boxes(countBones(vertices));
+    for (auto& vertex : vertices) {
+        for (size_t i = 0; i < vertex.bones.size(); i++) {
+            if (vertex.weights[i] > 0) {
+                boxes[vertex.bones[i]].add(vertex.corner.pos, vertex.corner.pos);
+            }
+        }
+    }
+    return boxes;
 }
 
 } // namespace
@@ -40,6 +86,12 @@ CanvasMesh::CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& tr
         }
     }
     box = findBox(triMesh.vertices);
+    auto growing = findBoneBoxes(triMesh.vertices);
+    for (uint32_t bone = 0; bone < growing.size(); bone++) {
+        if (!growing[bone].isEmpty) {
+            boneBoxes.push_back({bone, growing[bone].toMeshBox()});
+        }
+    }
     hasOpaqueColors = std::ranges::all_of(triMesh.vertices, [](auto& vertex) { return corner(vertex).color.w >= 1; });
     mesh = backend.createMesh(triMesh.vertices, triMesh.indices);
 }
@@ -49,6 +101,30 @@ CanvasMesh::~CanvasMesh()
     if (auto backend = weakBackend.lock()) {
         backend->destroyMesh(mesh);
     }
+}
+
+std::optional<MeshBox> CanvasMesh::boxWith(std::span<const BoneMatrix> bones) const
+{
+    if (boneCount == 0) {
+        return box;
+    }
+    if (boneBoxes.empty()) {
+        return std::nullopt;
+    }
+    // Every vertex is between the places where its bones would put it, so a box around all of
+    // the moved boxes has the vertices in it too
+    GrowingBox all;
+    for (auto& [bone, unmoved] : boneBoxes) {
+        const BoneMatrix& m = bones[bone];
+        const Vec3f& c = unmoved.center;
+        const Vec3f& h = unmoved.halfSize;
+        auto center = [&](int axis) { return m[axis] * c.x + m[4 + axis] * c.y + m[8 + axis] * c.z + m[12 + axis]; };
+        auto half = [&](int axis) { return std::abs(m[axis]) * h.x + std::abs(m[4 + axis]) * h.y + std::abs(m[8 + axis]) * h.z; };
+        const Vec3f middle{center(0), center(1), center(2)};
+        const Vec3f size{half(0), half(1), half(2)};
+        all.add({middle.x - size.x, middle.y - size.y, middle.z - size.z}, {middle.x + size.x, middle.y + size.y, middle.z + size.z});
+    }
+    return all.toMeshBox();
 }
 
 std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<Vertex3dUV>& triMesh)

@@ -3,6 +3,8 @@
 
 #include <memory>
 #include <optional>
+#include <span>
+#include <vector>
 
 #include "canvasbackend.h"
 #include "image.h"
@@ -26,6 +28,11 @@ private:
     std::optional<Image>         texture;
     SurfaceMaps                  maps;
     MeshBox                      box;
+    struct BoneBox { // around the vertices that move with a bone
+        uint32_t bone;
+        MeshBox  box;
+    };
+    std::vector<BoneBox>         boneBoxes; // empty if it isn't known where bones move the vertices
     bool                         hasOpaqueColors;
 
 public:
@@ -38,6 +45,9 @@ public:
 
     MeshId       id() const { return mesh; }
     const MeshBox& getBox() const { return box; } // bones can move vertices out of it
+    // A box around the mesh with its bones like this. It can be larger than the smallest one.
+    // Empty if it isn't known.
+    std::optional<MeshBox> boxWith(std::span<const BoneMatrix> bones) const;
     // Whether nothing shows through it. That can change with its texture.
     bool isOpaque() const { return hasOpaqueColors && (!texture || texture->img->isOpaque()); }
     uint32_t     getIndexCount() const override { return indexCount; }

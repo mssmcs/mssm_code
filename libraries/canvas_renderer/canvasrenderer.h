@@ -3,6 +3,7 @@
 
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -10,14 +11,12 @@
 
 #include "canvas3d.h"
 #include "canvasbackend.h"
+#include "canvasmeshloader.h"
 #include "image.h"
 #include "staticmesh.h"
 #include "textrenderer.h"
 
 namespace mssm {
-
-struct MeshBox;
-class CanvasMesh;
 
 // A Canvas2d and Canvas3d for any graphics back end that implements CanvasBackend.
 //
@@ -98,14 +97,15 @@ private:
     // For lights with six views. The first two are only kept to use their memory again.
     std::vector<CanvasCaster>   sortedCasters;
     std::vector<uint8_t>        viewsOfInstances;
-    std::vector<const MeshBox*> casterBoxes; // of CanvasShadows::casters. Null if it isn't known.
+    std::vector<const MeshBox*> casterBoxes; // of CanvasShadows::casters. Null with bones, or if it isn't known.
+    std::unordered_map<uint32_t, MeshBox> bentBoxes; // of copies with bones, by CanvasInstance::firstBone
 
     // Copies of a mesh join its last draw, even if other shapes came after that. Depth decides
     // what is in front, so the order only matters for see-through shapes. Those that cast a
     // shadow or have ambient occlusion are in different draws than those that don't.
     std::unordered_map<MeshId, uint32_t> lastDraws[2];  // index into CanvasFrame::draws3d
     std::vector<bool>           drawsCast;              // whether each draw casts a shadow
-    std::vector<const MeshBox*> drawBoxes;              // the box of each draw's mesh, or null if it isn't known
+    std::vector<const MeshBox*> drawBoxes;              // the box of each draw's mesh. See casterBoxes.
     std::vector<uint32_t>       instanceDraws;          // which draw each instance belongs to
     std::vector<CanvasInstance> sortedInstances;        // only kept to use its memory again
     bool                        instancesAreSorted{true};
@@ -161,6 +161,7 @@ private:
     void showSky();             // if this part of the window doesn't have one yet
     void insertSkies();         // at the end of the frame
     void sortCastersByView();
+    void addBones(CanvasInstance& instance, std::span<const BoneMatrix> bones, const std::optional<MeshBox>& box); // the box is for sortCastersByView
     void addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, const CanvasInstance& instance);
 
     class TriangleWriter;
@@ -260,7 +261,7 @@ public:
     void setAmbientOcclusion(double distance, double amount = 1) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
-    // if the mesh and its shadow are completely out of view, unless it has bones.
+    // if the mesh and its shadow are completely out of view.
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override;
 
     // Draws when finish() is called. It must not outlive the canvas.

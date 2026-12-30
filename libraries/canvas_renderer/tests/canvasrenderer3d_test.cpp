@@ -489,20 +489,124 @@ TEST_F(CanvasRenderer3dTest, EachCopyHasItsOwnBones)
     bones.pop_back();
     EXPECT_THROW(canvas->drawMesh(mesh, model, {.bones = bones}), std::logic_error);
 
-    // This one isn't in view without its bones, but they could move it there
-    mat4x4 outside;
-    mat4x4_translate(outside, 500, 0, 0);
-    bones.emplace_back();
-    canvas->drawMesh(mesh, outside, {.bones = bones});
-
     auto& draws = finish();
     ASSERT_EQ(draws.size(), 1u);
-    ASSERT_EQ(draws[0].instanceCount, 3u);
+    ASSERT_EQ(draws[0].instanceCount, 2u);
     EXPECT_EQ(backend.frame.bones.at(instance(draws[0], 0).firstBone + 1)[12], 7);
     EXPECT_EQ(backend.frame.bones.at(instance(draws[0], 1).firstBone + 1)[12], 8);
     canvas->beginFrame(200, 100);
     canvas->endFrame();
     EXPECT_TRUE(backend.frame.bones.empty());
+}
+
+// Two bones that each move one end of a strip, and share its middle
+TriangularMesh<SkinnedVertex> strip()
+{
+    TriangularMesh<SkinnedVertex> mesh;
+    auto add = [&](float x, float y, std::array<float, 4> weights) {
+        mesh.vertices.push_back({Vertex3dUV{Vec3d{x, y, 0}, Vec3d{0, 0, 1}, WHITE, Vec2f{0, 0}}, {0, 2, 1, 1}, weights}); // nothing moves with bone 1
+    };
+    add(0, 0, {1, 0, 0, 0});
+    add(5, 0, {0.5, 0.5, 0, 0});
+    add(5, 8, {0.25, 0.75, 0, 0});
+    add(10, 0, {0, 1, 0, 0});
+    mesh.indices = {0, 1, 2, 1, 3, 2};
+    return mesh;
+}
+
+std::vector<BoneMatrix> threeBones()
+{
+    BoneMatrix same{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    return {same, same, same};
+}
+
+TEST_F(CanvasRenderer3dTest, MeshesWithBonesAreSkippedOutOfView)
+{
+    CanvasImageLoader images{backend};
+    Image image{images, 1, 1, WHITE};
+    StaticMesh mesh{loader, strip(), image};
+    auto unbalanced = strip();
+    unbalanced.vertices[1].weights = {0.5, 0, 0, 0}; // so it's not between its bones
+    StaticMesh unknown{loader, unbalanced, image};
+
+    mat4x4 outside; // the view ends at 20
+    mat4x4_translate(outside, 500, 0, 0);
+    auto bones = threeBones();
+    canvas->drawMesh(mesh, outside, {.bones = bones});
+    bones[1][12] = -500; // this one moves nothing
+    canvas->drawMesh(mesh, outside, {.bones = bones});
+    EXPECT_TRUE(finish().empty());
+    EXPECT_TRUE(backend.frame.bones.empty());
+
+    canvas->beginFrame(200, 100);
+    canvas->drawMesh(unknown, outside, {.bones = bones});
+    bones[2][12] = -500; // moves one end into the view
+    canvas->drawMesh(mesh, outside, {.bones = bones});
+    EXPECT_EQ(finish().size(), 2u);
+
+    canvas->beginFrame(200, 100);
+    mat4x4 inside;
+    mat4x4_identity(inside);
+    bones[0][12] = 500; // both ends leave it
+    bones[2][12] = 500;
+    canvas->drawMesh(mesh, inside, {.bones = bones});
+    EXPECT_TRUE(finish().empty());
+}
+
+TEST_F(CanvasRenderer3dTest, NoMeshWithBonesIsMissing)
+{
+    std::mt19937 random{1};
+    std::uniform_real_distribution<float> any{-1, 1};
+    CanvasImageLoader images{backend};
+    auto shape = strip();
+    StaticMesh mesh{loader, shape, Image{images, 1, 1, WHITE}};
+    int numDrawn = 0;
+    int numSkipped = 0;
+    for (int i = 0; i < 3000; i++) {
+        auto randomMatrix = [&](float distance) {
+            mat4x4 m;
+            mat4x4_translate(m, any(random) * distance, any(random) * distance, any(random) * distance);
+            mat4x4_rotate_X(m, m, any(random) * 3);
+            mat4x4_rotate_Y(m, m, any(random) * 3);
+            mat4x4_scale_aniso(m, m, any(random) * 2, any(random) * 2, any(random) * 2);
+            BoneMatrix result;
+            std::copy_n(&m[0][0], 16, result.begin());
+            return result;
+        };
+        std::vector<BoneMatrix> bones{randomMatrix(15), randomMatrix(15), randomMatrix(15)};
+        BoneMatrix place = randomMatrix(20);
+        mat4x4 model;
+        std::copy_n(place.begin(), 16, &model[0][0]);
+        canvas->beginFrame(200, 100);
+        canvas->drawMesh(mesh, model, {.bones = bones});
+        bool isDrawn = !finish().empty();
+        (isDrawn ? numDrawn : numSkipped)++;
+
+        canvas->beginFrame(200, 100); // for the matrix of the view
+        canvas->line3d({0, 0, 0}, {1, 0, 0}, WHITE);
+        auto& view = finish().at(0).viewProjection;
+        for (auto& vertex : shape.vertices) {
+            vec4 bent = {0, 0, 0, 0};
+            const vec4 corner = {vertex.corner.pos.x, vertex.corner.pos.y, vertex.corner.pos.z, 1};
+            for (int b = 0; b < 4; b++) {
+                mat4x4 bone;
+                std::copy_n(bones[vertex.bones[b]].begin(), 16, &bone[0][0]);
+                vec4 moved;
+                mat4x4_mul_vec4(moved, bone, corner);
+                for (int k = 0; k < 4; k++) {
+                    bent[k] += vertex.weights[b] * moved[k];
+                }
+            }
+            vec4 inWorld;
+            vec4 p;
+            mat4x4_mul_vec4(inWorld, model, bent);
+            mat4x4_mul_vec4(p, view, inWorld);
+            bool isVisible = std::abs(p[0]) < p[3] && std::abs(p[1]) < p[3] && p[2] > 0 && p[2] < p[3];
+            ASSERT_TRUE(isDrawn || !isVisible) << i;
+        }
+    }
+    EXPECT_GT(numDrawn, 300);
+    EXPECT_GT(numSkipped, 300);
 }
 
 TEST_F(CanvasRenderer3dTest, CopiesOfAMeshJoinEvenWithOthersBetween)
@@ -1293,6 +1397,65 @@ TEST_F(CanvasRendererShadowTest, HiddenMeshesOnlyCast)
     EXPECT_EQ(shadows().casters[1].firstInstance, 2u);
     EXPECT_EQ(shadows().casters[1].instanceCount, 1u);
     EXPECT_EQ(frame.instances[2].model[3][1], 20);
+}
+
+TEST_F(CanvasRendererShadowTest, HiddenMeshesCastWithTheirOwnBones)
+{
+    CanvasImageLoader images{backend};
+    StaticMesh mesh{loader, strip(), Image{images, 1, 1, WHITE}};
+    auto bones = threeBones();
+    canvas->drawMesh(mesh, model, {.bones = bones});
+    mat4x4 between; // above the camera
+    mat4x4_translate(between, 5, 20, 15);
+    bones[0][13] = 1;
+    canvas->drawMesh(mesh, between, {.bones = bones});
+    bones[0][13] = 2;
+    canvas->drawMesh(mesh, between, {.bones = bones});
+    mat4x4 outside; // far to the side of both the camera and the light
+    mat4x4_translate(outside, 500, 0, 0);
+    canvas->drawMesh(mesh, outside, {.bones = bones});
+    canvas->endFrame();
+
+    auto& frame = backend.frame;
+    ASSERT_EQ(frame.draws3d.size(), 1u);
+    EXPECT_EQ(frame.draws3d[0].instanceCount, 1u);
+    ASSERT_EQ(shadows().casters.size(), 2u);
+    ASSERT_EQ(shadows().casters[1].instanceCount, 2u);
+    EXPECT_EQ(frame.bones.size(), 9u);
+    for (uint32_t i = 0; i < 2; i++) {
+        auto& copy = frame.instances.at(shadows().casters[1].firstInstance + i);
+        EXPECT_EQ(frame.bones.at(copy.firstBone)[13], i + 1.0f);
+    }
+}
+
+TEST_F(CanvasRendererShadowTest, MeshesWithBonesAreOnlyDrawnWhereALampSeesThem)
+{
+    canvas->setLightParams({0, 0, 5}, WHITE);
+    CanvasImageLoader images{backend};
+    StaticMesh mesh{loader, strip(), Image{images, 1, 1, WHITE}};
+    auto bones = threeBones();
+    mat4x4_translate(model, 0, 0, -15);
+    canvas->drawMesh(mesh, model, {.bones = bones}); // in view, and in front of the lamp
+    for (int end : {0, 2}) {
+        bones[end][13] = 60; // up, by the bones alone
+    }
+    canvas->drawMesh(mesh, model, {.bones = bones});
+    finish();
+    auto& casters = shadows().casters;
+    ASSERT_EQ(casters.size(), 2u);
+    EXPECT_EQ(casters[0].view, 2u);
+    EXPECT_EQ(backend.frame.instances.at(casters[0].firstInstance).firstBone, 3u);
+    EXPECT_EQ(casters[1].view, 5u);
+    EXPECT_EQ(backend.frame.instances.at(casters[1].firstInstance).firstBone, 0u);
+
+    // Where this one is isn't known, so it's drawn everywhere
+    auto unbalanced = strip();
+    unbalanced.vertices[0].weights = {2, 0, 0, 0};
+    StaticMesh unknown{loader, unbalanced, Image{images, 1, 1, WHITE}};
+    canvas->beginFrame(200, 100);
+    canvas->drawMesh(unknown, model, {.bones = bones});
+    finish();
+    EXPECT_EQ(shadows().casters.size(), 6u);
 }
 
 TEST_F(CanvasRendererShadowTest, NothingIsLeftWithoutShadows)

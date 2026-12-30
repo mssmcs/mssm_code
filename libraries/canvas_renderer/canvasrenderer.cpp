@@ -135,6 +135,7 @@ void CanvasRenderer::beginFrame(int width, int height)
     }
     drawsCast.clear();
     drawBoxes.clear();
+    bentBoxes.clear();
     frame.lights.clear();
     skyDraws.clear();
     frame.glow = 0;
