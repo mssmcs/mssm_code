@@ -283,6 +283,25 @@ g.setSky(sky);
 
 The `metal_balls` example has metal from polished to dull under a sky that you can turn.
 
+## Darker corners
+
+In real life, less light gets into corners and to the places where things touch. Without that, things can look like they float a little above the ground. In the program above, add this line after `g.setLightParams`:
+
+```cpp
+g.setAmbientOcclusion(1);
+```
+
+![The same crates without it on the left, and with a soft dark edge where they touch the ground on the right](images/corners3d.png)
+
+- **The number is how far the dark reaches** from where things meet, in the units of your program. Start with about half the size of a crate or a step. 0 turns it off.
+- **A second number makes it stronger.** `g.setAmbientOcclusion(1, 2)` is twice as dark.
+- **It doesn't replace shadows.** Shadows show where the light comes from, and this shows what touches what. They look best together.
+- **You see it most in the shade,** and in the light of a sky.
+- **Glowing things, see-through things and lines** don't get darker, and don't make other things darker.
+- **It's a lot of work for a slow graphics card.** Players can turn it off in the [settings panel](settings.md).
+
+The `gem_hunt` and `metal_balls` examples use it.
+
 ## Use a model from a file
 
 Models can be glTF files (`.glb` or `.gltf`) or OBJ files. To try the knight from the `gem_hunt` example, type this in the `mssm_code` folder:
