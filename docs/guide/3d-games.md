@@ -275,7 +275,7 @@ g.setSky(sky);
 ![The same game under a sky with mountains, which the coins reflect](images/sky3d.png)
 
 - **Only things with a roughness or metal reflect it.** They reflect the sky, but not the other objects.
-- **HDR files know how bright the sun is.** To see the colors in the bright parts of the sky, add `g.setExposure(1)`. There's more about that [below](#very-bright-light).
+- **HDR files know how bright the sun is.** To see the colors in the bright parts of the sky, add `g.setExposure(1)`. There's more about that [below](#very-bright-light), and about [a halo around the sun](#halos-around-bright-spots).
 - **To turn the sky to the left,** add an angle in radians: `g.setSky(sky, 1.5)`. It looks best when the sun in the picture is where your light is.
 - **The sky gives light from everywhere,** so the dark sides of things get some of its color. You still need `setLightParams` for the sun, with a dark light for a night sky.
 - **The sky's light also comes through walls.** Inside of a building, turn it off with `g.setSkyLight(0)`.
@@ -328,6 +328,22 @@ g.setExposure(1);
 - **It changes the sky too,** but not glowing things, lines, 2D shapes, text or the background color.
 
 The `night_street` example uses it. Drive up to a house to see the headlights on its wall.
+
+## Halos around bright spots
+
+When something is so bright that it blinds you a little, it seems to have a halo. To see that with the lights from the section before, add this line after `g.setExposure(1);`:
+
+```cpp
+g.setBrightGlow(4); // 1 is normal, and 0 turns it off
+```
+
+![The same crates in strong light: without halos on the left, and with a soft halo around the brightest ones on the right](images/brightglow3d.png)
+
+- **Only what is brighter than white gets one,** so nothing changes in a scene with ordinary light.
+- **It looks great with an HDR sky.** The sun gets a halo, and so do its reflections on metal. A `.jpg` or `.png` sky isn't bright enough for that. Start with 1 there, because the sun is very bright.
+- **It's off at first.** It takes extra memory on the graphics card, and some time in every frame.
+- **Things with `glows = true` have their own halos.** You change those with `glowAmount` and `g.setGlow`, as in the section about [glow](#glow).
+- **The player can turn off all halos** if your program has a [settings panel](settings.md).
 
 ## Use a model from a file
 
