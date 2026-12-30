@@ -302,6 +302,32 @@ g.setAmbientOcclusion(1);
 
 The `gem_hunt` and `metal_balls` examples use it.
 
+## Very bright light
+
+When several lights shine on the same thing, it can get brighter than the screen can show. Then its color is lost, and orange crates turn yellow and white. To see that in the program above, add this after `g.setCameraParams(camera);`:
+
+```cpp
+for (const Object3d& crate : crates) {
+    g.addLight(crate.pos + Vec3d{-1, 0.5, 2}, WHITE, 10);
+    g.addLight(crate.pos + Vec3d{1, 0.5, 2}, WHITE, 10);
+}
+```
+
+To keep the colors, add this line after `g.setLightParams`:
+
+```cpp
+g.setExposure(1);
+```
+
+![Crates in strong light: without it on the left, where they are yellow and white, and with it on the right, where they stay orange](images/exposure3d.png)
+
+- **The number is how much light gets into the camera.** 1 is normal, and `g.setExposure(1.5)` makes everything in 3D 1.5 times as bright. That's good for a dark scene, because the bright places still keep their color.
+- **White things in full light get a little gray,** to leave room for what is even brighter.
+- **0 turns it off,** as it is at first. To fade to black, stop at a small number like 0.01.
+- **It changes the sky too,** but not glowing things, lines, 2D shapes, text or the background color.
+
+The `night_street` example uses it. Drive up to a house to see the headlights on its wall.
+
 ## Use a model from a file
 
 Models can be glTF files (`.glb` or `.gltf`) or OBJ files. To try the knight from the `gem_hunt` example, type this in the `mssm_code` folder:
