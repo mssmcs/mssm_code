@@ -41,11 +41,14 @@ private:
         bool            isInUse{false}; // whether this frame has drawn it
     };
 
+    // What the pipelines draw to. They must know this. Only frames with 3D in them have depths, and
+    // only those with CanvasFrame::hasBrightHalos have the second picture, because these use a lot of memory.
+    enum class TargetKind { OnlyColor, WithDepth, WithBright };
+
     struct EffectPipelines {
         WebGpuShader   shader;
         EffectBlend    blend;
-        WebGpuPipeline pipeline;          // both are made again when the number of samples changes
-        WebGpuPipeline pipelineWithDepth; // made when the first 3D frame needs it
+        WebGpuPipeline pipelines[3]; // for each TargetKind. Made when a frame needs them, and again when the number of samples changes.
     };
 
     // A buffer that gets new contents every frame, and grows when they don't fit
@@ -67,6 +70,19 @@ private:
         WebGpuTextureView        samplesView;
         std::vector<HaloPicture> pictures; // the shapes themselves, then the smaller and smaller copies
         WebGpuBindGroup          shapesBindGroup;
+
+        // How much brighter than white each pixel is. Null until a frame has CanvasFrame::hasBrightHalos.
+        WebGpuTexture            brightSamples; // also null without smooth edges
+        WebGpuTextureView        brightSamplesView;
+        HaloPicture              bright;
+    };
+
+    // For frames with 3D
+    struct Pipelines3d {
+        WebGpuPipeline shapes2d;
+        WebGpuPipeline triangles;
+        WebGpuPipeline lines;
+        WebGpuPipeline skinned; // for meshes with bones
     };
 
     // What the ambient occlusion of a frame is made in. See CanvasOcclusion.
@@ -92,8 +108,6 @@ private:
         uint32_t                         numSamples{1};
     };
 
-    // Pipelines must know if there is a depth buffer. Only frames with 3D in them have one,
-    // because it uses a lot of memory.
     WebGpuContext&    context;
     WGPUTextureFormat targetFormat;
 
@@ -120,16 +134,14 @@ private:
     FrameBuffer      effectNumbersBuffer;
 
     // These are made when the first 3D frame needs them
-    WebGpuPipeline   pipeline2dWithDepth;
     WebGpuShader     shader3d;
     WebGpuPipelineLayout layout3d;
     WebGpuBindLayout settingsLayout; // 3D group 0: Settings3d, different for each draw
     WebGpuBindLayout mapsLayout;     // 3D group 2: CanvasMaps
     WebGpuBindLayout skyLayout;      // 3D group 3: the sky and its blurred copies
     WebGpuBindGroup  noSky;
-    WebGpuPipeline   trianglePipeline;
-    WebGpuPipeline   linePipeline;
-    WebGpuPipeline   skinnedPipeline; // for meshes with bones
+    Pipelines3d      pipelines3d;
+    Pipelines3d      brightPipelines3d; // for TargetKind::WithBright
     WebGpuPipeline   copyPipeline;    // makes the smaller copies of textures
     WebGpuPipeline   blurPipeline;    // makes the blurred copies of a sky
     WebGpuBindLayout casterLayout;    // only the first two of settingsLayout, for the depth pipelines
@@ -157,6 +169,7 @@ private:
     WebGpuBindLayout haloShapesLayout;
     WebGpuBuffer     haloStrengthBuffer;
     WebGpuPipeline   shrinkPipeline;
+    WebGpuPipeline   addShrunkPipeline; // the same as shrinkPipeline, but adds to what is there
     WebGpuPipeline   growPipeline;
     WebGpuPipeline   addHalosPipeline;
     Halos            halos;
@@ -201,16 +214,17 @@ private:
     MeshId addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices);
     WebGpuTexture createTarget(WGPUTextureFormat format);
     WebGpuPipeline createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, WGPUPipelineLayout layout,
-                                  const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, bool hasDepth, bool is3d,
+                                  const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, TargetKind kind, bool is3d,
                                   EffectBlend blend = EffectBlend::over, bool isHalo = false);
-    WebGpuPipeline createPipeline2d(bool hasDepth);
+    WebGpuPipeline createPipeline2d(TargetKind kind);
     void prepareEffects();
-    WebGpuPipeline createEffectPipeline(const EffectPipelines& effect, bool hasDepth);
+    WebGpuPipeline createEffectPipeline(const EffectPipelines& effect, TargetKind kind);
     WGPUBindGroup effectBindGroupOf(const CanvasTextures& ids);
     void uploadEffectNumbers(const CanvasFrame& frame);
-    void drawEffect(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, bool hasDepth);
+    void drawEffect(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, TargetKind kind);
     void prepare3d();
-    void createPipelines3d(); // those that draw to the target, and those for casters
+    void createPipelines3d(TargetKind kind); // those that draw to the target, and with WithDepth also those for halos and casters
+    HaloPicture createHaloPicture(uint32_t width, uint32_t height, WGPUTextureFormat format);
     void setSmoothEdges(bool smooth);
     WebGpuPipeline createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction, const CopySettings& settings);
     WebGpuBindGroup createSkyBindGroup(WGPUTextureView sky, WGPUTextureView blurred);
@@ -239,7 +253,7 @@ private:
     void drawCopies(WGPURenderPassEncoder pass, const CanvasFrame& frame, const Mesh* mesh, const TDraw& draw);
     void drawShapes(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t numDraws2d);
     void makeHalos(WGPUCommandEncoder encoder, const CanvasFrame& frame);
-    void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, bool hasDepth);
+    void draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, TargetKind kind);
     void draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index, bool isHalo = false);
 
 public:

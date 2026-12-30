@@ -1188,6 +1188,158 @@ TEST_F(CanvasBackendGlowTest, LooksTheSameInEveryWindowAndAfterChanges)
     }
 }
 
+// The same square, but with ordinary light, which can be much brighter than white
+class CanvasBackendBrightGlowTest : public CanvasBackendGlowTest
+{
+protected:
+    // With an exposure, the color in full light is multiplied by it
+    std::vector<Color> frameWithLight(double exposure, double brightGlow, const std::function<void()>& drawMore = [] {})
+    {
+        return frameWith([&] {
+            canvas->setLightParams({0, 0, 1000}, WHITE);
+            canvas->setExposure(exposure);
+            canvas->setBrightGlow(brightGlow);
+            drawLamp({});
+            drawMore();
+        });
+    }
+};
+
+TEST_F(CanvasBackendBrightGlowTest, OnlyWhatIsBrighterThanWhiteHasAHalo)
+{
+    for (bool smooth : {true, false}) {
+        canvas->setSmoothEdges(smooth);
+        const auto without = frameWithLight(8, 0);
+        EXPECT_EQ(besideLamp(3), BLACK) << smooth;
+
+        const auto with = frameWithLight(8, 1);
+        const Color near = besideLamp(3);
+        EXPECT_GT(near.r, 60) << smooth;
+        EXPECT_GT(near.r, near.g) << smooth; // the color of the square
+        EXPECT_EQ(near.b, 0) << smooth;
+        EXPECT_LT(besideLamp(30).r, near.r) << smooth;
+        EXPECT_GT(besideLamp(30).r, 0) << smooth;
+
+        // The camera is where the square reflects the light to, so without an exposure it's a little
+        // brighter than white
+        EXPECT_TRUE(frameWithLight(0.7, 1) == frameWithLight(0.7, 0)) << smooth;
+        frameWithLight(0, 1);
+        EXPECT_LT(besideLamp(3).r, 10) << smooth;
+        EXPECT_GT(besideLamp(3).r, 0) << smooth;
+        frameWithLight(1.5, 1); // a little brighter
+        EXPECT_LT(besideLamp(3).r, near.r / 2) << smooth;
+        EXPECT_GT(besideLamp(3).r, 0) << smooth;
+        EXPECT_TRUE(frameWithLight(8, 0) == without) << smooth; // nothing is left of it
+        EXPECT_TRUE(frameWithLight(8, 1) == with) << smooth;
+    }
+}
+
+TEST_F(CanvasBackendBrightGlowTest, AmountAndBrightnessMakeItStrongerWithALimit)
+{
+    std::vector<int> halos;
+    for (double exposure : {1.5, 3.0, 9.0, 1000.0}) {
+        frameWithLight(exposure, 0.3);
+        halos.push_back(besideLamp(10).r);
+    }
+    EXPECT_TRUE(std::ranges::is_sorted(halos, std::less_equal{})) << testing::PrintToString(halos);
+    EXPECT_GT(halos[0], 0);
+    EXPECT_LT(halos[3], 3 * halos[2]);
+    frameWithLight(3, 1);
+    EXPECT_GT(besideLamp(10).r, halos[1]);
+}
+
+TEST_F(CanvasBackendBrightGlowTest, WhatIsInFrontHidesIt)
+{
+    frameWithLight(8, 1);
+    const Color free = besideLamp(3);
+
+    // A dark square in front of it, then one that lets half of it through
+    auto cover = [&](int alpha) {
+        StaticMesh front{*loader, square(-5, -5, 10, 1, Color(0, 0, 0))};
+        frameWithLight(8, 1, [&] { canvas->drawMesh(front, model, {.tint = Color(255, 255, 255, alpha)}); });
+        return at(225, 120);
+    };
+    frameWithLight(8, 1);
+    const Color open = at(225, 120);
+    EXPECT_GT(open.r, 20);
+    EXPECT_EQ(cover(255), BLACK);
+    const Color half = cover(128);
+    EXPECT_GT(half.r, open.r / 4);
+    EXPECT_LT(half.r, open.r);
+
+    // One that glows hides it too, and only has its own halo
+    frameWithLight(8, 1, [&] {
+        StaticMesh front{*loader, square(-5, -5, 10, 1, Color(0, 0, 255))};
+        canvas->drawMesh(front, model, {.glows = true, .glowAmount = 0});
+    });
+    EXPECT_EQ(at(200, 120), BLUE);
+    EXPECT_EQ(at(225, 120), BLACK);
+    EXPECT_GT(free.r, 0);
+}
+
+TEST_F(CanvasBackendBrightGlowTest, WorksWithGlowingShapesAnd2d)
+{
+    // A glowing square looks the same with it on, because it's never brighter than white
+    auto glowing = [&](double brightGlow) {
+        return frameWith([&] {
+            canvas->setExposure(8);
+            canvas->setBrightGlow(brightGlow);
+            drawLamp();
+        });
+    };
+    EXPECT_TRUE(glowing(1) == glowing(0));
+
+    // 2D shapes below, between and above the 3D shapes, and a line
+    auto draw = [&](double brightGlow) {
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams({0, 0, 1000}, WHITE);
+        canvas->setExposure(8);
+        canvas->setBrightGlow(brightGlow);
+        canvas->rect({0, 0}, 100, 60, TRANSPARENT, Color(0, 0, 100));
+        drawLamp({});
+        canvas->rect({0, 0}, 10, 10, TRANSPARENT, GREEN);
+        canvas->line3d({-40, 20, 1}, {-30, 20, 1}, WHITE);
+        canvas->rect({60, 25}, 5, 10, TRANSPARENT, GREEN);
+        finish(Scale);
+    };
+    draw(0);
+    EXPECT_EQ(at(212, 120), Color(0, 0, 100));
+    draw(1);
+    EXPECT_GT(at(212, 120).r, 60);
+    EXPECT_NEAR(at(212, 120).b, 100, 1);
+    EXPECT_EQ(at(250, 120), GREEN); // drawn after the last 3D shape
+    EXPECT_GT(at(20, 20).g, 250);
+    EXPECT_LT(at(20, 20).r, 20);
+
+    // Without 3D shapes, there is nothing to have a halo
+    canvas->beginFrame(100, 60);
+    canvas->rect({0, 0}, 100, 60, TRANSPARENT, WHITE);
+    finish(Scale);
+    EXPECT_EQ(at(212, 120), WHITE);
+}
+
+TEST_F(CanvasBackendBrightGlowTest, WorksWithEffects)
+{
+    if (!canvas->hasEffects()) {
+        GTEST_SKIP() << "This back end has no effects";
+    }
+    Effect blue = Effect::fromText(*canvas, "fn effect(uv: vec2f) -> vec4f { return vec4f(0.0, 0.0, 1.0, 1.0); }");
+    for (bool smooth : {true, false}) {
+        canvas->setSmoothEdges(smooth);
+        frameWith([&] {
+            canvas->setLightParams({0, 0, 1000}, WHITE);
+            canvas->setExposure(8);
+            canvas->setBrightGlow(1);
+            canvas->effect({0, 0}, 100, 60, blue);
+            drawLamp({});
+            canvas->effect({60, 25}, 5, 10, blue);
+        });
+        EXPECT_GT(at(212, 120).r, 60) << smooth;
+        EXPECT_EQ(at(212, 120).b, 255) << smooth;
+        EXPECT_EQ(at(250, 120), BLUE) << smooth;
+    }
+}
+
 TEST_F(CanvasBackendGlowTest, WorksInATinyWindow)
 {
     for (auto [width, height] : {std::pair{1, 1}, {300, 2}, {3, 50}}) {
@@ -1777,6 +1929,18 @@ TEST_F(CanvasBackendSkyTest, HdrFileKeepsWhatIsBrighterThanWhite)
     EXPECT_GT(reflectedAt(47, 30, 0.25).r, 100);
     canvas->setSky(colors, M_PI);
     EXPECT_LT(reflectedAt(47, 30, 0.25).r, 26);
+
+    // The sun has a halo, but not if it was cut off at white
+    for (auto* image : {&bright, &colors}) {
+        canvas->setBrightGlow(1);
+        draw(*image, 0);
+        const int beside = at(sunX + 8, 30).r; // the sky is blue there
+        canvas->setBrightGlow(0);
+        draw(*image, 0);
+        EXPECT_EQ(at(sunX + 8, 30).r, 0);
+        EXPECT_EQ(beside > 40, image == &bright) << beside;
+        EXPECT_EQ(beside > 0, image == &bright);
+    }
 
     // The blurriest copy is the average of about half of the sky, so the sun gives a surface that
     // faces it a lot more light

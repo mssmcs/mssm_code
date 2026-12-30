@@ -1094,6 +1094,50 @@ TEST_F(CanvasRenderer3dTest, ExposureStaysAndCanChangeBetweenShapes)
     EXPECT_EQ(draws[1].instanceCount, 2u);
 }
 
+TEST_F(CanvasRenderer3dTest, BrightGlowIsRelativeToTheStrongestHalo)
+{
+    CanvasImageLoader images{backend};
+    Image             sky{images, 4, 2, BLUE};
+    StaticMesh        mesh{loader, triangle()};
+    mat4x4            model;
+    mat4x4_identity(model);
+    canvas->setSky(sky);
+    canvas->drawMesh(mesh, model);
+    finish();
+    EXPECT_FALSE(backend.frame.hasBrightHalos); // off at first
+    EXPECT_EQ(backend.frame.glow, 0);
+
+    canvas->beginFrame(200, 100);
+    canvas->setBrightGlow(2);
+    canvas->drawMesh(mesh, model);
+    canvas->drawMesh(mesh, model, {.glows = true}); // together with the first
+    canvas->line3d({0, 0, 0}, {1, 0, 0}, WHITE);
+    canvas->setBrightGlow(0.5);
+    canvas->drawMesh(mesh, model);
+    canvas->setBrightGlow(-1);
+    canvas->drawMesh(mesh, model);
+    auto& draws = finish();
+    EXPECT_TRUE(backend.frame.hasBrightHalos);
+    EXPECT_EQ(backend.frame.glow, 2);
+    std::vector<float> halos;
+    for (auto& draw : draws) {
+        halos.push_back(draw.brightHalo);
+    }
+    EXPECT_EQ(halos, (std::vector<float>{1, 1, 0, 0.25F, 0})); // the first is the sky, and the third the line
+    EXPECT_EQ(backend.frame.instances.at(draws[1].firstInstance + 1).halo, 0.5F);
+
+    // It stays, but not for a player who doesn't want halos
+    canvas->setBrightGlow(1);
+    for (bool allowed : {true, false}) {
+        canvas->beginFrame(200, 100);
+        canvas->setGlowAllowed(allowed);
+        canvas->drawMesh(mesh, model);
+        finish();
+        EXPECT_EQ(backend.frame.hasBrightHalos, allowed);
+        EXPECT_EQ(backend.frame.glow, allowed ? 1 : 0);
+    }
+}
+
 TEST_F(CanvasRenderer3dTest, SkyKeepsItsImageAlive)
 {
     CanvasImageLoader images{backend};

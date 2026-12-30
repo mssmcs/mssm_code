@@ -24,6 +24,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     struct PictureSet;
     struct PictureSet2d;
     struct HaloPasses;
+    struct BrightPass;
     struct Halos;
     struct OcclusionPasses;
     struct OcclusionPictures;
@@ -40,6 +41,13 @@ class VulkCanvasBackend : public mssm::CanvasBackend
         VulkHandle<VkRenderPass> renderPass;
         VulkHandle<VkPipeline> pipeline2d;
         explicit Pass(VulkDevice& device) : renderPass{device}, pipeline2d{device} {}
+    };
+
+    struct Pipelines3d {
+        VulkHandle<VkPipeline> triangles;
+        VulkHandle<VkPipeline> skinned; // for meshes with bones
+        VulkHandle<VkPipeline> lines;
+        explicit Pipelines3d(VulkDevice& device) : triangles{device}, skinned{device}, lines{device} {}
     };
 
     // A frame with halos is drawn in two parts, because they go on top of its 3D shapes
@@ -77,9 +85,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkDescriptorSetLayout> mapsLayout;
     VulkHandle<VkDescriptorSetLayout> skyLayout;
     VulkHandle<VkPipelineLayout> layout3d;
-    VulkHandle<VkPipeline> trianglePipeline;
-    VulkHandle<VkPipeline> skinnedPipeline; // for meshes with bones
-    VulkHandle<VkPipeline> linePipeline;
+    Pipelines3d pipelines3d;
     VulkHandle<VkRenderPass> shadowPass;
     VulkHandle<VkPipeline> casterPipeline; // for what casts shadows
     VulkHandle<VkPipeline> skinnedCasterPipeline;
@@ -90,6 +96,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkPipeline> blurPipeline;
 
     std::unique_ptr<HaloPasses> haloPasses; // made when the first halo needs them
+    std::unique_ptr<BrightPass> brightPass; // made when the first halo of a bright spot needs it
     std::unique_ptr<OcclusionPasses> occlusionPasses; // the same for ambient occlusion
 
     std::unique_ptr<TextureSets> textureSets;
@@ -171,19 +178,19 @@ private:
     void createSetLayout(VulkHandle<VkDescriptorSetLayout>& layout, const std::vector<VkDescriptorSetLayoutBinding>& bindings);
     void createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize, VkShaderStageFlags pushConstantsStage = VK_SHADER_STAGE_VERTEX_BIT);
     std::array<VkDescriptorSet, NumFlights> createFlightSets(VulkHandle<VkDescriptorPool>& pool, VkDescriptorSetLayout layout, const std::vector<VkDescriptorPoolSize>& sizes);
-    void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth, FramePart part = FramePart::Whole);
+    void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth, FramePart part = FramePart::Whole, bool hasBright = false);
     void createShadowPass(); // for pictures that only have depths
     void createShadowSampler();
     void createCopyPass(VulkHandle<VkRenderPass>& renderPass, VkFormat format, bool keepsOld);
     void createHaloShapesPass(VulkHandle<VkRenderPass>& renderPass);
     void createPipeline(VulkHandle<VkPipeline>& pipeline, const PipelineSettings& settings);
-    void createPass(Pass& pass, bool hasDepth);
+    void createPass(Pass& pass, bool hasDepth, bool hasBright = false);
     void prepare3d();
     PipelineSettings triangleSettings();
     PipelineSettings depthSettings();
     static PipelineSettings withBones(PipelineSettings settings, const char* vertexShader);
-    void createPipelines3d(); // those that draw to the target
-    void prepareHalos();
+    void createPipelines3d(Pass& pass, Pipelines3d& pipelines, bool hasBright); // those that draw to the target
+    void prepareHalos(bool hasBright);
     void prepareOcclusion();
     void setSmoothEdges(bool smooth);
 

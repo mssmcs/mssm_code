@@ -355,6 +355,7 @@ int main(int argc, char** argv)
         {"1,000 balls moved by bones", drawBentBalls},
         {"a wall", [&] { drawWall(); }},
         {"a wall, ambient occlusion", [&] { withOcclusion([&] { drawWall(); }); }},
+        {"a wall with halos if it's bright", [&] { g.setBrightGlow(1); drawWall(); g.setBrightGlow(0); }},
         {"a wall with an exposure", [&] { g.setExposure(1.5); drawWall(); g.setExposure(0); }},
         {"a wall and 20 glowing boxes", [&] { drawWall(); drawGlowingBoxes(); }},
         {"a wall of metal", [&] { drawWall({.roughness = 0.5, .metal = 1}); }},

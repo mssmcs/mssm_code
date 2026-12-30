@@ -165,6 +165,10 @@ constexpr int BlurredSkyHeight = 128;
 // 4. It adds the largest copy to the frame, except where the shapes themselves are.
 // 5. It draws the rest of the frame, which is all 2D.
 //
+// If CanvasFrame::hasBrightHalos is true, what is brighter than white has a halo too. In step 1, the
+// shaders then also draw how much brighter it is, to a second picture with 16 bits per color. In
+// step 3, the first smaller copy is the sum of the ones made from both pictures.
+//
 // The smallest copy is always about as small, so halos look the same in windows of every size.
 inline uint32_t numHaloSizes(uint32_t height)
 {
@@ -236,6 +240,10 @@ struct CanvasDraw3d {
     // screen without changing their hue. That goes for the sky too, but not for lines and what
     // glows. See the function exposed in the shaders.
     float      exposure{0};
+
+    // How strong the halos are around what is brighter than white, compared to CanvasFrame::glow. If
+    // this isn't 0, CanvasFrame::hasBrightHalos is true. It's 0 for lines.
+    float      brightHalo{0};
 
     // From the world's coordinates to the screen, with -1, -1 at the bottom left, 1, 1 at the
     // top right and depths from 0 (near) to 1 (far). It's stored by column, as in linmath.h.
@@ -326,6 +334,7 @@ struct CanvasFrame {
 
     // How strong the strongest halo is: 1 is normal. If it's 0, no shape has one. See numHaloSizes.
     float glow{0};
+    bool  hasBrightHalos{false}; // whether any of draws3d has a brightHalo. glow isn't 0 then.
 
     // How many of draws come before the last 3D shape
     size_t numDrawsUnder3d() const { return draws3d.empty() ? 0 : draws3d.back().draws2dBefore; }

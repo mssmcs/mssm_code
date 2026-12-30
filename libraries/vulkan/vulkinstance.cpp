@@ -176,6 +176,11 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
 
     std::string msg = pCallbackData->pMessage;
 
+    // The same shader is used with and without a second picture to draw to, and Vulkan allows that
+    if (msg.contains("Undefined-Value-ShaderOutputNotConsumed")) {
+        return VK_FALSE;
+    }
+
     if (messageSeverity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) {        
         std::cerr << "validation layer ERROR: " << msg << std::endl;
         

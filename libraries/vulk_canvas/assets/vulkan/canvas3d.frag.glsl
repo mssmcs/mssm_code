@@ -18,6 +18,7 @@ layout(set = 1, binding = 0) uniform Settings {
     int flags; // as in CanvasDraw3d::flags, plus 32 if the light has six views
     float skyTurn; // to the left, in radians
     float exposure; // as in CanvasDraw3d
+    float brightHalo; // also
     mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 
@@ -54,6 +55,7 @@ layout(location = 4) flat in vec2 glows; // 1 if light does not change the color
 layout(location = 5) flat in vec2 material; // roughness and metal, as in CanvasInstance
 
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outBright; // what the halos of bright spots are made from. Only frames with those have a picture for it.
 
 // Returns zero for a vector with no direction, instead of dividing by zero
 vec3 direction(vec3 v) {
@@ -274,6 +276,23 @@ vec3 exposed(vec3 light) {
     return mix(color * (shown / brightness), vec3(shown), white);
 }
 
+// How much brighter than white this is, for its halo. It starts a little above white, because a white
+// surface in full light can be a little brighter than 1. What is only slightly above that has a weak one,
+// so a bright part of the sky doesn't make everything pale. A sun can be thousands of times as bright,
+// but its halo shouldn't fill the whole screen. The WebGPU shader does the same.
+vec3 aboveWhite(vec3 light) {
+    vec3 color = light * (settings.exposure > 0.0 ? settings.exposure : 1.0);
+    float brightness = max(color.r, max(color.g, color.b));
+    const float Start = 1.2;
+    const float Most = 8.0;
+    if (settings.brightHalo <= 0.0 || brightness <= Start) {
+        return vec3(0.0);
+    }
+    float above = brightness - Start;
+    float amount = above * above / (above + 1.0);
+    return color * (settings.brightHalo * amount * Most / ((amount + Most) * brightness));
+}
+
 void main() {
     vec4 color = fragColor * texture(image, fragUv);
     vec3 flatNormal = direction(worldNormal);
@@ -295,11 +314,14 @@ void main() {
     vec3 toward = isSky ? -toCamera : reflect(-toCamera, normal);
     float change = max(length(dFdx(toward)), length(dFdy(toward)));
     if (isSky) {
-        outColor = vec4(exposed(sharpSky(toward, change)), 1.0);
+        vec3 light = sharpSky(toward, change);
+        outColor = vec4(exposed(light), 1.0);
+        outBright = vec4(aboveWhite(light), 1.0);
         return;
     }
     if (glows.x != 0.0) {
         outColor = color;
+        outBright = vec4(vec3(0.0), color.a);
         return;
     }
 
@@ -345,5 +367,7 @@ void main() {
         direct *= mix(1.0, open, 0.35);
         lights *= mix(1.0, open, 0.35);
     }
-    outColor = vec4(exposed(settings.lightColor * (ambient + direct) + skyLight + lights), color.a);
+    vec3 light = settings.lightColor * (ambient + direct) + skyLight + lights;
+    outColor = vec4(exposed(light), color.a);
+    outBright = vec4(aboveWhite(light), color.a);
 }
