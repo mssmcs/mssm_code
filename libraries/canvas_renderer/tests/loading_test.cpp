@@ -1,5 +1,6 @@
 #include "canvasimageloader.h"
 #include "softwarebackend.h"
+#include "stb_image_write.h"
 
 #include <atomic>
 #include <chrono>
@@ -280,6 +281,11 @@ struct PieceBackend : SoftwareBackend {
         SoftwareBackend::updateTexture(id, rect, data, bytesPerRow);
         pieces.push_back(static_cast<int64_t>(rect.height) * bytesPerRow);
     }
+    void updateSmallerCopy(TextureId id, int copy, const CanvasRect& rect, const void* data, int bytesPerRow) override
+    {
+        SoftwareBackend::updateSmallerCopy(id, copy, rect, data, bytesPerRow);
+        pieces.push_back(static_cast<int64_t>(rect.height) * bytesPerRow);
+    }
 };
 
 class LoadingImageTest : public ::testing::Test
@@ -333,6 +339,26 @@ TEST_F(LoadingImageTest, IsTheSameAsLoadingAtOnce)
     for (int64_t piece : backend.pieces) {
         EXPECT_LT(piece, BackgroundLoader::BytesPerFrame + 1500 * 4);
     }
+}
+
+TEST_F(LoadingImageTest, BrightPictureIsTheSameAsLoadingAtOnce)
+{
+    file.replace_extension(".hdr");
+    std::vector<float> values(1501 * 1300 * 3);
+    for (size_t i = 0; i < values.size(); i++) {
+        values[i] = static_cast<float>(i % 1009) / 100;
+    }
+    ASSERT_TRUE(stbi_write_hdr(file.string().c_str(), 1501, 1300, 3, values.data()));
+    Image image(loader, file.string());
+    backend.pieces.clear();
+
+    auto loading = Image::startLoading(loader, file.string());
+    ASSERT_TRUE(loadAll(*loader.background()));
+    Image loaded = loading.get();
+    EXPECT_TRUE(pixelsOf(loaded) == pixelsOf(image));
+    EXPECT_EQ(backend.textures.at(loaded.textureIndex()).smallerCopies.size(), 10);
+    EXPECT_TRUE(backend.textures.at(loaded.textureIndex()).smallerCopies == backend.textures.at(image.textureIndex()).smallerCopies);
+    EXPECT_GE(backend.pieces.size(), 12); // 7.8 MB takes two, and each smaller copy one more
 }
 
 TEST_F(LoadingImageTest, UsesItsSettings)

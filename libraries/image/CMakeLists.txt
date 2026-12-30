@@ -12,6 +12,7 @@ image.cpp
 surfacemaps.h
 loading.h
 loading.cpp
+brightpixel.h
 picturedata.h
 picturedata.cpp
 )

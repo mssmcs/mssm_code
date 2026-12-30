@@ -27,6 +27,12 @@ picturefile.h
 picturefile.cpp
 )
 
+# With -O2, GCC 15.2 skips every second row of a .hdr file that isn't compressed. GCC 15.1 and 16.2
+# don't. This makes loading a JPEG about a third slower, so the others don't get it.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 15.2 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16)
+    set_source_files_properties(stbi_impl.cpp PROPERTIES COMPILE_OPTIONS -fno-expensive-optimizations)
+endif()
+
 target_link_libraries(${NAME} PUBLIC stb image_base)
 set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
 

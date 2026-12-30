@@ -251,6 +251,7 @@ public:
 
     TextureId createTexture(int width, int height, TextureFormat format, TextureFilter filter) override;
     void updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow) override;
+    void updateSmallerCopy(TextureId texture, int copy, const CanvasRect& rect, const void* pixels, int bytesPerRow) override;
     void destroyTexture(TextureId texture) override;
     MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
     MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) override;

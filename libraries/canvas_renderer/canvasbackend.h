@@ -32,7 +32,8 @@ constexpr EffectId NoEffect = 0;
 
 enum class TextureFormat {
     Alpha, // 1 byte per pixel: how opaque it is. The color comes from the vertices.
-    RGBA   // 4 bytes per pixel, the same layout as mssm::Color
+    RGBA,  // 4 bytes per pixel, the same layout as mssm::Color
+    Bright // 4 bytes per pixel, a BrightPixel. See updateSmallerCopy.
 };
 
 // How a texture looks when it is drawn larger than it is
@@ -376,6 +377,11 @@ public:
     // Copies a rectangle of pixels to the texture. pixels points to the rectangle's first
     // pixel, and each row starts bytesPerRow after the one before.
     virtual void updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow) = 0;
+
+    // Bright textures get their smaller copies from the program, because graphics cards can't make those.
+    // Copy 1 is half as wide and high as the texture, and so on, up to numTextureSizes - 1. For the
+    // others, the back end makes the copies when it needs them.
+    virtual void updateSmallerCopy(TextureId texture, int copy, const CanvasRect& rect, const void* pixels, int bytesPerRow) = 0;
 
     virtual void destroyTexture(TextureId texture) = 0;
 

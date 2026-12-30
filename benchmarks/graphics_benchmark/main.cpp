@@ -5,11 +5,13 @@
 #include "game3d.h"
 #include "graphics3d.h"
 #include "modelshapes.h"
+#include "stb_image_write.h"
 #include "staticmesh.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <iostream>
@@ -266,7 +268,23 @@ int main(int argc, char** argv)
         }
     }
     sky.updatePixels();
-    auto withSky = [&](const MeshLook& look, bool hasWall) {
+    // The same with a sun, from a file, because only those can be brighter than white
+    vector<float> skyLight;
+    for (int y = 0; y < 1024; y++) {
+        for (int x = 0; x < 2048; x++) {
+            bool  isSun = hypot(x - 1400, y - 300) < 6;
+            Color c = sky.getPixel(x, y);
+            for (int part : {c.r, c.g, c.b}) {
+                skyLight.push_back(isSun ? 20000.0f : pow(static_cast<float>(part) / 255, 2.2f));
+            }
+        }
+    }
+    auto skyFile = filesystem::temp_directory_path() / "graphics_benchmark_sky.hdr";
+    stbi_write_hdr(skyFile.string().c_str(), 2048, 1024, 3, skyLight.data());
+    Image brightSky(g, skyFile.string());
+    filesystem::remove(skyFile);
+
+    auto withSky = [&](const Image& sky, const MeshLook& look, bool hasWall) {
         g.setSky(sky);
         if (hasWall) {
             drawWall(look);
@@ -340,9 +358,10 @@ int main(int argc, char** argv)
         {"a wall with an exposure", [&] { g.setExposure(1.5); drawWall(); g.setExposure(0); }},
         {"a wall and 20 glowing boxes", [&] { drawWall(); drawGlowingBoxes(); }},
         {"a wall of metal", [&] { drawWall({.roughness = 0.5, .metal = 1}); }},
-        {"a sky", [&] { withSky({}, false); }},
-        {"a wall in the light of a sky", [&] { withSky({}, true); }},
-        {"a wall of metal, reflecting a sky", [&] { withSky({.roughness = 0.1, .metal = 1}, true); }},
+        {"a sky", [&] { withSky(sky, {}, false); }},
+        {"a wall in the light of a sky", [&] { withSky(sky, {}, true); }},
+        {"a wall of metal, reflecting a sky", [&] { withSky(sky, {.roughness = 0.1, .metal = 1}, true); }},
+        {"the same with a bright .hdr sky", [&] { withSky(brightSky, {.roughness = 0.1, .metal = 1}, true); }},
         {"a wall with a picture", [&] { paintedWall.draw(g); }},
         {"a wall with a picture and maps", [&] { bumpyWall.draw(g); }},
         {"a wall with 16 more lights", [&] { addLamps(16); drawWall(); }},

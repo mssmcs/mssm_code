@@ -1,6 +1,7 @@
 #ifndef IMAGE_H
 #define IMAGE_H
 
+#include "brightpixel.h"
 #include "color.h"
 #include "loading.h"
 #include <memory>
@@ -34,6 +35,11 @@ namespace mssm {
         virtual void fillRows(int /*firstRow*/, int /*numRows*/, const Color* /*pixels*/)
         {
             throw std::logic_error("This graphics back end can't load an image in pieces");
+        }
+        // For one of PictureData::brightCopies. 0 is the whole picture.
+        virtual void fillBrightRows(int /*copy*/, int /*firstRow*/, int /*numRows*/, const BrightPixel* /*pixels*/)
+        {
+            throw std::logic_error("This image can't be brighter than white");
         }
         Color* getPixels() {
             return pixels;

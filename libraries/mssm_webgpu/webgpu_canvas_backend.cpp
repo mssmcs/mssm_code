@@ -829,6 +829,7 @@ fn smoothMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
 )";
 
 constexpr WGPUTextureFormat OcclusionFormat = WGPUTextureFormat_R8Unorm;
+constexpr WGPUTextureFormat BlurredSkyFormat = WGPUTextureFormat_RGBA16Float; // a sky can be brighter than white
 constexpr WGPUTextureFormat HaloShapesFormat = WGPUTextureFormat_RGBA8Unorm;
 constexpr WGPUTextureFormat HaloFormat = WGPUTextureFormat_RGBA16Float; // halos fade out over many pixels
 
@@ -1235,7 +1236,7 @@ void WebGpuCanvasBackend::prepare3d()
     WebGpuShader copyShader = createShader(CopyShaderCode);
     const CopySettings copies{.layouts = {textureLayout.get()}, .format = WGPUTextureFormat_RGBA8Unorm};
     copyPipeline = createCopyPipeline(copyShader.get(), "copyMain", copies);
-    blurPipeline = createCopyPipeline(copyShader.get(), "blurMain", copies);
+    blurPipeline = createCopyPipeline(copyShader.get(), "blurMain", {.layouts = {textureLayout.get()}, .format = BlurredSkyFormat});
     createPipelines3d();
 }
 
@@ -1461,11 +1462,17 @@ TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureForma
     descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
-    descriptor.format = format == TextureFormat::RGBA ? WGPUTextureFormat_RGBA8Unorm : WGPUTextureFormat_R8Unorm;
+    switch (format) {
+    case TextureFormat::Alpha: descriptor.format = WGPUTextureFormat_R8Unorm; break;
+    case TextureFormat::RGBA: descriptor.format = WGPUTextureFormat_RGBA8Unorm; break;
+    case TextureFormat::Bright: descriptor.format = WGPUTextureFormat_RGB9E5Ufloat; break;
+    }
     descriptor.mipLevelCount = 1;
     descriptor.sampleCount = 1;
     if (format == TextureFormat::RGBA) {
         descriptor.usage |= WGPUTextureUsage_RenderAttachment; // for the smaller copies
+    }
+    if (format != TextureFormat::Alpha) {
         descriptor.mipLevelCount = numTextureSizes(descriptor.size.width, descriptor.size.height);
     }
 
@@ -1476,7 +1483,7 @@ TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureForma
     WebGpuTextureView textureView{wgpuTextureCreateView(texture.texture.get(), nullptr)};
 
     texture.isSharp = filter == TextureFilter::Sharp;
-    if (format == TextureFormat::RGBA) {
+    if (format != TextureFormat::Alpha) {
         texture.repeatingBindGroup = createTextureBindGroup(textureView.get(), repeatingSampler.get());
     }
 
@@ -1486,13 +1493,19 @@ TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureForma
 
 void WebGpuCanvasBackend::updateTexture(TextureId id, const CanvasRect& rect, const void* pixels, int bytesPerRow)
 {
+    textures.at(id).hasOldCopies = textures.at(id).format == TextureFormat::RGBA;
+    updateSmallerCopy(id, 0, rect, pixels, bytesPerRow);
+}
+
+void WebGpuCanvasBackend::updateSmallerCopy(TextureId id, int copy, const CanvasRect& rect, const void* pixels, int bytesPerRow)
+{
     auto& texture = textures.at(id);
-    texture.hasOldCopies = true;
     texture.hasOldBlur = true;
-    int bytesPerPixel = texture.format == TextureFormat::RGBA ? 4 : 1;
+    int bytesPerPixel = texture.format == TextureFormat::Alpha ? 1 : 4;
 
     WGPUTexelCopyTextureInfo destination{};
     destination.texture = texture.texture.get();
+    destination.mipLevel = static_cast<uint32_t>(copy);
     destination.origin = {static_cast<uint32_t>(rect.x), static_cast<uint32_t>(rect.y), 0};
     destination.aspect = WGPUTextureAspect_All;
 
@@ -2286,7 +2299,7 @@ void WebGpuCanvasBackend::makeBlurredSkies(WGPUCommandEncoder encoder, Texture& 
         descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
         descriptor.dimension = WGPUTextureDimension_2D;
         descriptor.size = {BlurredSkyWidth, NumBlurredSkies * BlurredSkyHeight, 1};
-        descriptor.format = WGPUTextureFormat_RGBA8Unorm;
+        descriptor.format = BlurredSkyFormat;
         descriptor.mipLevelCount = 1;
         descriptor.sampleCount = 1;
         texture.blurred.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));

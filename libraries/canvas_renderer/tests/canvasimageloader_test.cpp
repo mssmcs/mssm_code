@@ -1,3 +1,5 @@
+#include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <gtest/gtest.h>
 #include <utility>
@@ -9,6 +11,7 @@
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
 #include "softwarebackend.h"
+#include "stb_image_write.h"
 
 using namespace mssm;
 namespace fs = std::filesystem;
@@ -143,4 +146,98 @@ TEST_F(CanvasImageLoaderTest, MakesAnImageFromPixels)
 
     EXPECT_THROW(Image(loader, 2, 2, pixels), std::runtime_error);
     EXPECT_THROW(Image(loader, -3, -2, pixels), std::runtime_error);
+}
+
+// --------------------------------------------------------- brighter than white
+
+namespace {
+
+void expectColor(BrightPixel pixel, float r, float g, float b, float tolerance)
+{
+    auto color = fromBrightPixel(pixel);
+    EXPECT_NEAR(color[0], r, tolerance);
+    EXPECT_NEAR(color[1], g, tolerance);
+    EXPECT_NEAR(color[2], b, tolerance);
+}
+
+} // namespace
+
+TEST(BrightPixelTest, KeepsColorsOfAnyBrightness)
+{
+    // Half of the smallest step, which depends on the brightest part
+    for (float brightness : {0.001f, 0.3f, 0.5f, 0.9989f, 0.9999f, 1.0f, 1.9999f, 2.0f, 77.7f, 5000.0f, 65000.0f}) {
+        SCOPED_TRACE(brightness);
+        expectColor(toBrightPixel(brightness, brightness / 3, 0), brightness, brightness / 3, 0, brightness / 510);
+        expectColor(toBrightPixel(0, brightness / 7, brightness), 0, brightness / 7, brightness, brightness / 510);
+    }
+    // How graphics cards read it: each part times 2 to the power of the exponent - 24
+    EXPECT_EQ(toBrightPixel(1, 0.5f, 0), 256u | 128u << 9 | 16u << 27);
+}
+
+TEST(BrightPixelTest, HasLimits)
+{
+    expectColor(toBrightPixel(0, 0, 0), 0, 0, 0, 0);
+    expectColor(toBrightPixel(1e9f, INFINITY, 1), MaxBright, MaxBright, 0, 0);
+    expectColor(toBrightPixel(-1, NAN, 1), 0, 0, 1, 0);
+    expectColor(toBrightPixel(1e-9f, 0, 0), 0, 0, 0, 0);
+}
+
+class BrightImageTest : public CanvasImageLoaderTest
+{
+protected:
+    void SetUp() override { file.replace_extension(".hdr"); }
+
+    // How much light there is, so 1 is white and 0.2 a medium gray
+    void write(int width, int height, const std::vector<float>& values)
+    {
+        ASSERT_TRUE(stbi_write_hdr(file.string().c_str(), width, height, 3, values.data()));
+    }
+
+    static BrightPixel pixelOf(const std::vector<unsigned char>& bytes, size_t index)
+    {
+        BrightPixel pixel{};
+        std::memcpy(&pixel, &bytes.at(index * 4), 4);
+        return pixel;
+    }
+};
+
+TEST_F(BrightImageTest, KeepsWhatIsBrighterThanWhiteAndItsAverages)
+{
+    // Black, white, 2 and 3 times as bright on the screen, and then the same for red and blue
+    const float two = std::pow(2.0f, 2.2f);
+    const float three = std::pow(3.0f, 2.2f);
+    write(4, 2, {0, 0, 0, 1, 1, 1, two, two, two, three, three, three, 0, 0, 0, 1, 0, 0, two, 0, 0, 0, 0, three});
+    Image image(loader, file.string());
+    EXPECT_EQ(image.width(), 4);
+    EXPECT_EQ(image.height(), 2);
+    EXPECT_TRUE(image.img->isOpaque());
+    auto& texture = backend.textures.at(image.textureIndex());
+    ASSERT_EQ(texture.format, TextureFormat::Bright);
+    expectColor(pixelOf(texture.pixels, 0), 0, 0, 0, 0);
+    expectColor(pixelOf(texture.pixels, 1), 1, 1, 1, 0.01f);
+    expectColor(pixelOf(texture.pixels, 3), 3, 3, 3, 0.02f);
+    expectColor(pixelOf(texture.pixels, 7), 0, 0, 3, 0.02f);
+
+    ASSERT_EQ(texture.smallerCopies.size(), 2);
+    ASSERT_EQ(texture.smallerCopies[0].size(), 2 * 4);
+    ASSERT_EQ(texture.smallerCopies[1].size(), 4);
+    expectColor(pixelOf(texture.smallerCopies[0], 0), 0.5f, 0.25f, 0.25f, 0.01f);
+    expectColor(pixelOf(texture.smallerCopies[0], 1), 1.75f, 1.25f, 2, 0.02f);
+    expectColor(pixelOf(texture.smallerCopies[1], 0), 1.125f, 0.75f, 1.125f, 0.02f);
+}
+
+TEST_F(BrightImageTest, UpToWhiteItIsLikeTheOneWithColors)
+{
+    std::vector<float> values;
+    for (int i = 0; i < 300; i++) {
+        values.push_back(static_cast<float>(i) / 299);
+    }
+    write(100, 1, values);
+    Image bright(loader, file.string());
+    Image colors(loader, file.string(), true);
+    EXPECT_EQ(backend.textures.at(colors.textureIndex()).format, TextureFormat::RGBA);
+    for (int x = 0; x < 100; x++) {
+        Color color = colors.getPixel(x, 0);
+        expectColor(pixelOf(backend.textures.at(bright.textureIndex()).pixels, x), color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, 0.004f);
+    }
 }

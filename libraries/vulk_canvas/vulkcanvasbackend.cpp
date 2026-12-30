@@ -21,6 +21,7 @@ namespace {
 constexpr VkDeviceSize MaxKeptUploadSize = 16 * 1024 * 1024;
 
 constexpr VkFormat DepthFormat = VK_FORMAT_D32_SFLOAT;
+constexpr VkFormat BlurredSkyFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // a sky can be brighter than white
 constexpr VkFormat HaloShapesFormat = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkFormat HaloFormat = VK_FORMAT_R16G16B16A16_SFLOAT; // halos fade out over many pixels
 
@@ -276,7 +277,7 @@ struct VulkCanvasBackend::BlurredSky {
     PictureSet set; // the sharp sky and this one
 
     BlurredSky(VulkDevice& device, VkImageView sky, VkRenderPass renderPass, VkSampler sampler, TextureSets& sets)
-        : image{device, BlurredSkyWidth, NumBlurredSkies * BlurredSkyHeight, VK_FORMAT_R8G8B8A8_UNORM, VK_SAMPLE_COUNT_1_BIT,
+        : image{device, BlurredSkyWidth, NumBlurredSkies * BlurredSkyHeight, BlurredSkyFormat, VK_SAMPLE_COUNT_1_BIT,
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT},
           framebuffer{device}, set{device, {sky, image.view}, sampler, sets}
     {
@@ -362,9 +363,9 @@ struct VulkCanvasBackend::Texture {
     bool hasOldBlur{true};
 
     Texture(VulkDevice& device, uint32_t width, uint32_t height, TextureFormat format, VkSampler sampler, VkSampler repeatingSampler, TextureSets& sets)
-        : image{device, width, height, format == TextureFormat::RGBA ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8_UNORM,
+        : image{device, width, height, pixelFormat(format),
                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                format == TextureFormat::RGBA ? numTextureSizes(width, height) : 1},
+                format == TextureFormat::Alpha ? 1 : numTextureSizes(width, height)},
           format{format}, sets{sets}, sampler{sampler}, repeatingSet{sets.take()}
     {
         const VkDescriptorImageInfo imageInfo{repeatingSampler, image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -381,7 +382,17 @@ struct VulkCanvasBackend::Texture {
     Texture(const Texture&) = delete;
     Texture& operator=(const Texture&) = delete;
 
-    int bytesPerPixel() const { return format == TextureFormat::RGBA ? 4 : 1; }
+    int bytesPerPixel() const { return format == TextureFormat::Alpha ? 1 : 4; }
+
+private:
+    static VkFormat pixelFormat(TextureFormat format)
+    {
+        switch (format) {
+        case TextureFormat::Alpha: return VK_FORMAT_R8_UNORM;
+        case TextureFormat::Bright: return VK_FORMAT_E5B9G9R9_UFLOAT_PACK32; // every graphics card has it
+        default: return VK_FORMAT_R8G8B8A8_UNORM;
+        }
+    }
 };
 
 struct VulkCanvasBackend::Mesh {
@@ -401,6 +412,7 @@ struct VulkCanvasBackend::Mesh {
 
 struct VulkCanvasBackend::TextureUpload {
     std::shared_ptr<Texture> texture;
+    uint32_t copy;             // 0 for the texture itself, or which one of its smaller copies
     CanvasRect rect;           // empty for a new texture, which only has to get ready
     VkDeviceSize firstByte{0}; // in uploadBytes, where the rows follow each other without gaps
 };
@@ -1118,7 +1130,7 @@ void VulkCanvasBackend::prepare3d()
     createPipeline(casterPipeline, casters);
     createPipeline(skinnedCasterPipeline, withBones(casters, "canvas3dskinnedcaster.vert.glsl.spv"));
 
-    createCopyPass(blurPass, VK_FORMAT_R8G8B8A8_UNORM, false);
+    createCopyPass(blurPass, BlurredSkyFormat, false);
     createPipelineLayout(blurLayout, {textureLayout}, 0);
     createPipeline(blurPipeline, {.vertexShader = "skyblur.vert.glsl.spv",
                                   .fragmentShader = "skyblur.frag.glsl.spv",
@@ -1323,7 +1335,7 @@ TextureId VulkCanvasBackend::createTexture(int width, int height, TextureFormat 
 
     VkSampler sampler = filter == TextureFilter::Smooth ? smoothSampler : sharpSampler;
     auto texture = std::make_shared<Texture>(device, static_cast<uint32_t>(width), static_cast<uint32_t>(height), format, sampler, repeatingSampler, *textureSets);
-    textureUploads.push_back({texture, {}, 0});
+    textureUploads.push_back({texture, 0, {}, 0});
     textures.emplace(nextTextureId, std::move(texture));
     return nextTextureId++;
 }
@@ -1339,12 +1351,17 @@ std::byte* VulkCanvasBackend::addUploadBytes(size_t numBytes, VkDeviceSize& firs
 
 void VulkCanvasBackend::updateTexture(TextureId id, const CanvasRect& rect, const void* pixels, int bytesPerRow)
 {
+    updateSmallerCopy(id, 0, rect, pixels, bytesPerRow);
+}
+
+void VulkCanvasBackend::updateSmallerCopy(TextureId id, int copy, const CanvasRect& rect, const void* pixels, int bytesPerRow)
+{
     auto& texture = textures.at(id);
     if (rect.width <= 0 || rect.height <= 0) {
         return;
     }
 
-    TextureUpload upload{texture, rect};
+    TextureUpload upload{texture, static_cast<uint32_t>(copy), rect};
     size_t rowSize = static_cast<size_t>(rect.width) * texture->bytesPerPixel();
     auto* from = static_cast<const std::byte*>(pixels);
     auto* to = addUploadBytes(rowSize * rect.height, upload.firstByte);
@@ -1470,7 +1487,7 @@ void VulkCanvasBackend::copyUploads(VkCommandBuffer commands, Flight& flight)
         if (upload.rect.width > 0) {
             VkBufferImageCopy copy{};
             copy.bufferOffset = upload.firstByte;
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, upload.copy, 0, 1};
             copy.imageOffset = {upload.rect.x, upload.rect.y, 0};
             copy.imageExtent = {static_cast<uint32_t>(upload.rect.width), static_cast<uint32_t>(upload.rect.height), 1};
             device.fn.vkCmdCopyBufferToImage(commands, *flight.uploads.buffer, texture.image.image,
@@ -1485,7 +1502,7 @@ void VulkCanvasBackend::copyUploads(VkCommandBuffer commands, Flight& flight)
         device.fn.vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                        0, 0, nullptr, 0, nullptr, 1, &barrier);
         texture.canBeDrawn = true;
-        texture.hasOldCopies = true;
+        texture.hasOldCopies = texture.format == TextureFormat::RGBA;
         texture.hasOldBlur = true;
 
         flight.garbage.push_back(std::move(upload.texture)); // it can be destroyed before the GPU is done
