@@ -133,6 +133,7 @@ double zeroOrMore(double value)
 }
 
 constexpr double MaxGlow = 100; // more doesn't look different
+constexpr double MaxExposure = 1000;
 constexpr double MaxOcclusion = 100;
 constexpr double MaxOcclusionDistance = 1e9; // its square still fits in a float
 
@@ -469,6 +470,12 @@ void CanvasRenderer::setSkyLight(double amount)
     sharedSettingsChanged3d();
 }
 
+void CanvasRenderer::setExposure(double amount)
+{
+    exposure = std::min(zeroOrMore(amount), MaxExposure);
+    sharedSettingsChanged3d();
+}
+
 void CanvasRenderer::setGlow(double amount)
 {
     glow = zeroOrMore(amount);
@@ -497,6 +504,7 @@ void CanvasRenderer::showSky()
     draw.sky = sky->textureIndex();
     draw.skyTurn = static_cast<float>(skyTurn);
     draw.isSky = true;
+    draw.exposure = static_cast<float>(exposure);
 
     // The sky is the same from everywhere. With the camera at 0, 0, 0, its numbers are precise.
     CameraParams centered = camera;
@@ -558,6 +566,7 @@ CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow, const MeshBox* box)
     draw.cameraPosition = Vec3f{camera.camera};
     draw.lightPosition = lightPosition;
     draw.lightColor = lightColor;
+    draw.exposure = static_cast<float>(exposure);
     if (sky) {
         draw.sky = sky->textureIndex();
         draw.skyTurn = static_cast<float>(skyTurn);

@@ -135,6 +135,16 @@ public:
     // shapes that are drawn with the first one have it.
     virtual void setAmbientOcclusion(double distance, double amount = 1) = 0;
 
+    // How much light gets into the camera: 1 is normal, and 2 is twice as much. Strong light also keeps
+    // its color then. Without it, everything brighter than white is cut off, so an orange wall
+    // turns yellow under a bright lamp. White surfaces in full light get a little gray, to
+    // leave room for what is brighter. 0 turns it off, as it is at first. That isn't dark, so a
+    // fade to black has to stop just above 0. It stays until it's set again.
+    //
+    // It changes the sky and all 3D shapes that are drawn after this, except for glowing ones and
+    // lines. It doesn't change 2D shapes, text or the background color.
+    virtual void setExposure(double amount) = 0;
+
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
     virtual std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) = 0;
@@ -225,6 +235,7 @@ public:
     void setSkyLight(double amount) override { canvas->setSkyLight(amount); }
     void setGlow(double amount) override { canvas->setGlow(amount); }
     void setAmbientOcclusion(double distance, double amount = 1) override { canvas->setAmbientOcclusion(distance, amount); }
+    void setExposure(double amount) override { canvas->setExposure(amount); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
 

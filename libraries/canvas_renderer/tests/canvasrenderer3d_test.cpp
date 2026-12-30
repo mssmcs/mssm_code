@@ -1060,6 +1060,40 @@ TEST_F(CanvasRenderer3dTest, SkyLightStaysAndCanChangeBetweenShapes)
     EXPECT_FLOAT_EQ(draws[4].skyLight, 0.4F);
 }
 
+TEST_F(CanvasRenderer3dTest, ExposureStaysAndCanChangeBetweenShapes)
+{
+    CanvasImageLoader images{backend};
+    Image             sky{images, 4, 2, BLUE};
+    StaticMesh        mesh{loader, triangle()};
+    mat4x4            model;
+    mat4x4_identity(model);
+    canvas->drawMesh(mesh, model);
+    canvas->setExposure(2);
+    canvas->drawMesh(mesh, model);
+    auto& first = finish();
+    ASSERT_EQ(first.size(), 2u);
+    EXPECT_EQ(first[0].exposure, 0); // off
+    EXPECT_EQ(first[1].exposure, 2);
+
+    canvas->beginFrame(200, 100);
+    canvas->setSky(sky);
+    canvas->drawMesh(mesh, model);
+    canvas->drawMesh(mesh, model); // together with the first
+    canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, WHITE);
+    for (double amount : {0.5, -1.0, static_cast<double>(NAN), static_cast<double>(INFINITY), 1e30}) {
+        canvas->setExposure(amount);
+        canvas->drawMesh(mesh, model);
+    }
+    auto& draws = finish();
+    std::vector<float> exposures;
+    for (auto& draw : draws) {
+        exposures.push_back(draw.exposure);
+    }
+    EXPECT_EQ(exposures, (std::vector<float>{2, 2, 2, 0.5F, 0, 1, 1, 1000}));
+    EXPECT_TRUE(draws[0].isSky);
+    EXPECT_EQ(draws[1].instanceCount, 2u);
+}
+
 TEST_F(CanvasRenderer3dTest, SkyKeepsItsImageAlive)
 {
     CanvasImageLoader images{backend};

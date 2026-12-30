@@ -16,6 +16,7 @@ layout(set = 1, binding = 0) uniform Settings {
     int numLights; // besides the one above
     int flags; // as in CanvasDraw3d::flags
     float skyTurn; // to the left, in radians
+    float exposure; // as in CanvasDraw3d
     mat4 lightViews[6]; // from the world to the shadow map
 } settings;
 

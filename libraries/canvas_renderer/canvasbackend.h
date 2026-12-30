@@ -231,6 +231,11 @@ struct CanvasDraw3d {
     uint32_t   firstInstance{0}; // index into CanvasFrame::instances
     uint32_t   instanceCount{0}; // at least 1, even without a mesh. Draw them in order.
 
+    // If this isn't 0, all light is multiplied by it, and very bright colors are made to fit on the
+    // screen without changing their hue. That goes for the sky too, but not for lines and what
+    // glows. See the function exposed in the shaders.
+    float      exposure{0};
+
     // From the world's coordinates to the screen, with -1, -1 at the bottom left, 1, 1 at the
     // top right and depths from 0 (near) to 1 (far). It's stored by column, as in linmath.h.
     mat4x4     viewProjection;

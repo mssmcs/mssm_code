@@ -49,6 +49,7 @@ struct alignas(256) Settings3d {
     int32_t numLights;
     int32_t flags;
     float skyTurn;
+    float exposure;
     alignas(16) mat4x4 lightViews[6];
 };
 // The same as Occlusion in the shaders
@@ -1671,6 +1672,7 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         s.flags = draw.flags() + (draw.hasShadows && shadows.numViews > 1 ? 32 : 0);
         s.skyLight = draw.skyLight;
         s.skyTurn = draw.skyTurn;
+        s.exposure = draw.exposure;
         if (draw.hasShadows) {
             std::memcpy(s.lightViews, shadows.lightViews, shadows.numViews * sizeof(mat4x4));
             s.shadowViewSize = static_cast<float>(shadows.viewSize());
