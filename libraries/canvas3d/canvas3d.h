@@ -128,6 +128,15 @@ public:
     // shapes before the last of them. What is drawn in 2D after that, such as text, stays clear.
     virtual void setGlow(double amount) = 0;
 
+    // Also draws a halo around everything in 3D that is brighter than white, such as the sun in a sky
+    // from a .hdr file, or its reflection on metal. 1 is normal, and 0 turns it off, as it is at first.
+    // It stays until it's set again.
+    //
+    // This takes more of the graphics card's memory and a little time. How bright something is
+    // depends on the light and on setExposure. setGlow doesn't change these halos, and they
+    // also go on top of the 3D shapes and of 2D shapes before the last of them.
+    virtual void setBrightGlow(double amount) = 0;
+
     // Makes corners and the places where things touch a little darker, because less light gets into
     // them. That's called ambient occlusion. The distance is how far from a corner the dark reaches, so
     // about the size of a step or a curb looks good. 0 turns it off, as it is at first. An amount
@@ -238,6 +247,7 @@ public:
     void clearSky() override { canvas->clearSky(); }
     void setSkyLight(double amount) override { canvas->setSkyLight(amount); }
     void setGlow(double amount) override { canvas->setGlow(amount); }
+    void setBrightGlow(double amount) override { canvas->setBrightGlow(amount); }
     void setAmbientOcclusion(double distance, double amount = 1) override { canvas->setAmbientOcclusion(distance, amount); }
     void setExposure(double amount) override { canvas->setExposure(amount); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }

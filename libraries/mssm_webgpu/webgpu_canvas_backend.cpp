@@ -187,6 +187,7 @@ struct Settings {
     flags: i32, // as in CanvasDraw3d::flags, plus 32 if the light has six views
     skyTurn: f32, // to the left, in radians
     exposure: f32, // as in CanvasDraw3d
+    brightHalo: f32, // also
     lightViews: array<mat4x4f, 6>, // from the world to the shadow map
 }
 
@@ -513,8 +514,13 @@ fn exposed(light: vec3f) -> vec3f {
     return mix(color * (shown / brightness), vec3f(shown), white);
 }
 
-@fragment
-fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
+struct Pixel {
+    light: vec3f,
+    alpha: f32,
+    isExposed: bool, // glowing shapes only have a color
+}
+
+fn trianglePixel(vertex: Vertex) -> Pixel {
     let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
     let flatNormal = direction(vertex.normal);
     var normal = flatNormal;
@@ -534,10 +540,10 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let toward = select(reflect(-toCamera, normal), -toCamera, isSky);
     let change = max(length(dpdx(toward)), length(dpdy(toward)));
     if (isSky) {
-        return vec4f(exposed(sharpSky(toward, change)), 1.0);
+        return Pixel(sharpSky(toward, change), 1.0, true);
     }
     if (vertex.glows.x != 0.0) {
-        return color;
+        return Pixel(color.rgb, color.a, false);
     }
 
     var surface: Surface;
@@ -582,7 +588,46 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
         direct *= mix(1.0, open, 0.35);
         lights *= mix(1.0, open, 0.35);
     }
-    return vec4f(exposed(settings.lightColor * (ambient + direct) + skyLight + lights), color.a);
+    return Pixel(settings.lightColor * (ambient + direct) + skyLight + lights, color.a, true);
+}
+
+fn shown(pixel: Pixel) -> vec4f {
+    return vec4f(select(pixel.light, exposed(pixel.light), pixel.isExposed), pixel.alpha);
+}
+
+@fragment
+fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
+    return shown(trianglePixel(vertex));
+}
+
+// How much brighter than white this is, for its halo. It starts a little above white, because a white
+// surface in full light can be a little brighter than 1. What is only slightly above that has a weak one,
+// so a bright part of the sky doesn't make everything pale. A sun can be thousands of times as bright,
+// but its halo shouldn't fill the whole screen. The Vulkan shader does the same.
+fn aboveWhite(light: vec3f) -> vec3f {
+    let color = light * select(1.0, settings.exposure, settings.exposure > 0.0);
+    let brightness = max(color.r, max(color.g, color.b));
+    const Start = 1.2;
+    const Most = 8.0;
+    if (brightness <= Start) {
+        return vec3f(0.0);
+    }
+    let above = brightness - Start;
+    let amount = above * above / (above + 1.0);
+    return color * (settings.brightHalo * amount * Most / ((amount + Most) * brightness));
+}
+
+struct TwoColors {
+    @location(0) color: vec4f,
+    @location(1) bright: vec4f,
+}
+
+// Also draws what the halos of bright spots are made from
+@fragment
+fn brightTriangleMain(vertex: Vertex) -> TwoColors {
+    let pixel = trianglePixel(vertex);
+    let bright = select(vec3f(0.0), aboveWhite(pixel.light), pixel.isExposed);
+    return TwoColors(shown(pixel), vec4f(bright, pixel.alpha));
 }
 
 // Draws what the halos are made from. Dark colors have much weaker ones, because they don't look
@@ -851,6 +896,7 @@ struct alignas(256) Settings3d {
     int32_t flags;
     float skyTurn;
     float exposure;
+    float brightHalo;
     alignas(16) mat4x4 lightViews[6];
 };
 // The same as Occlusion in the shader
@@ -1055,7 +1101,7 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     layout2d.reset(wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc));
 
     shader2d = createShader(ShaderCode2d);
-    pipeline2d = createPipeline2d(false);
+    pipeline2d = createPipeline2d(TargetKind::OnlyColor);
 
     WGPUBufferDescriptor sizeDesc{};
     sizeDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
@@ -1078,7 +1124,7 @@ WebGpuShader WebGpuCanvasBackend::createShader(const char* code)
 
 WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader,
                                                    WGPUPipelineLayout layout, const char* vertexFunction, const char* fragmentFunction,
-                                                   WGPUPrimitiveTopology topology, bool hasDepth, bool is3d, EffectBlend blendMode, bool isHalo)
+                                                   WGPUPrimitiveTopology topology, TargetKind kind, bool is3d, EffectBlend blendMode, bool isHalo)
 {
     WGPUBlendState blend{};
     blend.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha};
@@ -1093,11 +1139,17 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     colorTarget.blend = &blend;
     colorTarget.writeMask = WGPUColorWriteMask_All;
 
+    // 2D shapes and lines leave the second one as it is
+    const bool isLines = topology == WGPUPrimitiveTopology_LineList; // these have no front
+    WGPUColorTargetState colorTargets[2] = {colorTarget, colorTarget};
+    colorTargets[1].format = HaloFormat;
+    colorTargets[1].writeMask = is3d && !isLines ? WGPUColorWriteMask_All : WGPUColorWriteMask_None;
+
     WGPUFragmentState fragment{};
     fragment.module = shader;
     fragment.entryPoint = view(fragmentFunction);
-    fragment.targetCount = 1;
-    fragment.targets = &colorTarget;
+    fragment.targetCount = kind == TargetKind::WithBright ? 2 : 1;
+    fragment.targets = colorTargets;
 
     // 2D shapes go on top of everything before them, and don't hide anything after them
     WGPUDepthStencilState depthState{};
@@ -1106,8 +1158,6 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     depthState.depthCompare = is3d ? WGPUCompareFunction_LessEqual : WGPUCompareFunction_Always;
     depthState.stencilFront = {WGPUCompareFunction_Always, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep};
     depthState.stencilBack = depthState.stencilFront;
-
-    bool isLines = topology == WGPUPrimitiveTopology_LineList; // these have no front
 
     WGPURenderPipelineDescriptor descriptor{};
     descriptor.layout = layout;
@@ -1118,7 +1168,7 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     descriptor.primitive.topology = topology;
     descriptor.primitive.frontFace = WGPUFrontFace_CCW;
     descriptor.primitive.cullMode = is3d && !isLines ? WGPUCullMode_Back : WGPUCullMode_None;
-    descriptor.depthStencil = hasDepth ? &depthState : nullptr;
+    descriptor.depthStencil = kind != TargetKind::OnlyColor ? &depthState : nullptr;
     descriptor.multisample.count = numSamples;
     descriptor.multisample.mask = 0xFFFFFFFF;
     descriptor.fragment = &fragment;
@@ -1130,7 +1180,7 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     return pipeline;
 }
 
-WebGpuPipeline WebGpuCanvasBackend::createPipeline2d(bool hasDepth)
+WebGpuPipeline WebGpuCanvasBackend::createPipeline2d(TargetKind kind)
 {
     static_assert(sizeof(Color) == 4, "the shader reads a color as 4 bytes");
 
@@ -1155,12 +1205,12 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline2d(bool hasDepth)
     vertices.attributes = attributes;
 
     return createPipeline({&vertices, 1}, shader2d.get(), layout2d.get(), "vertexMain", "fragmentMain",
-                          WGPUPrimitiveTopology_TriangleList, hasDepth, false);
+                          WGPUPrimitiveTopology_TriangleList, kind, false);
 }
 
 void WebGpuCanvasBackend::prepare3d()
 {
-    if (trianglePipeline) {
+    if (pipelines3d.triangles) {
         return;
     }
     WGPUDevice device = context.getDevice();
@@ -1237,13 +1287,11 @@ void WebGpuCanvasBackend::prepare3d()
     const CopySettings copies{.layouts = {textureLayout.get()}, .format = WGPUTextureFormat_RGBA8Unorm};
     copyPipeline = createCopyPipeline(copyShader.get(), "copyMain", copies);
     blurPipeline = createCopyPipeline(copyShader.get(), "blurMain", {.layouts = {textureLayout.get()}, .format = BlurredSkyFormat});
-    createPipelines3d();
+    createPipelines3d(TargetKind::WithDepth);
 }
 
-void WebGpuCanvasBackend::createPipelines3d()
+void WebGpuCanvasBackend::createPipelines3d(TargetKind kind)
 {
-    pipeline2dWithDepth = createPipeline2d(true);
-
     WGPUVertexAttribute attributes[6]{};
     attributes[0].format = WGPUVertexFormat_Float32x3;
     attributes[0].offset = offsetof(Vertex3dUV, pos);
@@ -1306,11 +1354,17 @@ void WebGpuCanvasBackend::createPipelines3d()
 
     const WGPUVertexBufferLayout buffers[] = {vertices, instances};
     const WGPUVertexBufferLayout skinnedBuffers[] = {skinnedVertices, instances};
-    linePipeline = createPipeline(buffers, shader3d.get(), layout3d.get(), "lineVertexMain", "lineMain", WGPUPrimitiveTopology_LineList, true, true);
-    trianglePipeline = createPipeline(buffers, shader3d.get(), layout3d.get(), "vertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
-    skinnedPipeline = createPipeline(skinnedBuffers, shader3d.get(), layout3d.get(), "skinnedVertexMain", "triangleMain", WGPUPrimitiveTopology_TriangleList, true, true);
-    haloPipeline = createPipeline(buffers, shader3d.get(), layout3d.get(), "vertexMain", "haloMain", WGPUPrimitiveTopology_TriangleList, true, true, EffectBlend::over, true);
-    skinnedHaloPipeline = createPipeline(skinnedBuffers, shader3d.get(), layout3d.get(), "skinnedVertexMain", "haloMain", WGPUPrimitiveTopology_TriangleList, true, true, EffectBlend::over, true);
+    const char* triangleFunction = kind == TargetKind::WithBright ? "brightTriangleMain" : "triangleMain";
+    auto& pipelines = kind == TargetKind::WithBright ? brightPipelines3d : pipelines3d;
+    pipelines.shapes2d = createPipeline2d(kind);
+    pipelines.lines = createPipeline(buffers, shader3d.get(), layout3d.get(), "lineVertexMain", "lineMain", WGPUPrimitiveTopology_LineList, kind, true);
+    pipelines.triangles = createPipeline(buffers, shader3d.get(), layout3d.get(), "vertexMain", triangleFunction, WGPUPrimitiveTopology_TriangleList, kind, true);
+    pipelines.skinned = createPipeline(skinnedBuffers, shader3d.get(), layout3d.get(), "skinnedVertexMain", triangleFunction, WGPUPrimitiveTopology_TriangleList, kind, true);
+    if (kind == TargetKind::WithBright) {
+        return;
+    }
+    haloPipeline = createPipeline(buffers, shader3d.get(), layout3d.get(), "vertexMain", "haloMain", WGPUPrimitiveTopology_TriangleList, kind, true, EffectBlend::over, true);
+    skinnedHaloPipeline = createPipeline(skinnedBuffers, shader3d.get(), layout3d.get(), "skinnedVertexMain", "haloMain", WGPUPrimitiveTopology_TriangleList, kind, true, EffectBlend::over, true);
     if (!casterPipeline) { // these don't depend on the number of samples
         // The back of a shape blocks light too, and in the shadow map, nearer is larger
         casterPipeline = createDepthPipeline(buffers, shader3d.get(), "shadowVertexMain", WGPUCullMode_None, WGPUCompareFunction_Greater);
@@ -1332,13 +1386,15 @@ void WebGpuCanvasBackend::setSmoothEdges(bool smooth)
     depth.reset();
     halos = {};
     addHalosPipeline.reset();
-    pipeline2d = createPipeline2d(false);
+    pipeline2d = createPipeline2d(TargetKind::OnlyColor);
     for (auto& [id, effect] : effects) {
-        effect.pipeline = createEffectPipeline(effect, false);
-        effect.pipelineWithDepth.reset();
+        for (auto& pipeline : effect.pipelines) {
+            pipeline.reset();
+        }
     }
-    if (trianglePipeline) {
-        createPipelines3d();
+    brightPipelines3d = {};
+    if (pipelines3d.triangles) {
+        createPipelines3d(TargetKind::WithDepth);
     }
 }
 
@@ -1630,7 +1686,7 @@ void WebGpuCanvasBackend::prepareEffects()
     effectLayout.reset(wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc));
 }
 
-WebGpuPipeline WebGpuCanvasBackend::createEffectPipeline(const EffectPipelines& effect, bool hasDepth)
+WebGpuPipeline WebGpuCanvasBackend::createEffectPipeline(const EffectPipelines& effect, TargetKind kind)
 {
     WGPUVertexAttribute attributes[2]{};
     attributes[0].format = WGPUVertexFormat_Float32x2;
@@ -1648,7 +1704,7 @@ WebGpuPipeline WebGpuCanvasBackend::createEffectPipeline(const EffectPipelines& 
 
     return createPipeline({&vertices, 1}, effect.shader.get(), effectLayout.get(), "mssm_vertexMain",
                           effect.blend == EffectBlend::light ? "mssm_lightMain" : "mssm_overMain",
-                          WGPUPrimitiveTopology_TriangleList, hasDepth, false, effect.blend);
+                          WGPUPrimitiveTopology_TriangleList, kind, false, effect.blend);
 }
 
 CanvasEffect WebGpuCanvasBackend::createEffect(const std::string& code, const std::string& name, EffectBlend blend)
@@ -1675,7 +1731,7 @@ CanvasEffect WebGpuCanvasBackend::createEffect(const std::string& code, const st
     }
 
     WebGpuErrors pipelineErrors(context);
-    effect.pipeline = createEffectPipeline(effect, false);
+    effect.pipelines[0] = createEffectPipeline(effect, TargetKind::OnlyColor);
     if (auto error = pipelineErrors.finish()) {
         if (error->find("pipeline layout") == std::string::npos) {
             throw std::runtime_error("The graphics card's driver can't use the shader " + name + ". WebGPU says:\n" + *error);
@@ -1734,15 +1790,16 @@ void WebGpuCanvasBackend::uploadEffectNumbers(const CanvasFrame& frame)
     effectNumbersBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
 }
 
-void WebGpuCanvasBackend::drawEffect(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, bool hasDepth)
+void WebGpuCanvasBackend::drawEffect(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, TargetKind kind)
 {
     auto& effect = effects.at(draw.effect);
-    if (hasDepth && !effect.pipelineWithDepth) {
-        effect.pipelineWithDepth = createEffectPipeline(effect, true);
+    auto& pipeline = effect.pipelines[static_cast<size_t>(kind)];
+    if (!pipeline) {
+        pipeline = createEffectPipeline(effect, kind);
     }
     auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
     auto numbersOffset = static_cast<uint32_t>(draw.effectNumbers * sizeof(CanvasEffectNumbers));
-    wgpuRenderPassEncoderSetPipeline(pass, hasDepth ? effect.pipelineWithDepth.get() : effect.pipeline.get());
+    wgpuRenderPassEncoderSetPipeline(pass, pipeline.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, effectBindGroupOf(draw.textures), 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(pass, 1, effectNumbersBindGroup.get(), 1, &numbersOffset);
     wgpuRenderPassEncoderSetBindGroup(pass, 2, frameBindGroup.get(), 0, nullptr);
@@ -1829,6 +1886,22 @@ void WebGpuCanvasBackend::createDepth()
     depthHeight = targetHeight;
 }
 
+WebGpuCanvasBackend::HaloPicture WebGpuCanvasBackend::createHaloPicture(uint32_t width, uint32_t height, WGPUTextureFormat format)
+{
+    WGPUTextureDescriptor descriptor{};
+    descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.size = {width, height, 1};
+    descriptor.format = format;
+    descriptor.mipLevelCount = 1;
+    descriptor.sampleCount = 1;
+    HaloPicture picture;
+    picture.texture.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
+    picture.view.reset(wgpuTextureCreateView(picture.texture.get(), nullptr));
+    picture.bindGroup = createTextureBindGroup(picture.view.get(), smoothSampler.get());
+    return picture;
+}
+
 void WebGpuCanvasBackend::prepareHalos(const CanvasFrame& frame)
 {
     WGPUDevice device = context.getDevice();
@@ -1854,6 +1927,7 @@ void WebGpuCanvasBackend::prepareHalos(const CanvasFrame& frame)
 
         haloShader = createShader(HaloShaderCode);
         shrinkPipeline = createCopyPipeline(haloShader.get(), "shrinkMain", {.layouts = {textureLayout.get()}, .format = HaloFormat});
+        addShrunkPipeline = createCopyPipeline(haloShader.get(), "shrinkMain", {.layouts = {textureLayout.get()}, .format = HaloFormat, .adds = true});
         growPipeline = createCopyPipeline(haloShader.get(), "growMain", {.layouts = {textureLayout.get()}, .format = HaloFormat, .adds = true});
     }
     if (!addHalosPipeline) {
@@ -1872,17 +1946,8 @@ void WebGpuCanvasBackend::prepareHalos(const CanvasFrame& frame)
         }
         uint32_t numSizes = numHaloSizes(targetHeight);
         for (uint32_t size = 0; size <= numSizes; size++) {
-            WGPUTextureDescriptor descriptor{};
-            descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
-            descriptor.dimension = WGPUTextureDimension_2D;
-            descriptor.size = {std::max(targetWidth >> size, 1u), std::max(targetHeight >> size, 1u), 1};
-            descriptor.format = size == 0 ? HaloShapesFormat : HaloFormat;
-            descriptor.mipLevelCount = 1;
-            descriptor.sampleCount = 1;
-            auto& picture = halos.pictures.emplace_back();
-            picture.texture.reset(wgpuDeviceCreateTexture(device, &descriptor));
-            picture.view.reset(wgpuTextureCreateView(picture.texture.get(), nullptr));
-            picture.bindGroup = createTextureBindGroup(picture.view.get(), smoothSampler.get());
+            halos.pictures.push_back(createHaloPicture(std::max(targetWidth >> size, 1u), std::max(targetHeight >> size, 1u),
+                                                       size == 0 ? HaloShapesFormat : HaloFormat));
         }
         WGPUBindGroupEntry entries[2]{};
         entries[0].binding = 0;
@@ -1895,6 +1960,16 @@ void WebGpuCanvasBackend::prepareHalos(const CanvasFrame& frame)
         descriptor.entryCount = 2;
         descriptor.entries = entries;
         halos.shapesBindGroup.reset(wgpuDeviceCreateBindGroup(device, &descriptor));
+    }
+    if (frame.hasBrightHalos && !brightPipelines3d.triangles) {
+        createPipelines3d(TargetKind::WithBright);
+    }
+    if (frame.hasBrightHalos && !halos.bright.texture) {
+        if (numSamples > 1) {
+            halos.brightSamples = createTarget(HaloFormat);
+            halos.brightSamplesView.reset(wgpuTextureCreateView(halos.brightSamples.get(), nullptr));
+        }
+        halos.bright = createHaloPicture(targetWidth, targetHeight, HaloFormat);
     }
     const float strength = haloStrength(frame.glow, static_cast<uint32_t>(halos.pictures.size() - 1));
     wgpuQueueWriteBuffer(context.getQueue(), haloStrengthBuffer.get(), 0, &strength, sizeof(strength));
@@ -2071,6 +2146,7 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         s.skyLight = draw.skyLight;
         s.skyTurn = draw.skyTurn;
         s.exposure = draw.exposure;
+        s.brightHalo = draw.brightHalo;
     }
 
     // The shader always has buffers for bones and lights, so without any it needs one that isn't used
@@ -2109,14 +2185,15 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
     }
 }
 
-void WebGpuCanvasBackend::draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, bool hasDepth)
+void WebGpuCanvasBackend::draw2d(WGPURenderPassEncoder pass, const CanvasFrame& frame, const CanvasDraw& draw, TargetKind kind)
 {
     if (draw.effect != NoEffect) {
-        drawEffect(pass, frame, draw, hasDepth);
+        drawEffect(pass, frame, draw, kind);
         return;
     }
     auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
-    wgpuRenderPassEncoderSetPipeline(pass, hasDepth ? pipeline2dWithDepth.get() : pipeline2d.get());
+    wgpuRenderPassEncoderSetPipeline(pass, kind == TargetKind::OnlyColor ? pipeline2d.get()
+                                           : kind == TargetKind::WithBright ? brightPipelines3d.shapes2d.get() : pipelines3d.shapes2d.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, frameBindGroup.get(), 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(pass, 1, bindGroupOf(draw.textures), 0, nullptr);
     wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
@@ -2133,8 +2210,9 @@ void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& 
 
     const Mesh* mesh = draw.mesh == NoMesh ? nullptr : &meshes.at(draw.mesh);
     bool hasBones = mesh && mesh->hasBones;
+    auto& pipelines = frame.hasBrightHalos ? brightPipelines3d : pipelines3d;
     auto& pipeline = isHalo ? (hasBones ? skinnedHaloPipeline : haloPipeline)
-                     : draw.isLines ? linePipeline : hasBones ? skinnedPipeline : trianglePipeline;
+                     : draw.isLines ? pipelines.lines : hasBones ? pipelines.skinned : pipelines.triangles;
 
     wgpuRenderPassEncoderSetPipeline(pass, pipeline.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, settingsBindGroup.get(), 1, &settingsOffset);
@@ -2317,6 +2395,8 @@ void WebGpuCanvasBackend::drawShapes(WGPURenderPassEncoder pass, const CanvasFra
         // 2D shapes leave it in place
         wgpuRenderPassEncoderSetVertexBuffer(pass, 1, instanceBuffer.buffer.get(), 0, frame.instances.size() * sizeof(CanvasInstance));
     }
+    const TargetKind kind = frame.draws3d.empty() ? TargetKind::OnlyColor
+                              : frame.hasBrightHalos ? TargetKind::WithBright : TargetKind::WithDepth;
     size_t next3d = 0;
     for (size_t i = 0; i <= numDraws2d; i++) {
         while (next3d < frame.draws3d.size() && frame.draws3d[next3d].draws2dBefore <= i) {
@@ -2324,7 +2404,7 @@ void WebGpuCanvasBackend::drawShapes(WGPURenderPassEncoder pass, const CanvasFra
             next3d++;
         }
         if (i < numDraws2d) {
-            draw2d(pass, frame, frame.draws[i], !frame.draws3d.empty());
+            draw2d(pass, frame, frame.draws[i], kind);
         }
     }
 }
@@ -2361,6 +2441,9 @@ void WebGpuCanvasBackend::makeHalos(WGPUCommandEncoder encoder, const CanvasFram
     auto& pictures = halos.pictures;
     for (size_t i = 1; i < pictures.size(); i++) {
         fillTexture(encoder, pictures[i].view.get(), shrinkPipeline.get(), pictures[i - 1].bindGroup.get());
+        if (i == 1 && frame.hasBrightHalos) {
+            fillTexture(encoder, pictures[1].view.get(), addShrunkPipeline.get(), halos.bright.bindGroup.get(), true);
+        }
     }
     for (size_t i = pictures.size() - 1; i > 1; i--) {
         fillTexture(encoder, pictures[i - 1].view.get(), growPipeline.get(), pictures[i].bindGroup.get(), true);
@@ -2406,7 +2489,8 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
         }
     }
 
-    WGPURenderPassColorAttachment color{};
+    WGPURenderPassColorAttachment colors[2]{};
+    auto& color = colors[0];
     color.view = frame.smoothEdges ? samplesView.get() : target;
     color.resolveTarget = frame.smoothEdges && !hasHalos ? target : nullptr;
     color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
@@ -2422,8 +2506,17 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
 
     WGPURenderPassDescriptor descriptor{};
     descriptor.colorAttachmentCount = 1;
-    descriptor.colorAttachments = &color;
+    descriptor.colorAttachments = colors;
     descriptor.depthStencilAttachment = has3d ? &depthAttachment : nullptr;
+    if (frame.hasBrightHalos) {
+        auto& bright = colors[1];
+        bright.view = frame.smoothEdges ? halos.brightSamplesView.get() : halos.bright.view.get();
+        bright.resolveTarget = frame.smoothEdges ? halos.bright.view.get() : nullptr;
+        bright.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+        bright.loadOp = WGPULoadOp_Clear;
+        bright.storeOp = frame.smoothEdges ? WGPUStoreOp_Discard : WGPUStoreOp_Store;
+        descriptor.colorAttachmentCount = 2;
+    }
 
     WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder.get(), &descriptor)};
     drawShapes(pass.get(), frame, hasHalos ? frame.numDrawsUnder3d() : frame.draws.size());
@@ -2437,6 +2530,7 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
         color.loadOp = WGPULoadOp_Load;
         color.storeOp = frame.smoothEdges ? WGPUStoreOp_Discard : WGPUStoreOp_Store;
         color.resolveTarget = frame.smoothEdges ? target : nullptr;
+        descriptor.colorAttachmentCount = 1;
         descriptor.depthStencilAttachment = nullptr;
         pass.reset(wgpuCommandEncoderBeginRenderPass(encoder.get(), &descriptor));
         wgpuRenderPassEncoderSetPipeline(pass.get(), addHalosPipeline.get());
@@ -2444,7 +2538,7 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
         wgpuRenderPassEncoderSetBindGroup(pass.get(), 1, halos.shapesBindGroup.get(), 0, nullptr);
         wgpuRenderPassEncoderDraw(pass.get(), 3, 1, 0, 0);
         for (size_t i = frame.numDrawsUnder3d(); i < frame.draws.size(); i++) {
-            draw2d(pass.get(), frame, frame.draws[i], false);
+            draw2d(pass.get(), frame, frame.draws[i], TargetKind::OnlyColor);
         }
         wgpuRenderPassEncoderEnd(pass.get());
         pass.reset();

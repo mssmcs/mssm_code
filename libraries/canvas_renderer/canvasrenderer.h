@@ -86,6 +86,7 @@ private:
     double exposure{0}; // 0 is off
 
     double glow{1};        // of the program
+    double brightGlow{0};  // the same for what is brighter than white. 0 is off.
     bool   hasGlow{true};  // whether the player wants it
 
     // The ambient occlusion is for the camera of the first shape that has it
@@ -260,6 +261,7 @@ public:
     void clearSky() override;
     void setSkyLight(double amount) override;
     void setGlow(double amount) override;
+    void setBrightGlow(double amount) override;
     void setAmbientOcclusion(double distance, double amount = 1) override;
     void setExposure(double amount) override;
 

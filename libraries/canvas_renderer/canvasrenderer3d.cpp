@@ -481,12 +481,25 @@ void CanvasRenderer::setGlow(double amount)
     glow = zeroOrMore(amount);
 }
 
-// The back ends draw halos with 8 bits per color, so the strongest one uses all of them
+void CanvasRenderer::setBrightGlow(double amount)
+{
+    brightGlow = std::min(zeroOrMore(amount), MaxGlow);
+    sharedSettingsChanged3d();
+}
+
+// The back ends draw halos around glowing shapes with 8 bits per color, so the strongest one uses all of them
 void CanvasRenderer::scaleHalos()
 {
+    for (auto& draw : frame.draws3d) {
+        frame.hasBrightHalos |= draw.brightHalo > 0;
+        frame.glow = std::max(frame.glow, draw.brightHalo);
+    }
     if (frame.glow > 0) {
         for (auto& instance : frame.instances) {
             instance.halo /= frame.glow;
+        }
+        for (auto& draw : frame.draws3d) {
+            draw.brightHalo /= frame.glow;
         }
     }
 }
@@ -505,6 +518,7 @@ void CanvasRenderer::showSky()
     draw.skyTurn = static_cast<float>(skyTurn);
     draw.isSky = true;
     draw.exposure = static_cast<float>(exposure);
+    draw.brightHalo = hasGlow ? static_cast<float>(brightGlow) : 0.0f;
 
     // The sky is the same from everywhere. With the camera at 0, 0, 0, its numbers are precise.
     CameraParams centered = camera;
@@ -567,6 +581,7 @@ CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow, const MeshBox* box)
     draw.lightPosition = lightPosition;
     draw.lightColor = lightColor;
     draw.exposure = static_cast<float>(exposure);
+    draw.brightHalo = hasGlow ? static_cast<float>(brightGlow) : 0.0f;
     if (sky) {
         draw.sky = sky->textureIndex();
         draw.skyTurn = static_cast<float>(skyTurn);
@@ -636,6 +651,9 @@ void CanvasRenderer::addVertices3d(std::span<const Vertex3dUV> vertices, bool is
         mat4x4_dup(instance.model, modelMatrix);
         addInstance(frame.draws3d.size() - 1, instance);
         draw->isLines = isLines;
+        if (isLines) {
+            draw->brightHalo = 0;
+        }
         draw->hasOcclusion = isOccluded;
         draw->firstVertex = static_cast<uint32_t>(frame.vertices3d.size());
         settingsChanged3d = false;
