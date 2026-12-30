@@ -2,7 +2,6 @@
 #include <cmath>
 #include <functional>
 #include <gtest/gtest.h>
-#include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1201,10 +1200,7 @@ protected:
         EXPECT_EQ(a.size(), b.size());
         int count = 0;
         for (size_t i = 0; i < a.size(); i++) {
-            const bool isDifferent = std::abs(a[i].r - b[i].r) > tolerance || std::abs(a[i].g - b[i].g) > tolerance || std::abs(a[i].b - b[i].b) > tolerance;
-            if (isDifferent && (++count % 40) == 1) {
-                std::cout << "DIFF " << i % 400 << "," << i / 400 << ": " << int(a[i].r) << "," << int(a[i].g) << " / " << int(b[i].r) << "," << int(b[i].g) << "\n";
-            }
+            count += std::abs(a[i].r - b[i].r) > tolerance || std::abs(a[i].g - b[i].g) > tolerance || std::abs(a[i].b - b[i].b) > tolerance;
         }
         return count;
     }
