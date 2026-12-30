@@ -62,10 +62,6 @@ function(get_library_dependencies cmake_filename output_variable)
         return()        
     endif()
 
-    # Add logging to trace library path issues
-    message("[DEBUG] Checking library dependencies for: ${cmake_filename}")
-    message("[DEBUG] Library absolute path: ${LIBRARY_ABSOLUTE_PATH}")
-
     file(STRINGS "${cmake_filename}/CMakeLists.txt" THIS_FILE)
 
     # message("CMAKE_HOST_SYSTEM_NAME: ${CMAKE_HOST_SYSTEM_NAME}")
@@ -153,19 +149,12 @@ function(get_library_list cmake_filename output_variable)
             # Split the matched libraries into a list
             string(REPLACE " " ";" DEPS_LIST "${CMAKE_MATCH_2}")
 
-            if("${CMAKE_MATCH_1}" STREQUAL "LIBRARIES")
-                message("Concatenating: ${DEPS_LIST}")
-            else()
-                message("Concatenating OS Dependent: ${DEPS_LIST}")
-            endif()
-
             # Append to the list
             list(APPEND TMP_DEP_LIST ${DEPS_LIST})
         endif()
 
     endforeach()
 
-     message("RETURNING: ${TMP_DEP_LIST}")
     set(${output_variable} ${TMP_DEP_LIST} PARENT_SCOPE)
 
 endfunction()
@@ -173,9 +162,6 @@ endfunction()
 
 
 function(resolve_library_dependencies orig_list output_list)
-
-    message("Resolving Library Dependencies")
-    message("Original: ${orig_list}")
 
     set(SCANNED_LIBS "")
     set(LIBS_TO_SCAN ${orig_list})
@@ -206,8 +192,6 @@ function(resolve_library_dependencies orig_list output_list)
         endforeach()
 
     endwhile()
-
-    message("After Scanning: ${SCANNED_LIBS}")
 
     set(${output_list} ${SCANNED_LIBS} PARENT_SCOPE)
 endfunction()
@@ -241,8 +225,6 @@ function(check_supports_os CMAKE_FILE RESULT)
     # Read the file content
     file(READ "${CMAKE_FILE}" CMAKE_CONTENT)
 
-    message("checking ${CMAKE_FILE} for SUPPORTS_OS_${CMAKE_HOST_SYSTEM_NAME}")
- 
     string(REGEX MATCH "SUPPORTS_OS_${CMAKE_HOST_SYSTEM_NAME}" MATCHED "${CMAKE_CONTENT}")
 
     # Set the result
