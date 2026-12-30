@@ -18,6 +18,7 @@ void forEachSetting(SETTINGS& settings, USE use)
     use("shadows", settings.shadows);
     use("smoothEdges", settings.smoothEdges);
     use("glow", settings.glow);
+    use("ambientOcclusion", settings.ambientOcclusion);
     use("showFrameTimes", settings.showFrameTimes);
 }
 

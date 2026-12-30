@@ -25,6 +25,8 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     struct PictureSet2d;
     struct HaloPasses;
     struct Halos;
+    struct OcclusionPasses;
+    struct OcclusionPictures;
     struct Mesh;
     struct TextureUpload;
     struct MeshUpload;
@@ -88,6 +90,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     VulkHandle<VkPipeline> blurPipeline;
 
     std::unique_ptr<HaloPasses> haloPasses; // made when the first halo needs them
+    std::unique_ptr<OcclusionPasses> occlusionPasses; // the same for ambient occlusion
 
     std::unique_ptr<TextureSets> textureSets;
     std::unique_ptr<TextureSets> setsFor2d;
@@ -103,6 +106,7 @@ class VulkCanvasBackend : public mssm::CanvasBackend
     std::shared_ptr<Image> samples;
     std::shared_ptr<Image> depth;
     std::shared_ptr<Halos> halos; // null until the first one
+    std::shared_ptr<OcclusionPictures> occlusionPictures; // null until there is some
 
     std::unordered_map<mssm::TextureId, std::shared_ptr<Texture>> textures;
     mssm::TextureId nextTextureId{1};
@@ -167,7 +171,7 @@ private:
     void createPipelineLayout(VulkHandle<VkPipelineLayout>& layout, const std::vector<VkDescriptorSetLayout>& sets, uint32_t pushConstantsSize, VkShaderStageFlags pushConstantsStage = VK_SHADER_STAGE_VERTEX_BIT);
     std::array<VkDescriptorSet, NumFlights> createFlightSets(VulkHandle<VkDescriptorPool>& pool, VkDescriptorSetLayout layout, const std::vector<VkDescriptorPoolSize>& sizes);
     void createRenderPass(VulkHandle<VkRenderPass>& renderPass, bool hasDepth, FramePart part = FramePart::Whole);
-    void createShadowPass();
+    void createShadowPass(); // for pictures that only have depths
     void createShadowSampler();
     void createCopyPass(VulkHandle<VkRenderPass>& renderPass, VkFormat format, bool keepsOld);
     void createHaloShapesPass(VulkHandle<VkRenderPass>& renderPass);
@@ -175,9 +179,11 @@ private:
     void createPass(Pass& pass, bool hasDepth);
     void prepare3d();
     PipelineSettings triangleSettings();
-    static PipelineSettings withBones(PipelineSettings settings);
+    PipelineSettings depthSettings();
+    static PipelineSettings withBones(PipelineSettings settings, const char* vertexShader);
     void createPipelines3d(); // those that draw to the target
     void prepareHalos();
+    void prepareOcclusion();
     void setSmoothEdges(bool smooth);
 
     template <typename TVertex>
@@ -203,6 +209,9 @@ private:
                      VkPipeline pipeline, VkPipelineLayout layout, VkDescriptorSet from);
     void setViewport(VkCommandBuffer commands);
     void drawShadowMap(Flight& flight, const mssm::CanvasFrame& frame);
+    void makeOcclusion(Flight& flight, const mssm::CanvasFrame& frame);
+    template <typename TDraw>
+    void drawCopies(Flight& flight, const TDraw& draw, VkPipeline pipeline, VkPipeline skinnedPipeline);
     void drawShapes(Drawing& drawing, size_t numDraws2d);
     void draw2d(Drawing& drawing, const mssm::CanvasDraw& draw);
     void prepare2d(Drawing& drawing);

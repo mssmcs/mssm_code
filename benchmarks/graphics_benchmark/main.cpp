@@ -204,6 +204,12 @@ int main(int argc, char** argv)
         g.setLightParams(lightPosition, WHITE);
     };
 
+    auto withOcclusion = [&](const function<void()>& drawScene) {
+        g.setAmbientOcclusion(2);
+        drawScene();
+        g.setAmbientOcclusion(0);
+    };
+
     // Lamps in front of a wall that fills the window. Each shines on a part of it.
     StaticMesh wall(g, boxTriangles({200, 200, 1}, WHITE));
     auto drawWall = [&](const MeshLook& look = {}) {
@@ -301,9 +307,11 @@ int main(int argc, char** argv)
         {"20,000 boxes, 2 kinds mixed", [&] { drawManyBoxes(box, smallBox); }},
         {"20,000 boxes with shadows", [&] { g.setShadowDistance(150); drawManyBoxes(box, box); g.setShadowDistance(0); }},
         {"20,000 boxes around a light", [&] { drawAroundLight([&] { drawManyBoxes(box, box); }); }},
+        {"20,000 boxes, ambient occlusion", [&] { withOcclusion([&] { drawManyBoxes(box, box); }); }},
         {"1,000 detailed balls all around", drawBalls},
         {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
         {"a wall", [&] { drawWall(); }},
+        {"a wall, ambient occlusion", [&] { withOcclusion([&] { drawWall(); }); }},
         {"a wall and 20 glowing boxes", [&] { drawWall(); drawGlowingBoxes(); }},
         {"a wall of metal", [&] { drawWall({.roughness = 0.5, .metal = 1}); }},
         {"a sky", [&] { withSky({}, false); }},
@@ -349,7 +357,7 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 36 + 18 * i;
+                double y = 34 + 17 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;

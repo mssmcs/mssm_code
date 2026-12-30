@@ -204,6 +204,7 @@ struct Light {
 @group(0) @binding(2) var shadowMap: texture_depth_2d;
 @group(0) @binding(3) var shadowSampler: sampler_comparison;
 @group(0) @binding(4) var<storage, read> lights: array<Light>; // has one that isn't used if there are none
+@group(0) @binding(5) var openness: texture_2d<f32>; // see CanvasOcclusion
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var textureSampler: sampler;
 @group(2) @binding(0) var bumps: texture_2d<f32>; // these three are the ones in CanvasMaps
@@ -483,6 +484,14 @@ fn withBumps(normal: vec3f, position: vec3f, uv: vec2f) -> vec3f {
     return direction((bump.x * right - bump.y * down) / size + bump.z * normal);
 }
 
+// How much light gets to this pixel. The picture is half as large as the target.
+fn howOpen(pixel: vec2f) -> f32 {
+    let size = vec2f(textureDimensions(openness));
+    // The sampler would mix the edges with the other side of the picture
+    let place = clamp(0.5 * pixel, vec2f(0.5), size - 0.5);
+    return textureSampleLevel(openness, textureSampler, place / size, 0.0).r;
+}
+
 @fragment
 fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
     let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
@@ -544,7 +553,15 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
             ambient += amount * surroundings(toward, surface.roughness);
         }
     }
-    return vec4f(settings.lightColor * (ambient + direct) + skyLight + otherLights(surface), color.a);
+    var lights = otherLights(surface);
+    if ((settings.flags & 64) != 0) {
+        let open = howOpen(vertex.position.xy);
+        ambient *= open;
+        skyLight *= open;
+        direct *= mix(1.0, open, 0.35);
+        lights *= mix(1.0, open, 0.35);
+    }
+    return vec4f(settings.lightColor * (ambient + direct) + skyLight + lights, color.a);
 }
 
 // Draws what the halos are made from. Dark colors have much weaker ones, because they don't look
@@ -699,6 +716,98 @@ fn addMain(vertex: Vertex) -> @location(0) vec4f {
 }
 )";
 
+// Makes the pictures for ambient occlusion. See CanvasOcclusion in canvasbackend.h. The Vulkan shaders do the same.
+const char* const OcclusionShaderCode = R"(
+struct Occlusion {
+    toPlace: mat4x4f,
+    distance: f32,
+    strength: f32,
+    scale: f32,
+}
+
+@group(0) @binding(0) var depths: texture_depth_2d;
+@group(0) @binding(1) var openness: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> occlusion: Occlusion;
+
+// One triangle that is larger than the texture
+@vertex
+fn vertexMain(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    return vec4f(f32(index & 1u) * 4.0 - 1.0, f32(index >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+fn inside(pixel: vec2i) -> vec2i {
+    return clamp(pixel, vec2i(0), vec2i(textureDimensions(depths)) - 1);
+}
+
+// Where what this pixel shows is from the camera
+fn placeAt(anyPixel: vec2i) -> vec3f {
+    let pixel = inside(anyPixel);
+    let across = (vec2f(pixel) + 0.5) / vec2f(textureDimensions(depths));
+    let place = occlusion.toPlace * vec4f(across.x * 2.0 - 1.0, 1.0 - across.y * 2.0, textureLoad(depths, pixel, 0), 1.0);
+    return place.xyz / place.w;
+}
+
+// How far the surface goes from one pixel to the next. At the edge of a shape, the pixel on one
+// side is much farther away, so this uses the other one. The same at the edge of the picture.
+// If both are too far away to matter, it returns zero, and then the pixel is all open.
+fn alongSurface(pixel: vec2i, here: vec3f, step: vec2i) -> vec3f {
+    let after = placeAt(pixel + step) - here;
+    let before = here - placeAt(pixel - step);
+    let isFirst = any(pixel - step < vec2i(0));
+    let isLast = any(pixel + step >= vec2i(textureDimensions(depths)));
+    let nearer = select(before, after, isFirst || (!isLast && dot(after, after) < dot(before, before)));
+    return select(vec3f(0.0), nearer, length(nearer) < occlusion.distance);
+}
+
+@fragment
+fn openMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let pixel = vec2i(position.xy);
+    var open = 1.0;
+    if (textureLoad(depths, pixel, 0) < 1.0) { // otherwise nothing is there
+        let here = placeAt(pixel);
+        let across = cross(alongSurface(pixel, here, vec2i(0, 1)), alongSurface(pixel, here, vec2i(1, 0)));
+        let normal = across / max(length(across), 1e-30);
+
+        // The places are on a spiral with 5 turns, which starts at a different angle in each pixel of 4 x 4
+        let away = length(here);
+        let height = f32(textureDimensions(depths).y);
+        let perDistance = (occlusion.toPlace * vec4f(0.0, 0.0, textureLoad(depths, pixel, 0), 1.0)).w; // 1 / how far ahead it is
+        let reach = min(occlusion.scale * height * occlusion.distance * perDistance, 0.25 * height); // in pixels
+        let start = f32(((pixel.x & 3) * 5 + (pixel.y & 3) * 4) & 15) * 0.3927;
+        var sum = 0.0;
+        for (var i = 0; i < 12; i++) {
+            let part = (f32(i) + 0.5) / 12.0;
+            let angle = part * 31.416 + start;
+            let toPlace = placeAt(pixel + vec2i(round(reach * part * vec2f(cos(angle), sin(angle))))) - here;
+            let squared = dot(toPlace, toPlace);
+            let above = dot(toPlace, normal) - 0.002 * away; // depths aren't exact, so flat ground isn't quite flat
+            let near = max(1.0 - squared / (occlusion.distance * occlusion.distance), 0.0);
+            sum += near * max(above, 0.0) / sqrt(squared + 1e-9);
+        }
+        open = clamp(1.0 - occlusion.strength * sum / 12.0, 0.0, 1.0);
+    }
+    return vec4f(open);
+}
+
+@fragment
+fn smoothMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let pixel = vec2i(position.xy);
+    let here = placeAt(pixel);
+    var sum = 0.0;
+    var weights = 0.0;
+    for (var y = -2; y < 2; y++) {
+        for (var x = -2; x < 2; x++) {
+            let other = inside(pixel + vec2i(x, y));
+            let weight = max(1.0 - length(placeAt(other) - here) / (0.5 * occlusion.distance), 0.001);
+            sum += weight * textureLoad(openness, other, 0).r;
+            weights += weight;
+        }
+    }
+    return vec4f(sum / weights);
+}
+)";
+
+constexpr WGPUTextureFormat OcclusionFormat = WGPUTextureFormat_R8Unorm;
 constexpr WGPUTextureFormat HaloShapesFormat = WGPUTextureFormat_RGBA8Unorm;
 constexpr WGPUTextureFormat HaloFormat = WGPUTextureFormat_RGBA16Float; // halos fade out over many pixels
 
@@ -721,6 +830,15 @@ struct alignas(256) Settings3d {
     float skyTurn;
     alignas(16) mat4x4 lightViews[6];
 };
+// The same as Occlusion in the shader
+struct OcclusionSettings {
+    mat4x4 toPlace;
+    float distance;
+    float strength;
+    float scale;
+    float unused;
+};
+
 constexpr uint64_t SettingsSize = offsetof(Settings3d, lightViews) + sizeof(Settings3d::lightViews);
 
 WGPUStringView view(const char* text)
@@ -1024,7 +1142,7 @@ void WebGpuCanvasBackend::prepare3d()
     }
     WGPUDevice device = context.getDevice();
 
-    WGPUBindGroupLayoutEntry entries[5]{};
+    WGPUBindGroupLayoutEntry entries[6]{};
     entries[0].binding = 0;
     entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
     entries[0].buffer.type = WGPUBufferBindingType_Uniform;
@@ -1045,11 +1163,15 @@ void WebGpuCanvasBackend::prepare3d()
     entries[4].visibility = WGPUShaderStage_Fragment;
     entries[4].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
     entries[4].buffer.minBindingSize = sizeof(CanvasLight);
+    entries[5].binding = 5;
+    entries[5].visibility = WGPUShaderStage_Fragment;
+    entries[5].texture.sampleType = WGPUTextureSampleType_Float;
+    entries[5].texture.viewDimension = WGPUTextureViewDimension_2D;
     WGPUBindGroupLayoutDescriptor layoutDesc{};
-    layoutDesc.entryCount = 5;
+    layoutDesc.entryCount = 6;
     layoutDesc.entries = entries;
     settingsLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
-    layoutDesc.entryCount = 2; // the shadow map can't be read while it's drawn
+    layoutDesc.entryCount = 2; // the shadow map and openness can't be read before they are drawn
     casterLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
     WGPUSamplerDescriptor samplerDesc{};
@@ -1079,6 +1201,7 @@ void WebGpuCanvasBackend::prepare3d()
     skyLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
     WebGpuTextureView whiteView{wgpuTextureCreateView(textures.at(white).texture.get(), nullptr)};
     noSky = createSkyBindGroup(whiteView.get(), whiteView.get()); // the shader doesn't read it
+    occlusionPictures.opennessView = std::move(whiteView);        // nor this, until there is some
 
     const WGPUBindGroupLayout layouts[] = {settingsLayout.get(), textureLayout.get(), mapsLayout.get(), skyLayout.get()};
     WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
@@ -1166,8 +1289,11 @@ void WebGpuCanvasBackend::createPipelines3d()
     haloPipeline = createPipeline(buffers, shader3d.get(), layout3d.get(), "vertexMain", "haloMain", WGPUPrimitiveTopology_TriangleList, true, true, EffectBlend::over, true);
     skinnedHaloPipeline = createPipeline(skinnedBuffers, shader3d.get(), layout3d.get(), "skinnedVertexMain", "haloMain", WGPUPrimitiveTopology_TriangleList, true, true, EffectBlend::over, true);
     if (!casterPipeline) { // these don't depend on the number of samples
-        casterPipeline = createCasterPipeline(buffers, shader3d.get(), "shadowVertexMain");
-        skinnedCasterPipeline = createCasterPipeline(skinnedBuffers, shader3d.get(), "skinnedShadowVertexMain");
+        // The back of a shape blocks light too, and in the shadow map, nearer is larger
+        casterPipeline = createDepthPipeline(buffers, shader3d.get(), "shadowVertexMain", WGPUCullMode_None, WGPUCompareFunction_Greater);
+        skinnedCasterPipeline = createDepthPipeline(skinnedBuffers, shader3d.get(), "skinnedShadowVertexMain", WGPUCullMode_None, WGPUCompareFunction_Greater);
+        occluderPipeline = createDepthPipeline(buffers, shader3d.get(), "shadowVertexMain", WGPUCullMode_Back, WGPUCompareFunction_Less);
+        skinnedOccluderPipeline = createDepthPipeline(skinnedBuffers, shader3d.get(), "skinnedShadowVertexMain", WGPUCullMode_Back, WGPUCompareFunction_Less);
     }
 }
 
@@ -1209,7 +1335,8 @@ void WebGpuCanvasBackend::createShadowMap(uint32_t width, uint32_t height)
     shadowMapHeight = height;
 }
 
-WebGpuPipeline WebGpuCanvasBackend::createCasterPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction)
+WebGpuPipeline WebGpuCanvasBackend::createDepthPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction,
+                                                        WGPUCullMode hides, WGPUCompareFunction nearer)
 {
     const WGPUBindGroupLayout settings = casterLayout.get();
     WGPUPipelineLayoutDescriptor layoutDesc{};
@@ -1220,7 +1347,7 @@ WebGpuPipeline WebGpuCanvasBackend::createCasterPipeline(std::span<const WGPUVer
     WGPUDepthStencilState depthState{};
     depthState.format = DepthFormat;
     depthState.depthWriteEnabled = WGPUOptionalBool_True;
-    depthState.depthCompare = WGPUCompareFunction_Greater; // nearer is larger
+    depthState.depthCompare = nearer;
     depthState.stencilFront = {WGPUCompareFunction_Always, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep, WGPUStencilOperation_Keep};
     depthState.stencilBack = depthState.stencilFront;
 
@@ -1231,13 +1358,13 @@ WebGpuPipeline WebGpuCanvasBackend::createCasterPipeline(std::span<const WGPUVer
     descriptor.vertex.bufferCount = buffers.size();
     descriptor.vertex.buffers = buffers.data();
     descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-    descriptor.primitive.cullMode = WGPUCullMode_None; // the back of a shape blocks light too
+    descriptor.primitive.cullMode = hides;
     descriptor.depthStencil = &depthState;
     descriptor.multisample.count = 1;
     descriptor.multisample.mask = 0xFFFFFFFF;
     WebGpuPipeline pipeline{wgpuDeviceCreateRenderPipeline(context.getDevice(), &descriptor)};
     if (!pipeline) {
-        throw std::runtime_error("WebGPU: could not set up shadows");
+        throw std::runtime_error("WebGPU: could not set up depths for 3D");
     }
     return pipeline;
 }
@@ -1738,6 +1865,94 @@ void WebGpuCanvasBackend::prepareHalos(const CanvasFrame& frame)
     wgpuQueueWriteBuffer(context.getQueue(), haloStrengthBuffer.get(), 0, &strength, sizeof(strength));
 }
 
+// Returns true if there is a new picture for the 3D shader
+bool WebGpuCanvasBackend::prepareOcclusion(const CanvasOcclusion& occlusion)
+{
+    if (occlusion.distance <= 0) {
+        return false;
+    }
+    WGPUDevice device = context.getDevice();
+    if (!openPipeline) {
+        WGPUBindGroupLayoutEntry entries[3]{};
+        entries[0].binding = 0;
+        entries[0].visibility = WGPUShaderStage_Fragment;
+        entries[0].texture.sampleType = WGPUTextureSampleType_Depth;
+        entries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+        entries[1].binding = 1;
+        entries[1].visibility = WGPUShaderStage_Fragment;
+        entries[1].texture.sampleType = WGPUTextureSampleType_Float;
+        entries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+        entries[2].binding = 2;
+        entries[2].visibility = WGPUShaderStage_Fragment;
+        entries[2].buffer.type = WGPUBufferBindingType_Uniform;
+        entries[2].buffer.minBindingSize = sizeof(OcclusionSettings);
+        WGPUBindGroupLayoutDescriptor layoutDesc{};
+        layoutDesc.entryCount = 3;
+        layoutDesc.entries = entries;
+        occlusionLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
+
+        WGPUBufferDescriptor bufferDesc{};
+        bufferDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+        bufferDesc.size = sizeof(OcclusionSettings);
+        occlusionSettings.reset(wgpuDeviceCreateBuffer(device, &bufferDesc));
+
+        WebGpuShader shader = createShader(OcclusionShaderCode);
+        const CopySettings copies{.layouts = {occlusionLayout.get()}, .format = OcclusionFormat};
+        openPipeline = createCopyPipeline(shader.get(), "openMain", copies);
+        smoothPipeline = createCopyPipeline(shader.get(), "smoothMain", copies);
+    }
+    OcclusionSettings settings{};
+    mat4x4_dup(settings.toPlace, occlusion.toPlace);
+    settings.distance = occlusion.distance;
+    settings.strength = occlusion.strength;
+    settings.scale = occlusion.scale;
+    wgpuQueueWriteBuffer(context.getQueue(), occlusionSettings.get(), 0, &settings, sizeof(settings));
+
+    auto& pictures = occlusionPictures;
+    const uint32_t width = (targetWidth + 1) / 2;
+    const uint32_t height = (targetHeight + 1) / 2;
+    if (pictures.width == width && pictures.height == height) {
+        return false;
+    }
+    pictures = {};
+    pictures.width = width;
+    pictures.height = height;
+    auto create = [&](WebGpuTexture& texture, WebGpuTextureView& view, WGPUTextureFormat format) {
+        WGPUTextureDescriptor descriptor{};
+        descriptor.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        descriptor.dimension = WGPUTextureDimension_2D;
+        descriptor.size = {width, height, 1};
+        descriptor.format = format;
+        descriptor.mipLevelCount = 1;
+        descriptor.sampleCount = 1;
+        texture.reset(wgpuDeviceCreateTexture(device, &descriptor));
+        view.reset(wgpuTextureCreateView(texture.get(), nullptr));
+    };
+    create(pictures.depth, pictures.depthView, DepthFormat);
+    create(pictures.rough, pictures.roughView, OcclusionFormat);
+    create(pictures.openness, pictures.opennessView, OcclusionFormat);
+
+    WebGpuTextureView whiteView{wgpuTextureCreateView(textures.at(white).texture.get(), nullptr)};
+    auto createGroup = [&](WGPUTextureView from) {
+        WGPUBindGroupEntry entries[3]{};
+        entries[0].binding = 0;
+        entries[0].textureView = pictures.depthView.get();
+        entries[1].binding = 1;
+        entries[1].textureView = from;
+        entries[2].binding = 2;
+        entries[2].buffer = occlusionSettings.get();
+        entries[2].size = sizeof(OcclusionSettings);
+        WGPUBindGroupDescriptor descriptor{};
+        descriptor.layout = occlusionLayout.get();
+        descriptor.entryCount = 3;
+        descriptor.entries = entries;
+        return WebGpuBindGroup{wgpuDeviceCreateBindGroup(device, &descriptor)};
+    };
+    pictures.forRough = createGroup(whiteView.get()); // the shader doesn't read the white one
+    pictures.forOpenness = createGroup(pictures.roughView.get());
+    return true;
+}
+
 bool WebGpuCanvasBackend::upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes)
 {
     if (numBytes == 0) {
@@ -1791,6 +2006,8 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         createShadowMap(mapWidth, mapHeight);
     }
 
+    bool hasNewOpenness = prepareOcclusion(frame.occlusion);
+
     // The light's views come after the draws
     std::vector<Settings3d> settings(frame.draws3d.size() + (hasShadows ? shadows.numViews : 0));
     for (size_t i = frame.draws3d.size(); i < settings.size(); i++) {
@@ -1828,8 +2045,8 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
     auto lights = frame.lights.empty() ? std::span{&noLight, 1} : std::span{frame.lights};
     bool hasNewLights = upload(lightBuffer, WGPUBufferUsage_Storage, lights.data(), lights.size_bytes());
     bool hasNewSettings = upload(settingsBuffer, WGPUBufferUsage_Uniform, settings.data(), settings.size() * sizeof(Settings3d));
-    if (hasNewBones || hasNewLights || hasNewSettings || hasNewShadowMap) {
-        WGPUBindGroupEntry entries[5]{};
+    if (hasNewBones || hasNewLights || hasNewSettings || hasNewShadowMap || hasNewOpenness) {
+        WGPUBindGroupEntry entries[6]{};
         entries[0].binding = 0;
         entries[0].buffer = settingsBuffer.buffer.get();
         entries[0].size = SettingsSize;
@@ -1843,9 +2060,11 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         entries[4].binding = 4;
         entries[4].buffer = lightBuffer.buffer.get();
         entries[4].size = WGPU_WHOLE_SIZE;
+        entries[5].binding = 5;
+        entries[5].textureView = occlusionPictures.opennessView.get();
         WGPUBindGroupDescriptor descriptor{};
         descriptor.layout = settingsLayout.get();
-        descriptor.entryCount = 5;
+        descriptor.entryCount = 6;
         descriptor.entries = entries;
         settingsBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
         descriptor.layout = casterLayout.get();
@@ -1888,6 +2107,13 @@ void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& 
     wgpuRenderPassEncoderSetBindGroup(pass, 3, draw.sky == NoTexture ? noSky.get() : textures.at(draw.sky).skyBindGroup.get(), 0, nullptr);
     wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
 
+    drawCopies(pass, frame, mesh, draw);
+}
+
+// Of a CanvasDraw3d or CanvasCaster, with the pipeline that is set
+template <typename TDraw>
+void WebGpuCanvasBackend::drawCopies(WGPURenderPassEncoder pass, const CanvasFrame& frame, const Mesh* mesh, const TDraw& draw)
+{
     if (!mesh) {
         wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer3d.buffer.get(), 0, frame.vertices3d.size() * sizeof(Vertex3dUV));
         wgpuRenderPassEncoderDraw(pass, draw.vertexCount, draw.instanceCount, draw.firstVertex, draw.firstInstance);
@@ -1923,17 +2149,41 @@ void WebGpuCanvasBackend::drawShadowMap(WGPUCommandEncoder encoder, const Canvas
         }
         const Mesh* mesh = caster.mesh == NoMesh ? nullptr : &meshes.at(caster.mesh);
         wgpuRenderPassEncoderSetPipeline(pass.get(), mesh && mesh->hasBones ? skinnedCasterPipeline.get() : casterPipeline.get());
-        if (!mesh) {
-            wgpuRenderPassEncoderSetVertexBuffer(pass.get(), 0, vertexBuffer3d.buffer.get(), 0, frame.vertices3d.size() * sizeof(Vertex3dUV));
-            wgpuRenderPassEncoderDraw(pass.get(), caster.vertexCount, caster.instanceCount, caster.firstVertex, caster.firstInstance);
-        }
-        else {
-            wgpuRenderPassEncoderSetVertexBuffer(pass.get(), 0, mesh->vertices.get(), 0, WGPU_WHOLE_SIZE);
-            wgpuRenderPassEncoderSetIndexBuffer(pass.get(), mesh->indices.get(), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
-            wgpuRenderPassEncoderDrawIndexed(pass.get(), mesh->indexCount, caster.instanceCount, 0, 0, caster.firstInstance);
-        }
+        drawCopies(pass.get(), frame, mesh, caster);
     }
     wgpuRenderPassEncoderEnd(pass.get());
+}
+
+void WebGpuCanvasBackend::makeOcclusion(WGPUCommandEncoder encoder, const CanvasFrame& frame)
+{
+    auto& pictures = occlusionPictures;
+    WGPURenderPassDepthStencilAttachment depthAttachment{};
+    depthAttachment.view = pictures.depthView.get();
+    depthAttachment.depthLoadOp = WGPULoadOp_Clear;
+    depthAttachment.depthStoreOp = WGPUStoreOp_Store;
+    depthAttachment.depthClearValue = 1.0f; // far
+    WGPURenderPassDescriptor descriptor{};
+    descriptor.depthStencilAttachment = &depthAttachment;
+    WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder, &descriptor)};
+    wgpuRenderPassEncoderSetVertexBuffer(pass.get(), 1, instanceBuffer.buffer.get(), 0, frame.instances.size() * sizeof(CanvasInstance));
+    for (size_t i = 0; i < frame.draws3d.size(); i++) {
+        auto& draw = frame.draws3d[i];
+        if (!draw.hasOcclusion) {
+            continue;
+        }
+        auto settingsOffset = static_cast<uint32_t>(i * sizeof(Settings3d));
+        auto clip = toPixels(draw.clip, frame, pictures.width, pictures.height);
+        const Mesh* mesh = draw.mesh == NoMesh ? nullptr : &meshes.at(draw.mesh);
+        wgpuRenderPassEncoderSetPipeline(pass.get(), mesh && mesh->hasBones ? skinnedOccluderPipeline.get() : occluderPipeline.get());
+        wgpuRenderPassEncoderSetBindGroup(pass.get(), 0, casterBindGroup.get(), 1, &settingsOffset);
+        wgpuRenderPassEncoderSetScissorRect(pass.get(), clip.x, clip.y, clip.width, clip.height);
+        drawCopies(pass.get(), frame, mesh, draw);
+    }
+    wgpuRenderPassEncoderEnd(pass.get());
+    pass.reset();
+
+    fillTexture(encoder, pictures.roughView.get(), openPipeline.get(), pictures.forRough.get());
+    fillTexture(encoder, pictures.opennessView.get(), smoothPipeline.get(), pictures.forOpenness.get());
 }
 
 // Only 3D uses them, so a program that keeps changing an image in 2D doesn't wait for this
@@ -2114,6 +2364,9 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
         makeBlurredSkies(encoder.get(), frame);
         if (frame.shadows.distance > 0) {
             drawShadowMap(encoder.get(), frame);
+        }
+        if (frame.occlusion.distance > 0) {
+            makeOcclusion(encoder.get(), frame);
         }
     }
 

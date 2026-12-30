@@ -764,6 +764,7 @@ TEST_F(SettingsPanelTest, ShowsWhatWorksInTheProgram)
         bool smoothChanged = false;
         bool shadowsChanged = false;
         bool glowChanged = false;
+        bool cornersChanged = false;
         for (int y = 20; y < lastY; y += 8) {
             for (int x = 40; x < windowWidth - 15; x += 25) {
                 click(panel, {double(x), double(y)});
@@ -771,16 +772,17 @@ TEST_F(SettingsPanelTest, ShowsWhatWorksInTheProgram)
                 smoothChanged |= !window.settings().smoothEdges;
                 shadowsChanged |= window.settings().shadows != ShadowQuality::High;
                 glowChanged |= !window.settings().glow;
+                cornersChanged |= !window.settings().ambientOcclusion;
             }
         }
         fs::remove(file);
-        return std::tuple{smoothChanged, shadowsChanged, glowChanged};
+        return std::tuple{smoothChanged, shadowsChanged, glowChanged, cornersChanged};
     };
     TestGraphics3d g3d(window, *canvas);
-    EXPECT_EQ(clickEverywhere(*g, 155), (std::tuple{false, false, false}));
+    EXPECT_EQ(clickEverywhere(*g, 155), (std::tuple{false, false, false, false}));
     window.hasQuality = true;
-    EXPECT_EQ(clickEverywhere(*g, 222), (std::tuple{true, false, false}));
-    EXPECT_EQ(clickEverywhere(g3d, 290), (std::tuple{true, true, true}));
+    EXPECT_EQ(clickEverywhere(*g, 222), (std::tuple{true, false, false, false}));
+    EXPECT_EQ(clickEverywhere(g3d, 312), (std::tuple{true, true, true, true}));
 }
 
 TEST_F(WidgetsTest, UiSizeSettingChangesEveryPanel)

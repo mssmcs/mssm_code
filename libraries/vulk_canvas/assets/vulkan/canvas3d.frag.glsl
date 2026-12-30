@@ -21,6 +21,7 @@ layout(set = 1, binding = 0) uniform Settings {
 } settings;
 
 layout(set = 1, binding = 2) uniform sampler2DShadow shadowMap;
+layout(set = 1, binding = 4) uniform sampler2D openness; // see CanvasOcclusion
 
 // The ones in CanvasMaps
 layout(set = 2, binding = 0) uniform sampler2D bumps;
@@ -247,6 +248,11 @@ vec3 withBumps(vec3 normal, vec3 position, vec2 uv) {
     return direction((bump.x * right - bump.y * down) / size + bump.z * normal);
 }
 
+// How much light gets to this pixel. The picture is half as large as the target.
+float howOpen() {
+    return textureLod(openness, 0.5 * gl_FragCoord.xy / vec2(textureSize(openness, 0)), 0.0).r;
+}
+
 void main() {
     vec4 color = fragColor * texture(image, fragUv);
     vec3 flatNormal = direction(worldNormal);
@@ -310,5 +316,13 @@ void main() {
             ambient += amount * surroundings(toward, surface.roughness);
         }
     }
-    outColor = vec4(settings.lightColor * (ambient + direct) + skyLight + otherLights(surface), color.a);
+    vec3 lights = otherLights(surface);
+    if ((settings.flags & 64) != 0) {
+        float open = howOpen();
+        ambient *= open;
+        skyLight *= open;
+        direct *= mix(1.0, open, 0.35);
+        lights *= mix(1.0, open, 0.35);
+    }
+    outColor = vec4(settings.lightColor * (ambient + direct) + skyLight + lights, color.a);
 }

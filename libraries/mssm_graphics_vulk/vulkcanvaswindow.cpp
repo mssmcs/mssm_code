@@ -47,6 +47,7 @@ bool VulkCanvasWindow::beginDrawing(bool /*wasResized*/)
     canvas->setShadowMapSize(static_cast<int>(settings().shadows));
     canvas->setSmoothEdges(settings().smoothEdges);
     canvas->setGlowAllowed(settings().glow);
+    canvas->setOcclusionAllowed(settings().ambientOcclusion);
     canvas->beginFrame(width(), height());
 
     auto size = getExtent(); // in pixels, which can be more than width() and height()

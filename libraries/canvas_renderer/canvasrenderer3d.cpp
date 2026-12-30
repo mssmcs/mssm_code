@@ -133,6 +133,8 @@ double zeroOrMore(double value)
 }
 
 constexpr double MaxGlow = 100; // more doesn't look different
+constexpr double MaxOcclusion = 100;
+constexpr double MaxOcclusionDistance = 1e9; // its square still fits in a float
 
 bool isSame(const Vec3d& a, const Vec3d& b)
 {
@@ -373,6 +375,65 @@ void CanvasRenderer::sortCastersByView()
     shadows.casters.swap(sortedCasters);
 }
 
+// ------------------------------------------------------- ambient occlusion
+
+void CanvasRenderer::setAmbientOcclusion(double distance, double amount)
+{
+    occlusionDistance = std::min(zeroOrMore(distance), MaxOcclusionDistance);
+    occlusionAmount = std::min(zeroOrMore(amount), MaxOcclusion);
+    sharedSettingsChanged3d();
+}
+
+void CanvasRenderer::setOcclusionAllowed(bool allowed)
+{
+    if (allowed != isOcclusionAllowed) {
+        isOcclusionAllowed = allowed;
+        sharedSettingsChanged3d();
+    }
+}
+
+bool CanvasRenderer::updateOcclusion()
+{
+    if (occlusionChanged) {
+        occlusionChanged = false;
+        if (!isOcclusionAllowed || occlusionDistance <= 0 || occlusionAmount <= 0) {
+            hasOcclusion = false;
+        }
+        else if (frame.occlusion.distance > 0) {
+            updateViewProjection();
+            hasOcclusion = std::memcmp(viewProjection, occlusionView, sizeof(mat4x4)) == 0;
+        }
+        else {
+            hasOcclusion = startOcclusion();
+        }
+    }
+    return hasOcclusion;
+}
+
+bool CanvasRenderer::startOcclusion()
+{
+    updateViewProjection();
+
+    // The numbers are more precise if they are from the camera, and not from the middle of the world
+    mat4x4 fromCamera;
+    mat4x4_dup(fromCamera, viewProjection);
+    auto eye = Vec3f{camera.camera};
+    mat4x4_translate_in_place(fromCamera, eye.x, eye.y, eye.z);
+    auto& occlusion = frame.occlusion;
+    mat4x4_invert(occlusion.toPlace, fromCamera);
+    for (auto& column : occlusion.toPlace) {
+        if (!std::isfinite(column[0] + column[1] + column[2] + column[3])) {
+            return false; // such as when the camera is at its target
+        }
+    }
+    constexpr double Strength = 2.5; // chosen by how it looks
+    occlusion.distance = static_cast<float>(occlusionDistance);
+    occlusion.strength = static_cast<float>(Strength * occlusionAmount);
+    occlusion.scale = static_cast<float>(0.5 / std::tan(camera.fov / 2) * viewport.height / frame.height);
+    mat4x4_dup(occlusionView, viewProjection);
+    return true;
+}
+
 // --------------------------------------------------------------------- sky
 
 void CanvasRenderer::setSky(const Image& panorama, double turnLeft)
@@ -528,6 +589,7 @@ void CanvasRenderer::sharedSettingsChanged3d()
 {
     settingsChanged3d = true;
     shadowsChanged = true;
+    occlusionChanged = true;
     firstWithSettings3d = frame.draws3d.size();
 }
 
@@ -536,11 +598,12 @@ void CanvasRenderer::addVertices3d(std::span<const Vertex3dUV> vertices, bool is
     showSky();
     bool isOpaque = std::ranges::none_of(vertices, [](auto& vertex) { return vertex.color.w < 1; });
     bool castsShadow = isOpaque && !isLines && updateShadows();
+    bool isOccluded = isOpaque && !isLines && updateOcclusion();
 
     // Join the last draw if it can be the same one, which is much faster for many small shapes
     CanvasDraw3d* draw = frame.draws3d.empty() ? nullptr : &frame.draws3d.back();
     bool canJoin = draw && !settingsChanged3d && draw->mesh == NoMesh && draw->isLines == isLines
-                   && draw->draws2dBefore == frame.draws.size() && drawsCast.back() == castsShadow;
+                   && draw->draws2dBefore == frame.draws.size() && drawsCast.back() == castsShadow && draw->hasOcclusion == isOccluded;
     if (!canJoin) {
         draw = startDraw3d(castsShadow);
         if (!draw) {
@@ -550,6 +613,7 @@ void CanvasRenderer::addVertices3d(std::span<const Vertex3dUV> vertices, bool is
         mat4x4_dup(instance.model, modelMatrix);
         addInstance(frame.draws3d.size() - 1, instance);
         draw->isLines = isLines;
+        draw->hasOcclusion = isOccluded;
         draw->firstVertex = static_cast<uint32_t>(frame.vertices3d.size());
         settingsChanged3d = false;
     }
@@ -675,10 +739,11 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         }
         return;
     }
+    bool isOccluded = isOpaque && !look.glows && updateOcclusion();
 
     // Every copy can join the last draw. An opaque one can also join an earlier draw, unless
     // it would have to pass a see-through shape.
-    auto& lastDrawOf = lastDraws[castsShadow ? 1 : 0];
+    auto& lastDrawOf = lastDraws[castsShadow || isOccluded ? 1 : 0];
     auto last = lastDrawOf.find(canvasMesh->id());
     size_t index = last == lastDrawOf.end() ? frame.draws3d.size() : last->second;
     bool canJoin = index < frame.draws3d.size() && index >= firstWithSettings3d
@@ -690,6 +755,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
             return;
         }
         draw->mesh = canvasMesh->id();
+        draw->hasOcclusion = isOccluded;
         if (auto* texture = canvasMesh->getTexture()) {
             draw->texture = texture->textureIndex();
         }

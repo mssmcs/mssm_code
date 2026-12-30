@@ -177,6 +177,30 @@ inline uint32_t numHaloSizes(uint32_t height)
 // What the added up copies are multiplied by. 6 of them are normal, in a window that is 800 high.
 inline float haloStrength(float glow, uint32_t numSizes) { return glow * 6.0f / static_cast<float>(numSizes); }
 
+// Ambient occlusion: how a back end makes the places darker that less light gets into, if the distance
+// isn't 0. Before the frame, it makes these pictures. They are half as wide and high as the target
+// (rounded up), which is much faster and hard to see.
+//
+// 1. The depth of each draw with hasOcclusion, with its own viewProjection and clip rectangle. Only
+//    the front of its triangles counts, like in the frame.
+// 2. How open each pixel is, from 0 to 1. The shader looks at 12 places around it, up to the
+//    distance away, and adds up how far they are above the surface there. Which places these are
+//    changes from pixel to pixel, in a pattern of 4 x 4.
+// 3. The average of 4 x 4 pixels of that, which hides the pattern. It leaves out pixels that are
+//    much nearer or farther away, so the edges of shapes stay sharp.
+//
+// A shape with hasOcclusion then gets that much of the light from everywhere (the ambient light, the
+// sky's, and what is reflected), and loses a third as much of the light that comes from lights.
+struct CanvasOcclusion {
+    float distance{0}; // how far from a corner the dark reaches, in the world's units
+    float strength{0}; // what the sum of the places' average is multiplied by, to get how dark it is
+    float scale{0};    // how large 1 unit is at a distance of 1 from the camera, where the canvas is 1 high
+
+    // From the screen and its depth, like the result of CanvasDraw3d::viewProjection, to where that
+    // is from the camera. The directions are those of the world. It's stored by column.
+    mat4x4 toPlace;
+};
+
 // Copies of one mesh, or a run of triangles or lines in 3D. The front of a triangle is the side that
 // shows its corners counterclockwise, and only the front is drawn.
 struct CanvasDraw3d {
@@ -192,6 +216,7 @@ struct CanvasDraw3d {
     CanvasRect clip;               // always inside the canvas, and never empty
     bool       hasShadows{false};  // whether CanvasFrame::shadows fall on it
     bool       hasHalo{false};     // whether any of its copies has one
+    bool       hasOcclusion{false}; // whether it gets darker where less light gets in. See CanvasOcclusion.
 
     // The picture of everything around the scene. See Canvas3d::setSky.
     TextureId  sky{NoTexture};
@@ -199,8 +224,9 @@ struct CanvasDraw3d {
     float      skyLight{0};  // times the average color of what a surface faces is the light it gets
     bool       isSky{false}; // only shows the sky in the direction from the camera to each point
 
-    // For the shaders: CanvasMaps::bits, plus 8 if there is a sky, plus 16 for isSky
-    int32_t flags() const { return maps.bits() + (sky != NoTexture ? 8 : 0) + (isSky ? 16 : 0); }
+    // For the shaders: CanvasMaps::bits, plus 8 if there is a sky, plus 16 for isSky, plus 64 for
+    // hasOcclusion. The back ends add 32 for shadows with six views.
+    int32_t flags() const { return maps.bits() + (sky != NoTexture ? 8 : 0) + (isSky ? 16 : 0) + (hasOcclusion ? 64 : 0); }
 
     uint32_t   firstInstance{0}; // index into CanvasFrame::instances
     uint32_t   instanceCount{0}; // at least 1, even without a mesh. Draw them in order.
@@ -290,6 +316,7 @@ struct CanvasFrame {
     std::vector<CanvasDraw3d> draws3d; // in order. Depth decides what is in front, not order.
     std::vector<CanvasLight>  lights;  // these shine on all of draws3d, except for lines
     CanvasShadows shadows;
+    CanvasOcclusion occlusion;
 
     // How strong the strongest halo is: 1 is normal. If it's 0, no shape has one. See numHaloSizes.
     float glow{0};

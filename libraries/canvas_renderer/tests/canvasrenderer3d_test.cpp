@@ -282,6 +282,113 @@ TEST_F(CanvasRenderer3dTest, TheStrongestHaloSetsTheGlow)
     }
 }
 
+TEST_F(CanvasRenderer3dTest, AmbientOcclusionIsForSolidShapes)
+{
+    mat4x4 model;
+    mat4x4_identity(model);
+    StaticMesh mesh{loader, triangle()};
+    // Which draws have it, in order
+    auto drawFrame = [&] {
+        canvas->beginFrame(200, 100);
+        canvas->drawMesh(mesh, model);
+        canvas->drawMesh(mesh, model, {.glows = true});
+        canvas->drawMesh(mesh, model); // joins the first one
+        canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, WHITE);
+        canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, Color(255, 255, 255, 100));
+        canvas->line3d({0, 0, 0}, {5, 5, 0}, WHITE);
+        std::vector<bool> result;
+        for (auto& draw : finish()) {
+            result.push_back(draw.hasOcclusion);
+            EXPECT_EQ((draw.flags() & 64) != 0, draw.hasOcclusion);
+        }
+        return result;
+    };
+    const std::vector<bool> none{false, false, false}; // all of the meshes, all of the triangles, and the line
+    EXPECT_EQ(drawFrame(), none);
+    EXPECT_EQ(backend.frame.occlusion.distance, 0);
+
+    canvas->setAmbientOcclusion(3, 2); // stays for the next frames
+    for (int i = 0; i < 2; i++) {
+        EXPECT_EQ(drawFrame(), (std::vector<bool>{true, false, true, false, false}));
+        EXPECT_EQ(backend.frame.draws3d[0].instanceCount, 2u);
+        EXPECT_EQ(backend.frame.occlusion.distance, 3);
+        EXPECT_EQ(backend.frame.occlusion.strength, 5);
+    }
+    canvas->setOcclusionAllowed(false);
+    EXPECT_EQ(drawFrame(), none);
+    EXPECT_EQ(backend.frame.occlusion.distance, 0);
+    canvas->setOcclusionAllowed(true);
+    EXPECT_EQ(drawFrame().size(), 5u);
+    for (auto [distance, amount] : {std::pair{0.0, 1.0}, {-1.0, 1.0}, {3.0, 0.0}, {3.0, -1.0}}) {
+        canvas->setAmbientOcclusion(distance, amount);
+        EXPECT_EQ(drawFrame(), none) << distance << " " << amount;
+        EXPECT_EQ(backend.frame.occlusion.distance, 0);
+    }
+    for (double strange : {double{NAN}, double{INFINITY}, 1e300}) {
+        canvas->setAmbientOcclusion(strange, strange);
+        EXPECT_EQ(drawFrame().size(), 5u);
+        const auto& occlusion = backend.frame.occlusion;
+        EXPECT_TRUE(std::isfinite(occlusion.distance * occlusion.distance)) << strange;
+        EXPECT_TRUE(std::isfinite(occlusion.strength)) << strange;
+    }
+}
+
+TEST_F(CanvasRenderer3dTest, AmbientOcclusionIsForTheFirstCamera)
+{
+    auto drawTriangle = [&] { canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, WHITE); };
+    canvas->setAmbientOcclusion(3);
+    drawTriangle();
+    canvas->setCameraParams({0, 5, 10}, {0, 0, 0}, {0, 1, 0}, 1, 100);
+    drawTriangle();
+    canvas->setCameraParams({0, 0, 10}, {0, 0, 0}, {0, 1, 0}, 1, 100);
+    canvas->setLightParams({1, 2, 3}, WHITE); // this doesn't matter
+    drawTriangle();
+    canvas->setViewport(0, 0, 100, 100);
+    drawTriangle();
+    canvas->resetViewport();
+    canvas->setAmbientOcclusion(0);
+    drawTriangle();
+    std::vector<bool> result;
+    for (auto& draw : finish()) {
+        result.push_back(draw.hasOcclusion);
+    }
+    EXPECT_EQ(result, (std::vector<bool>{true, false, true, false, false}));
+}
+
+TEST_F(CanvasRenderer3dTest, AmbientOcclusionKnowsWhereThingsAreFromTheCamera)
+{
+    canvas->setAmbientOcclusion(3);
+    canvas->setCameraParams({100, 20, 30}, {90, 25, 0}, {0, 1, 0}, 1, 100);
+    for (bool isSqueezed : {false, true}) {
+        canvas->beginFrame(200, 100);
+        if (isSqueezed) {
+            canvas->setViewport(100, 20, 50, 40);
+        }
+        canvas->polygon3d({{90, 25, 0}, {95, 25, 0}, {90, 30, 0}}, TRANSPARENT, WHITE);
+        auto& draw = finish().at(0);
+        const vec4 place = {92, 27, 1, 1};
+        vec4 screen, back;
+        mat4x4_mul_vec4(screen, draw.viewProjection, place);
+        mat4x4_mul_vec4(back, backend.frame.occlusion.toPlace, screen);
+        EXPECT_NEAR(back[0] / back[3], 92 - 100, 0.01);
+        EXPECT_NEAR(back[1] / back[3], 27 - 20, 0.01);
+        EXPECT_NEAR(back[2] / back[3], 1 - 30, 0.01);
+        // The camera sees 90 degrees from the bottom to the top, so 2 units at a distance of 1
+        EXPECT_NEAR(backend.frame.occlusion.scale, isSqueezed ? 0.5 * 0.4 : 0.5, 1e-6);
+    }
+}
+
+TEST_F(CanvasRenderer3dTest, CameraWithoutADirectionHasNoAmbientOcclusion)
+{
+    canvas->setAmbientOcclusion(3);
+    canvas->setCameraParams({0, 0, 0}, {0, 0, 0}, {0, 1, 0}, 1, 100);
+    canvas->polygon3d({{0, 0, 0}, {5, 0, 0}, {0, 5, 0}}, TRANSPARENT, WHITE);
+    for (auto& draw : finish()) {
+        EXPECT_FALSE(draw.hasOcclusion);
+    }
+    EXPECT_EQ(backend.frame.occlusion.distance, 0);
+}
+
 TEST_F(CanvasRenderer3dTest, GlowIsAlwaysANumber)
 {
     mat4x4 model;
