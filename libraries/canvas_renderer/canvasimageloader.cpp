@@ -1,6 +1,8 @@
 #include "canvasimageloader.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -39,7 +41,7 @@ private:
 
 public:
     // Without contents, until fillRows is called for all of it
-    CanvasImage(CanvasBackend& backend, int width, int height, bool isOpaque, bool cachePixels, TextureFilter filter)
+    CanvasImage(CanvasBackend& backend, int width, int height, bool isOpaque, bool cachePixels, TextureFilter filter, TextureFormat format = TextureFormat::RGBA)
         : weakBackend{backend.weak()}, opaque{isOpaque}
     {
         if (width <= 0 || height <= 0) {
@@ -47,7 +49,7 @@ public:
         }
         w = width;
         h = height;
-        texture = backend.createTexture(width, height, TextureFormat::RGBA, filter);
+        texture = backend.createTexture(width, height, format, filter);
         if (cachePixels) {
             cached.resize(static_cast<size_t>(width) * height);
             pixels = cached.data();
@@ -81,12 +83,45 @@ public:
             std::copy_n(newPixels, static_cast<size_t>(w) * numRows, pixels + static_cast<size_t>(w) * firstRow);
         }
     }
+
+    void fillBrightRows(int copy, int firstRow, int numRows, const BrightPixel* newPixels) override
+    {
+        if (auto backend = weakBackend.lock()) {
+            const int width = std::max(w >> copy, 1);
+            const CanvasRect rows{0, firstRow, width, numRows};
+            const int bytesPerRow = width * static_cast<int>(sizeof(BrightPixel));
+            if (copy == 0) {
+                backend->updateTexture(texture, rows, newPixels, bytesPerRow);
+            }
+            else {
+                backend->updateSmallerCopy(texture, copy, rows, newPixels, bytesPerRow);
+            }
+        }
+    }
 };
+
+TextureFilter filterOf(ImageStyle style)
+{
+    return style == ImageStyle::pixelArt ? TextureFilter::Sharp : TextureFilter::Smooth;
+}
+
+// The program can only read and change pixels that are a Color
+PictureData readFile(const std::string& filename, bool cachePixels)
+{
+    return cachePixels ? readPictureFile(filename) : readBrightPictureFile(filename);
+}
+
+// Still without contents. A PictureSender gives it the picture's.
+std::shared_ptr<ImageInternal> createImgFor(CanvasBackend& backend, const PictureData& picture, bool cachePixels, ImageStyle style)
+{
+    return std::make_shared<CanvasImage>(backend, picture.width, picture.height, picture.isOpaque, cachePixels, filterOf(style),
+                                         picture.brightCopies.empty() ? TextureFormat::RGBA : TextureFormat::Bright);
+}
 
 class LoadingImage : public LoadingJobOf<Image>
 {
 private:
-    CanvasImageLoader&           loader;
+    CanvasBackend&               backend;
     Image                        image;
     std::string                  filename;
     bool                         cachePixels;
@@ -94,12 +129,12 @@ private:
     PictureData                  picture;
     std::optional<PictureSender> sender;
 
-    void read() override { picture = readPictureFile(filename); }
+    void read() override { picture = readFile(filename, cachePixels); }
 
     bool send(int64_t& bytesLeft) override
     {
         if (!sender) {
-            image.img = loader.createEmptyImg(picture.width, picture.height, picture.isOpaque, cachePixels, style);
+            image.img = createImgFor(backend, picture, cachePixels, style);
             sender.emplace(std::move(picture), image.img);
         }
         if (!sender->send(bytesLeft)) {
@@ -110,8 +145,8 @@ private:
     }
 
 public:
-    LoadingImage(CanvasImageLoader& loader, const Image& image, std::string filename, bool cachePixels, ImageStyle style)
-        : loader{loader}, image{image}, filename{std::move(filename)}, cachePixels{cachePixels}, style{style}
+    LoadingImage(CanvasBackend& backend, const Image& image, std::string filename, bool cachePixels, ImageStyle style)
+        : backend{backend}, image{image}, filename{std::move(filename)}, cachePixels{cachePixels}, style{style}
     {
     }
 };
@@ -120,21 +155,21 @@ public:
 
 std::shared_ptr<ImageInternal> CanvasImageLoader::loadImg(std::string filename, bool cachePixels, ImageStyle style)
 {
-    PictureData picture = readPictureFile(filename);
-    auto        image = createEmptyImg(picture.width, picture.height, picture.isOpaque, cachePixels, style);
-    image->fillRows(0, picture.height, picture.pixels.get());
+    PictureData picture = readFile(filename, cachePixels);
+    auto        image = createImgFor(backend, picture, cachePixels, style);
+    int64_t     bytesLeft = std::numeric_limits<int64_t>::max();
+    PictureSender{std::move(picture), image}.send(bytesLeft);
     return image;
 }
 
 std::shared_ptr<ImageInternal> CanvasImageLoader::createEmptyImg(int width, int height, bool isOpaque, bool cachePixels, ImageStyle style)
 {
-    return std::make_shared<CanvasImage>(backend, width, height, isOpaque, cachePixels,
-                                         style == ImageStyle::pixelArt ? TextureFilter::Sharp : TextureFilter::Smooth);
+    return std::make_shared<CanvasImage>(backend, width, height, isOpaque, cachePixels, filterOf(style));
 }
 
 Loading<Image> CanvasImageLoader::startLoadingImg(const Image& image, std::string filename, bool cachePixels, ImageStyle style)
 {
-    return {std::make_shared<LoadingImage>(*this, image, std::move(filename), cachePixels, style), loader};
+    return {std::make_shared<LoadingImage>(backend, image, std::move(filename), cachePixels, style), loader};
 }
 
 std::shared_ptr<ImageInternal> CanvasImageLoader::createImg(int width, int height, Color c, bool cachePixels)
@@ -151,8 +186,7 @@ std::shared_ptr<ImageInternal> CanvasImageLoader::initImg(int width, int height,
 
 std::shared_ptr<ImageInternal> CanvasImageLoader::copyImg(int width, int height, const Color* pixels, bool cachePixels, ImageStyle style)
 {
-    return std::make_shared<CanvasImage>(backend, width, height, pixels, cachePixels,
-                                         style == ImageStyle::pixelArt ? TextureFilter::Sharp : TextureFilter::Smooth);
+    return std::make_shared<CanvasImage>(backend, width, height, pixels, cachePixels, filterOf(style));
 }
 
 void CanvasImageLoader::saveImg(std::shared_ptr<ImageInternal> img, std::string filename)

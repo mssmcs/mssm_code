@@ -107,6 +107,10 @@ public:
     // a roughness or metal reflect it. The picture is twice as wide as it is high, like a map of the
     // world. Its middle is in the direction of -z, and turnLeft turns it to the left, in radians.
     //
+    // A sky from a .hdr file can be brighter than white, so metal gets bright reflections of the sun.
+    // setExposure shows the colors in its bright parts. If the image was loaded with cachePixels, it's
+    // cut off at white.
+    //
     // It stays until clearSky or another setSky. The sky is as bright as the picture, and gives light
     // from everywhere. It belongs to the first camera that draws in each part of the window.
     virtual void setSky(const Image& panorama, double turnLeft = 0) = 0;

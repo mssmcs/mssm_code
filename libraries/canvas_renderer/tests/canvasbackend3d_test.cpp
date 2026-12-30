@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <gtest/gtest.h>
 #include <map>
@@ -14,6 +15,7 @@
 #include "canvasbackendtest.h"
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
+#include "stb_image_write.h"
 
 using namespace mssm;
 
@@ -1731,6 +1733,68 @@ TEST_F(CanvasBackendSkyTest, ExposureChangesItLikeItsReflection)
 
     canvas->setExposure(0.5);
     EXPECT_NEAR(reflectedAt(50, 30, 0).r, 102 * (1 - 0.55 * 0.08), 2);
+}
+
+TEST_F(CanvasBackendSkyTest, HdrFileKeepsWhatIsBrighterThanWhite)
+{
+    // Blue, with a white sun that is 8 times as bright, 0.2 to the right of the middle
+    auto file = std::filesystem::temp_directory_path() / ("bright_sky_" + std::to_string(std::random_device{}()) + ".hdr");
+    std::vector<float> values;
+    int numSunny = 0;
+    for (int y = 0; y < 256; y++) {
+        for (int x = 0; x < 512; x++) {
+            bool isSun = std::hypot(x + 0.5 - 256 - 0.2 * 512 / (2 * M_PI), y + 0.5 - 128) < 24;
+            numSunny += isSun;
+            float sun = std::pow(8.0f, 2.2f);
+            float blue = std::pow(0.4f, 2.2f);
+            values.insert(values.end(), {isSun ? sun : 0, isSun ? sun : 0, isSun ? sun : blue});
+        }
+    }
+    ASSERT_TRUE(stbi_write_hdr(file.string().c_str(), 512, 256, 3, values.data()));
+    Image bright{*images, file.string()};
+    Image colors{*images, file.string(), true}; // the same, cut off at white
+    std::filesystem::remove(file);
+
+    auto draw = [&](const Image& image, double exposure) {
+        canvas->beginFrame(100, 60);
+        canvas->setSky(image);
+        canvas->setExposure(exposure);
+        finish();
+    };
+    draw(bright, 0);
+    const int sunX = 52; // 50 + 10 * tan(0.2)
+    EXPECT_EQ(at(sunX, 30), WHITE);
+    EXPECT_NEAR(at(20, 30).b, 102, 1);
+    EXPECT_EQ(at(20, 30).r, 0);
+
+    draw(colors, 0.1);
+    EXPECT_NEAR(at(sunX, 30).r, 25.5, 1);
+    draw(bright, 0.1); // 8 * 0.1 is a little over where the soft limit starts
+    EXPECT_NEAR(at(sunX, 30).r, 255 * 0.794, 3);
+
+    // A blurry reflection of it too
+    canvas->setSky(bright, M_PI); // behind the camera
+    EXPECT_GT(reflectedAt(47, 30, 0.25).r, 100);
+    canvas->setSky(colors, M_PI);
+    EXPECT_LT(reflectedAt(47, 30, 0.25).r, 26);
+
+    // The blurriest copy is the average of about half of the sky, so the sun gives a surface that
+    // faces it a lot more light
+    auto lightOn = [&](const Image& image) {
+        canvas->beginFrame(100, 60);
+        canvas->setSky(image, M_PI); // behind the camera
+        canvas->setExposure(0);
+        canvas->setLightParams({0, 0, 1000}, BLACK);
+        StaticMesh mesh{*loader, square(-50, -30, 100, 0, WHITE)};
+        canvas->drawMesh(mesh, model);
+        finish();
+        return at(50, 30).r;
+    };
+    // Facing the sun, the average has the sun's part of the sphere (2 pi / 512 squared for each pixel)
+    // divided by pi, times 8 and the sky's 0.4
+    double expected = 255 * 0.4 * 8 * numSunny * std::pow(2 * M_PI / 512, 2) / M_PI;
+    EXPECT_NEAR(lightOn(bright), expected, 0.2 * expected); // the roughest reflection is only about the same as a dull surface
+    EXPECT_NEAR(lightOn(colors), expected / 8, 2);
 }
 
 TEST_F(CanvasBackendSkyTest, TurnsToTheLeftAndHasNoSeam)

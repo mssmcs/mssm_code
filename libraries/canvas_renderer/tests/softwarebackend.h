@@ -20,6 +20,8 @@ public:
         int bytesPerPixel;
         std::vector<unsigned char> pixels;
         mssm::TextureFilter filter; // only remembered. This draws every texture sharp.
+        mssm::TextureFormat format;
+        std::vector<std::vector<unsigned char>> smallerCopies; // only of bright ones
     };
 
     struct Mesh {
@@ -43,8 +45,8 @@ public:
 
     mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format, mssm::TextureFilter filter) override
     {
-        int bytesPerPixel = format == mssm::TextureFormat::RGBA ? 4 : 1;
-        textures[nextId] = {width, height, bytesPerPixel, std::vector<unsigned char>(width * height * bytesPerPixel), filter};
+        int bytesPerPixel = format == mssm::TextureFormat::Alpha ? 1 : 4;
+        textures[nextId] = {width, height, bytesPerPixel, std::vector<unsigned char>(width * height * bytesPerPixel), filter, format, {}};
         return nextId++;
     }
 
@@ -55,6 +57,14 @@ public:
             std::copy_n(static_cast<const unsigned char*>(data) + row * bytesPerRow, rect.width * texture.bytesPerPixel,
                         texture.pixels.begin() + ((rect.y + row) * texture.width + rect.x) * texture.bytesPerPixel);
         }
+    }
+
+    void updateSmallerCopy(mssm::TextureId id, int copy, const mssm::CanvasRect& rect, const void* data, int bytesPerRow) override
+    {
+        auto& copies = textures.at(id).smallerCopies;
+        copies.resize(std::max<size_t>(copies.size(), copy));
+        auto* bytes = static_cast<const unsigned char*>(data);
+        copies[copy - 1].insert(copies[copy - 1].end(), bytes, bytes + rect.height * bytesPerRow); // the tests send them from the top
     }
 
     void destroyTexture(mssm::TextureId id) override { textures.erase(id); }

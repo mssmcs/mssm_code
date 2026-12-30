@@ -159,6 +159,7 @@ public:
     // Implement CanvasBackend
     mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format, mssm::TextureFilter filter) override;
     void updateTexture(mssm::TextureId texture, const mssm::CanvasRect& rect, const void* pixels, int bytesPerRow) override;
+    void updateSmallerCopy(mssm::TextureId texture, int copy, const mssm::CanvasRect& rect, const void* pixels, int bytesPerRow) override;
     void destroyTexture(mssm::TextureId texture) override;
     mssm::MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
     mssm::MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) override;
