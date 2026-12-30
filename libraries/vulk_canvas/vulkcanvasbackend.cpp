@@ -43,7 +43,6 @@ struct alignas(256) Settings3d {
     alignas(16) float cameraPosition[3];
     float shadowDistance;
     alignas(16) float lightPosition[3];
-    float shadowPixelSize;
     alignas(16) float lightColor[3];
     float shadowViewSize;
     float skyLight;
@@ -1750,7 +1749,7 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
         s.numLights = static_cast<int32_t>(frame.lights.size());
-        s.flags = draw.flags() + (draw.hasShadows && shadows.numViews > 1 ? 32 : 0);
+        s.flags = draw.flags() + (draw.hasShadows && shadows.numViews == 6 ? 32 : 0);
         s.skyLight = draw.skyLight;
         s.skyTurn = draw.skyTurn;
         s.exposure = draw.exposure;
@@ -1758,7 +1757,6 @@ void VulkCanvasBackend::upload3d(Flight& flight, const CanvasFrame& frame)
         if (draw.hasShadows) {
             std::memcpy(s.lightViews, shadows.lightViews, shadows.numViews * sizeof(mat4x4));
             s.shadowViewSize = static_cast<float>(shadows.viewSize());
-            s.shadowPixelSize = shadows.pixelSize;
             s.shadowDistance = shadows.distance;
         }
         std::memcpy(&settings[i], &s, SettingsSize); // the rest of it is empty

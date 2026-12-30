@@ -265,8 +265,9 @@ struct CanvasCaster {
     uint32_t view{0}; // index into CanvasShadows::lightViews
 };
 
-// How many pixels wide and high the light's view is in the shadow map at first, which is a picture of
-// how far the light gets. If the light has six views, each of them is half as wide and high.
+// How many pixels wide and high each of the light's three views is in the shadow map at first, which
+// is a picture of how far the light gets. If the light has six views, each of them is half as wide and
+// high.
 constexpr int ShadowMapSize = 2048;
 
 // A back end first draws the casters' depth into a shadow map as the light sees them, both their
@@ -275,24 +276,27 @@ struct CanvasShadows {
     float distance{0}; // from the camera. There are no shadows after that. 0 for no shadows at all.
     int   mapSize{ShadowMapSize}; // like ShadowMapSize, but it can change between frames
 
-    // A light outside of the part with shadows has one view of it. A light inside has six. They
-    // look along the x, -x, y, -y, z and -z axes, and a point belongs to the one whose direction
-    // from the light is the closest.
-    int numViews{1};
+    // A light outside of the part with shadows has three views. The first only has what is near the
+    // camera, so it's the sharpest one. The second reaches farther, and the last one has everything.
+    // A point belongs to the first one that has it, but the first two fade into the next one at
+    // their edges.
+    //
+    // A light inside has six views. They look along the x, -x, y, -y, z and -z axes, and a point
+    // belongs to the one whose direction from the light is the closest.
+    int numViews{3};
 
     // From the world's coordinates to a view, like CanvasDraw3d::viewProjection. But the depths
     // go from 1 (near) to 0 (far), because small numbers are the most precise ones.
     mat4x4 lightViews[6];
-    float  pixelSize{0}; // how large the map's pixels are at a distance of 1 from the light
 
     std::vector<CanvasCaster> casters; // those of the first view, then those of the next one
 
     // In pixels. A larger map works too.
-    int viewSize() const { return numViews == 1 ? mapSize : mapSize / 2; }
-    int mapWidth() const { return numViews == 1 ? viewSize() : 3 * viewSize(); }
+    int viewSize() const { return numViews == 3 ? mapSize : mapSize / 2; }
+    int mapWidth() const { return 3 * viewSize(); }
     int mapHeight() const { return mapSize; }
 
-    // Where a view is in the map. The first three are next to each other, and the others are below.
+    // Where a view is in the map. The first three are next to each other, and any others are below.
     CanvasRect viewRect(uint32_t view) const
     {
         int column = static_cast<int>(view % 3);
