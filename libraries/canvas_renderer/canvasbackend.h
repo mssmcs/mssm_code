@@ -409,6 +409,12 @@ public:
     {
         throw std::logic_error("This graphics back end can't draw meshes with bones");
     }
+    // Returns a new mesh with the same vertices as another one, and its own triangles. It can stay
+    // longer than the other one.
+    virtual MeshId createSimplerMesh(MeshId /*mesh*/, const std::vector<uint32_t>& /*indices*/)
+    {
+        throw std::logic_error("This graphics back end can't draw simpler meshes");
+    }
     virtual void destroyMesh(MeshId /*mesh*/) {}
 
     // For effects, which a back end doesn't need for anything else. See Effect in effect.h.

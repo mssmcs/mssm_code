@@ -117,6 +117,7 @@ private:
 
     // Only calculated again when it is needed after the camera or viewport changed
     mat4x4 viewProjection;
+    float  pixelsPerUnit{0}; // how many pixels something 1 unit large has, 1 unit away
     bool   viewChanged{true};
 
     CanvasRect fullCanvas() const { return {0, 0, frame.width, frame.height}; }
@@ -171,7 +172,11 @@ private:
     void insertSkies();         // at the end of the frame
     void sortCastersByView();
     void addBones(CanvasInstance& instance, std::span<const BoneMatrix> bones, const std::optional<MeshBox>& box); // the box is for sortCastersByView
-    void addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, const CanvasInstance& instance);
+    void addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const CanvasInstance& instance);
+
+    // Of the mesh's versions, the one with the fewest triangles that looks the same from here.
+    // The box is around the mesh, or empty if it isn't known.
+    MeshId versionToDraw(CanvasMesh& mesh, const std::optional<MeshBox>& box, const mat4x4& model);
 
     class TriangleWriter;
 

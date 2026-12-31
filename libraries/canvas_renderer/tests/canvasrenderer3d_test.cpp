@@ -17,8 +17,10 @@
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
 #include "canvasrenderer.h"
+#include "meshsimplifier.h"
 #include "paths.h"
 #include "softwarebackend.h"
+#include "testshapes.h"
 
 using namespace mssm;
 namespace fs = std::filesystem;
@@ -1159,6 +1161,198 @@ TEST_F(CanvasRenderer3dTest, SkyKeepsItsImageAlive)
     EXPECT_TRUE(backend.textures.contains(id)); // this frame still draws it
     canvas->endFrame();
     EXPECT_FALSE(backend.textures.contains(id));
+}
+
+TEST(MeshSimplifierTest, SimplerBallsStayRound)
+{
+    auto ball = ballTriangles(10, WHITE);
+    auto versions = simplify(ball.vertices, ball.indices);
+    ASSERT_EQ(versions.size(), 3u);
+    size_t numBefore = ball.indices.size();
+    double errorBefore = 0;
+    for (auto& version : versions) {
+        EXPECT_LE(version.indices.size(), numBefore * 3 / 4);
+        EXPECT_GT(version.error, errorBefore);
+        EXPECT_LE(version.error, 20 * 0.05f * 1.001f);
+        double farthest = 0;
+        for (size_t i = 0; i < version.indices.size(); i += 3) {
+            Vec3d sum;
+            for (size_t j = i; j < i + 3; j++) {
+                sum = sum + Vec3d(ball.vertices.at(version.indices[j]).pos);
+            }
+            farthest = std::max(farthest, 10 - (sum * (1.0 / 3)).magnitude());
+        }
+        EXPECT_LT(farthest, 2 * version.error); // that is like an average, and some places are farther off
+        numBefore = version.indices.size();
+        errorBefore = version.error;
+    }
+}
+
+TEST(MeshSimplifierTest, TilesOfALandscapeKeepTheirEdges)
+{
+    constexpr uint32_t Size = 32;
+    TriangularMesh<Vertex3dUV> tile;
+    for (uint32_t z = 0; z <= Size; z++) {
+        for (uint32_t x = 0; x <= Size; x++) {
+            tile.vertices.push_back(Vertex3dUV{Vec3d(x, std::sin(x * 0.3) * std::cos(z * 0.2), z), Vec3d{0, 1, 0}, WHITE, Vec2f{0, 0}});
+            if (x < Size && z < Size) {
+                uint32_t i = z * (Size + 1) + x;
+                tile.indices.insert(tile.indices.end(), {i, i + Size + 1, i + 1, i + 1, i + Size + 1, i + Size + 2});
+            }
+        }
+    }
+    auto versions = simplify(tile.vertices, tile.indices);
+    ASSERT_FALSE(versions.empty());
+    for (auto& version : versions) {
+        std::set<uint32_t> used(version.indices.begin(), version.indices.end());
+        for (uint32_t i = 0; i <= Size; i++) {
+            for (uint32_t edge : {i, Size * (Size + 1) + i, i * (Size + 1), i * (Size + 1) + Size}) {
+                EXPECT_TRUE(used.contains(edge)) << edge;
+            }
+        }
+    }
+}
+
+TEST(MeshSimplifierTest, StopsWithoutDoingTheRest)
+{
+    auto ball = ballTriangles(10, WHITE);
+    std::vector<std::shared_ptr<MeshSimplifier::Job>> jobs;
+    {
+        MeshSimplifier simplifier;
+        for (int i = 0; i < 1000; i++) {
+            jobs.push_back(std::make_shared<MeshSimplifier::Job>(ball.vertices, ball.indices));
+            simplifier.add(jobs.back());
+        }
+    }
+    EXPECT_FALSE(jobs.back()->isReady());
+}
+
+// Sees 100 pixels for each unit that's 1 away
+class CanvasRendererVersionsTest : public CanvasRenderer3dTest
+{
+protected:
+    mat4x4 model;
+
+    size_t numTriangles(MeshId id) const { return backend.meshes.at(id).indices.size() / 3; }
+
+    void look(double viewport = 1)
+    {
+        canvas->beginFrame(200, 100);
+        CameraParams camera;
+        camera.camera = {0, 0, 0};
+        camera.target = {0, 0, -1};
+        camera.up = {0, 1, 0};
+        camera.fov = 2 * std::atan(0.5);
+        camera.near = 0.1;
+        camera.far = 10000;
+        canvas->setCameraParams(camera);
+        canvas->setViewport(0, 0, static_cast<int>(200 * viewport), static_cast<int>(100 * viewport));
+    }
+
+    // How many triangles are drawn this far away. Only one version can be drawn.
+    size_t numDrawn(const StaticMesh& mesh, float distance, float scale = 1, double viewport = 1)
+    {
+        look(viewport);
+        mat4x4_translate(model, 0, 0, -distance);
+        mat4x4_scale_aniso(model, model, scale, scale / 2, scale / 3);
+        canvas->drawMesh(mesh, model);
+        auto& draws = finish();
+        return draws.size() == 1 ? numTriangles(draws[0].mesh) : 0;
+    }
+};
+
+TEST_F(CanvasRendererVersionsTest, FarMeshesHaveFewerTriangles)
+{
+    auto ball = ballTriangles(1, WHITE);
+    auto versions = simplify(ball.vertices, ball.indices);
+    StaticMesh mesh{loader, ball};
+    loader.finishSimplifying();
+    EXPECT_EQ(numDrawn(mesh, 2), 4096u);
+    EXPECT_EQ(numDrawn(mesh, 1), 4096u); // the camera is inside of its box
+
+    size_t before = 4096;
+    std::set<size_t> all;
+    for (float distance = 2; distance < 500; distance *= 1.02f) {
+        size_t num = numDrawn(mesh, distance);
+        EXPECT_LE(num, before);
+        EXPECT_EQ(numDrawn(mesh, distance * 3, 3), num);      // looks the same
+        // Its surface moves at most half a pixel
+        float allowed = 0.5f * (distance - std::sqrt(3.0f)) / 100;
+        size_t expected = 4096;
+        for (auto& version : versions) {
+            if (version.error <= allowed) {
+                expected = version.indices.size() / 3;
+            }
+        }
+        EXPECT_EQ(num, expected) << distance;
+        all.insert(num);
+        before = num;
+    }
+    EXPECT_EQ(all.size(), 4u);
+    EXPECT_LT(numDrawn(mesh, 20, 1, 0.1), numDrawn(mesh, 20)); // a small viewport needs fewer
+}
+
+TEST_F(CanvasRendererVersionsTest, CopiesOfAVersionShareADraw)
+{
+    StaticMesh mesh{loader, ballTriangles(1, WHITE)};
+    loader.finishSimplifying();
+    look();
+    for (float distance : {5.0f, 1000.0f, 6.0f, 1001.0f}) {
+        mat4x4_translate(model, 0, 0, -distance);
+        canvas->drawMesh(mesh, model);
+    }
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(draws[0].instanceCount, 2u);
+    EXPECT_EQ(draws[1].instanceCount, 2u);
+    EXPECT_GT(numTriangles(draws[0].mesh), numTriangles(draws[1].mesh));
+}
+
+TEST_F(CanvasRendererVersionsTest, ShadowsHaveTheSameVersionEvenIfTheMeshIsOffTheScreen)
+{
+    StaticMesh mesh{loader, ballTriangles(1, WHITE)};
+    loader.finishSimplifying();
+    size_t simplest = numDrawn(mesh, 1000);
+    for (float right : {0.0f, 150.0f}) {
+        look();
+        canvas->setLightParams({3000, 2000, 1000}, WHITE);
+        canvas->setShadowDistance(400);
+        canvas->line3d({0, 0, -100}, {1, 0, -100}, RED); // something in view
+        mat4x4_translate(model, right, 0, -120);
+        canvas->drawMesh(mesh, model);
+        size_t numDraws = finish().size();
+        EXPECT_EQ(numDraws, right == 0 ? 2u : 1u);
+        size_t numCasters = 0;
+        for (auto& caster : backend.frame.shadows.casters) {
+            if (caster.mesh != NoMesh) {
+                EXPECT_EQ(numTriangles(caster.mesh), simplest);
+                numCasters++;
+            }
+        }
+        EXPECT_GT(numCasters, 0u);
+    }
+}
+
+TEST_F(CanvasRendererVersionsTest, VersionsAreDestroyedWithTheMesh)
+{
+    {
+        StaticMesh mesh{loader, ballTriangles(1, WHITE)};
+        StaticMesh notDrawn{loader, ballTriangles(1, WHITE)};
+        loader.finishSimplifying();
+        numDrawn(mesh, 1000);
+        EXPECT_EQ(backend.meshes.size(), 1 + 3 + 1u);
+    }
+    look(); // lets go of what the last frame used
+    finish();
+    EXPECT_TRUE(backend.meshes.empty());
+}
+
+TEST_F(CanvasRendererVersionsTest, SmallMeshesOnlyHaveOne)
+{
+    StaticMesh mesh{loader, ballTriangles(1, WHITE, 12)}; // 144 triangles
+    loader.finishSimplifying();
+    EXPECT_EQ(numDrawn(mesh, 5000), 144u);
+    EXPECT_EQ(backend.meshes.size(), 1u);
 }
 
 class CanvasRendererShadowTest : public CanvasRenderer3dTest

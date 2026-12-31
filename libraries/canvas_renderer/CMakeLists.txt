@@ -1,5 +1,7 @@
 set(NAME "canvas_renderer")
-# DEPENDS_ON: canvas3d canvas2d static_mesh linmath color vec fonts image poly_partition stbi
+# DEPENDS_ON: canvas3d canvas2d static_mesh linmath color vec fonts image poly_partition stbi meshoptimizer
+
+find_package(Threads REQUIRED)
 
 add_library(${NAME} STATIC
     canvasbackend.h
@@ -10,6 +12,8 @@ add_library(${NAME} STATIC
     canvasmeshloader.h
     canvasmeshloader.cpp
     canvasrenderer3d.cpp
+    meshsimplifier.h
+    meshsimplifier.cpp
     frametimes.h
     frametimes.cpp
 )
@@ -28,6 +32,9 @@ target_link_libraries(${NAME} PUBLIC
     image_base
     poly_partition
     stbi
+PRIVATE
+    meshoptimizer
+    Threads::Threads
 )
 
 if(MSSM_BUILD_TESTS)

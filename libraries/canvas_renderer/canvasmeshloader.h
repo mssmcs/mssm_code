@@ -8,6 +8,7 @@
 
 #include "canvasbackend.h"
 #include "image.h"
+#include "meshsimplifier.h"
 #include "staticmesh.h"
 #include "surfacemaps.h"
 
@@ -35,15 +36,35 @@ private:
     std::vector<BoneBox>         boneBoxes; // empty if it isn't known where bones move the vertices
     bool                         hasOpaqueColors;
 
+    // From the one with the most triangles to the one with the fewest. They come from the
+    // simplifier a little later than the mesh.
+    struct Version {
+        MeshId mesh;
+        float  error; // see SimplerMesh
+    };
+    std::vector<Version>                 simplerVersions;
+    std::shared_ptr<MeshSimplifier::Job> simplifying; // null when they're here, or if there aren't any
+    void takeSimplerVersions();
+
 public:
     template <typename TVertex>
-    CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture, const SurfaceMaps& maps);
+    CanvasMesh(CanvasBackend& backend, MeshSimplifier& simplifier, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture, const SurfaceMaps& maps);
     ~CanvasMesh() override;
 
     CanvasMesh(const CanvasMesh&) = delete;
     CanvasMesh& operator=(const CanvasMesh&) = delete;
 
     MeshId       id() const { return mesh; }
+    // Whether idWithin can return something other than id
+    bool         hasSimplerVersions()
+    {
+        if (simplifying && simplifying->isReady()) {
+            takeSimplerVersions();
+        }
+        return !simplerVersions.empty();
+    }
+    // The version with the fewest triangles whose surface is at most this far from the full mesh
+    MeshId       idWithin(float maxError) const;
     const MeshBox& getBox() const { return box; } // bones can move vertices out of it
     // A box around the mesh with its bones like this. It can be larger than the smallest one.
     // Empty if it isn't known.
@@ -64,6 +85,7 @@ public:
 class CanvasMeshLoader final : public MeshLoader {
 private:
     CanvasBackend& backend;
+    MeshSimplifier simplifier;
 
 public:
     // The back end must outlive the loader. Meshes can outlive both, but then they are empty.
@@ -72,6 +94,9 @@ public:
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh) override;
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const Image& texture, const SurfaceMaps& maps) override;
     std::shared_ptr<StaticMeshInternal> createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image& texture, const SurfaceMaps& maps) override;
+
+    // Meshes get simpler versions in the background. This waits until all of them are there.
+    void finishSimplifying() { simplifier.finish(); }
 
     // Not implemented for any back end yet. Use loadTriangularMesh() from triangularmesh.h.
     std::shared_ptr<StaticMeshInternal> loadMesh(const std::string& filepath) override;

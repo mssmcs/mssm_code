@@ -228,6 +228,9 @@ void CanvasRenderer::updateViewProjection()
 {
     if (viewChanged) {
         calcViewProjection(viewProjection, camera);
+        // The viewport can squeeze the picture more in one direction than in the other
+        double height = std::max<double>(viewport.height, static_cast<double>(viewport.width) * frame.height / frame.width);
+        pixelsPerUnit = static_cast<float>(height / (2 * std::tan(camera.fov / 2)));
         viewChanged = false;
     }
 }
@@ -243,6 +246,33 @@ bool CanvasRenderer::canSee(const MeshBox& box, const mat4x4& model)
                      .right = 2.0f * (visible.x + visible.width + 1) / frame.width - 1,
                      .top = 1 - 2.0f * (visible.y - 1) / frame.height,
                      .bottom = 1 - 2.0f * (visible.y + visible.height + 1) / frame.height});
+}
+
+MeshId CanvasRenderer::versionToDraw(CanvasMesh& mesh, const std::optional<MeshBox>& box, const mat4x4& model)
+{
+    constexpr float MaxPixels = 0.5f; // that its surface can move
+
+    if (!box || !mesh.hasSimplerVersions()) {
+        return mesh.id();
+    }
+    updateViewProjection();
+    const Vec3f& c = box->center;
+    float offset = 0; // from the camera to the center, squared
+    float scale = 0;  // the largest, also squared
+    const float eye[] = {static_cast<float>(camera.camera.x), static_cast<float>(camera.camera.y), static_cast<float>(camera.camera.z)};
+    for (int i = 0; i < 3; i++) {
+        float d = model[0][i] * c.x + model[1][i] * c.y + model[2][i] * c.z + model[3][i] - eye[i];
+        offset += d * d;
+        scale = std::max(scale, model[i][0] * model[i][0] + model[i][1] * model[i][1] + model[i][2] * model[i][2]);
+    }
+    scale = std::sqrt(scale);
+    const Vec3f& half = box->halfSize;
+    float radius = std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z) * scale;
+    float nearest = std::sqrt(offset) - radius;
+    if (!(nearest > 0) || !(scale > 0)) {
+        return mesh.id();
+    }
+    return mesh.idWithin(MaxPixels * nearest / (pixelsPerUnit * scale));
 }
 
 // ------------------------------------------------------------------ lights
@@ -404,11 +434,11 @@ void CanvasRenderer::addBones(CanvasInstance& instance, std::span<const BoneMatr
     }
 }
 
-void CanvasRenderer::addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, const CanvasInstance& instance)
+void CanvasRenderer::addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const CanvasInstance& instance)
 {
-    auto [found, isNew] = hiddenCasterOf.try_emplace(canvasMesh.id(), hiddenCasters.size());
+    auto [found, isNew] = hiddenCasterOf.try_emplace(version, hiddenCasters.size());
     if (isNew) {
-        hiddenCasters.push_back({canvasMesh.id(), canvasMesh.getBoneCount() == 0 ? &canvasMesh.getBox() : nullptr, {}});
+        hiddenCasters.push_back({version, canvasMesh.getBoneCount() == 0 ? &canvasMesh.getBox() : nullptr, {}});
         meshesInUse.push_back(mesh.internal);
     }
     hiddenCasters[found->second].instances.push_back(instance);
@@ -858,7 +888,7 @@ void CanvasRenderer::addSpotLight(Vec3d pos, Vec3d direction, double angle, Colo
 
 void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const MeshLook& look)
 {
-    auto* canvasMesh = dynamic_cast<const CanvasMesh*>(mesh.internal.get());
+    auto* canvasMesh = dynamic_cast<CanvasMesh*>(mesh.internal.get());
     if (!canvasMesh) {
         throw std::logic_error("This mesh was made for a different graphics back end");
     }
@@ -881,10 +911,11 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     bool castsShadow = isOpaque && !look.glows && updateShadows();
     auto& shadows = frame.shadows;
     std::optional<MeshBox> box = canvasMesh->boxWith(look.bones);
+    MeshId version = versionToDraw(*canvasMesh, box, model); // its shadow has the same one
     if (box && !canSee(*box, model)) {
         if (castsShadow && (shadows.numViews == 6 || isInView(*box, model, shadows.lightViews[2], {}))) {
             addBones(instance, look.bones, box);
-            addHiddenCaster(mesh, *canvasMesh, instance);
+            addHiddenCaster(mesh, *canvasMesh, version, instance);
         }
         return;
     }
@@ -893,7 +924,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     // Every copy can join the last draw. An opaque one can also join an earlier draw, unless
     // it would have to pass a see-through shape.
     auto& lastDrawOf = lastDraws[castsShadow || isOccluded ? 1 : 0];
-    auto last = lastDrawOf.find(canvasMesh->id());
+    auto last = lastDrawOf.find(version);
     size_t index = last == lastDrawOf.end() ? frame.draws3d.size() : last->second;
     bool canJoin = index < frame.draws3d.size() && index >= firstWithSettings3d
                    && frame.draws3d[index].draws2dBefore == frame.draws.size()
@@ -903,7 +934,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         if (!draw) {
             return;
         }
-        draw->mesh = canvasMesh->id();
+        draw->mesh = version;
         draw->hasOcclusion = isOccluded;
         if (auto* texture = canvasMesh->getTexture()) {
             draw->texture = texture->textureIndex();
@@ -912,7 +943,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         draw->maps = {idOf(maps.bumps), idOf(maps.roughness), idOf(maps.metal)};
         meshesInUse.push_back(mesh.internal);
         index = frame.draws3d.size() - 1;
-        lastDrawOf[canvasMesh->id()] = static_cast<uint32_t>(index);
+        lastDrawOf[version] = static_cast<uint32_t>(index);
     }
 
     addBones(instance, look.bones, castsShadow ? box : std::nullopt);

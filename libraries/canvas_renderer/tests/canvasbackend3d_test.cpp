@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "canvasbackendtest.h"
+#include "testshapes.h"
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
 #include "stb_image_write.h"
@@ -890,6 +891,72 @@ TEST_F(CanvasBackend3dTest, CopiesInOneDrawLookLikeSeparateOnes)
     }
     EXPECT_EQ(numDifferent, 0);
     EXPECT_GT(numDrawn(), 4000);
+}
+
+TEST_F(CanvasBackend3dTest, SimplerVersionsOfMeshesLookAlmostTheSame)
+{
+    CanvasImageLoader images{backend()};
+    auto drawBall = [&](CanvasMeshLoader& loader, bool hasBones, bool isSimple) {
+        auto triangles = ballTriangles(12, Color(250, 150, 50));
+        std::unique_ptr<StaticMesh> mesh;
+        std::vector<BoneMatrix> bones(hasBones ? 1 : 0, BoneMatrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+        if (hasBones) {
+            TriangularMesh<SkinnedVertex> skinned;
+            for (auto& vertex : triangles.vertices) {
+                skinned.vertices.push_back({vertex, {0, 0, 0, 0}, {1, 0, 0, 0}});
+            }
+            skinned.indices = triangles.indices;
+            mesh = std::make_unique<StaticMesh>(loader, skinned, Image{images, 1, 1, WHITE});
+        }
+        else {
+            mesh = std::make_unique<StaticMesh>(loader, triangles);
+        }
+        if (isSimple) {
+            loader.finishSimplifying();
+        }
+        canvas->beginFrame(100, 60);
+        CameraParams camera;
+        camera.camera = {0, 0, 100};
+        camera.target = {0, 0, 0};
+        camera.up = {0, 1, 0};
+        camera.fov = 0.4;
+        camera.near = 1;
+        camera.far = 1000;
+        canvas->setCameraParams(camera);
+        canvas->setLightParams({500, 500, 1000}, WHITE);
+        canvas->drawMesh(*mesh, model, {.bones = bones});
+        finish();
+        std::vector<Color> pixels;
+        for (int y = 0; y < 60; y++) {
+            for (int x = 0; x < 100; x++) {
+                pixels.push_back(at(x, y));
+            }
+        }
+        return pixels;
+    };
+    for (bool hasBones : {false, true}) {
+        CanvasMeshLoader loader{backend()};
+        auto simple = drawBall(loader, hasBones, true);
+        EXPECT_GT(numDrawn(), 800);
+
+        // The simplifier is busy with these until long after the frame, so only the full mesh is there
+        CanvasMeshLoader busy{backend()};
+        std::vector<StaticMesh> others;
+        for (int i = 0; i < 100; i++) {
+            others.emplace_back(busy, ballTriangles(1, WHITE, 128));
+        }
+        auto full = drawBall(busy, hasBones, false);
+
+        int numDifferent = 0;
+        int numVeryDifferent = 0;
+        for (size_t i = 0; i < full.size(); i++) {
+            int difference = std::max({std::abs(full[i].r - simple[i].r), std::abs(full[i].g - simple[i].g), std::abs(full[i].b - simple[i].b)});
+            numDifferent += difference > 0;
+            numVeryDifferent += difference > 25;
+        }
+        EXPECT_GT(numDifferent, 0) << hasBones; // otherwise it was the full mesh
+        EXPECT_LT(numVeryDifferent, 40) << hasBones; // at its edge
+    }
 }
 
 TEST_F(CanvasBackend3dTest, EllipsesGoOnTopOfEarlierAndUnderLater3d)

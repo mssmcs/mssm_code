@@ -1856,7 +1856,7 @@ template <typename TVertex>
 MeshId WebGpuCanvasBackend::addMesh(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices)
 {
     Mesh mesh;
-    mesh.vertices = createBuffer(WGPUBufferUsage_Vertex, vertices.data(), vertices.size() * sizeof(TVertex));
+    mesh.vertices = std::make_shared<WebGpuBuffer>(createBuffer(WGPUBufferUsage_Vertex, vertices.data(), vertices.size() * sizeof(TVertex)));
     mesh.indices = createBuffer(WGPUBufferUsage_Index, indices.data(), indices.size() * sizeof(uint32_t));
     mesh.indexCount = static_cast<uint32_t>(indices.size());
     mesh.hasBones = std::same_as<TVertex, SkinnedVertex>;
@@ -1872,6 +1872,18 @@ MeshId WebGpuCanvasBackend::createMesh(const std::vector<Vertex3dUV>& vertices, 
 MeshId WebGpuCanvasBackend::createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices)
 {
     return addMesh(vertices, indices);
+}
+
+MeshId WebGpuCanvasBackend::createSimplerMesh(MeshId original, const std::vector<uint32_t>& indices)
+{
+    auto& from = meshes.at(original);
+    Mesh mesh;
+    mesh.vertices = from.vertices;
+    mesh.indices = createBuffer(WGPUBufferUsage_Index, indices.data(), indices.size() * sizeof(uint32_t));
+    mesh.indexCount = static_cast<uint32_t>(indices.size());
+    mesh.hasBones = from.hasBones;
+    meshes.emplace(nextMeshId, std::move(mesh));
+    return nextMeshId++;
 }
 
 void WebGpuCanvasBackend::destroyMesh(MeshId mesh)
@@ -2261,7 +2273,7 @@ void WebGpuCanvasBackend::drawCopies(WGPURenderPassEncoder pass, const CanvasFra
         wgpuRenderPassEncoderDraw(pass, draw.vertexCount, draw.instanceCount, draw.firstVertex, draw.firstInstance);
     }
     else {
-        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, mesh->vertices.get(), 0, WGPU_WHOLE_SIZE);
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, mesh->vertices->get(), 0, WGPU_WHOLE_SIZE);
         wgpuRenderPassEncoderSetIndexBuffer(pass, mesh->indices.get(), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
         wgpuRenderPassEncoderDrawIndexed(pass, mesh->indexCount, draw.instanceCount, 0, 0, draw.firstInstance);
     }

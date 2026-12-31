@@ -30,7 +30,7 @@ private:
     };
 
     struct Mesh {
-        WebGpuBuffer vertices;
+        std::shared_ptr<WebGpuBuffer> vertices; // simpler versions of the mesh have the same ones
         WebGpuBuffer indices;
         uint32_t     indexCount;
         bool         hasBones;
@@ -269,6 +269,7 @@ public:
     void destroyTexture(TextureId texture) override;
     MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
     MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) override;
+    MeshId createSimplerMesh(MeshId mesh, const std::vector<uint32_t>& indices) override;
     void destroyMesh(MeshId mesh) override;
     bool hasEffects() const override { return true; }
     CanvasEffect createEffect(const std::string& code, const std::string& name, EffectBlend blend) override;
