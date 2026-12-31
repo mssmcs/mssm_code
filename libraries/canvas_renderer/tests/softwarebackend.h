@@ -81,6 +81,17 @@ public:
         return nextMeshId++;
     }
 
+    mssm::MeshId createSimplerMesh(mssm::MeshId original, const std::vector<uint32_t>& indices) override
+    {
+        if (auto found = meshes.find(original); found != meshes.end()) {
+            meshes[nextMeshId] = {found->second.vertices, indices};
+        }
+        else {
+            skinnedMeshes[nextMeshId] = skinnedMeshes.at(original);
+        }
+        return nextMeshId++;
+    }
+
     void destroyMesh(mssm::MeshId id) override
     {
         meshes.erase(id);

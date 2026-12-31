@@ -7,6 +7,7 @@ mssm_add_gtest(canvas_renderer_tests
         frametimes_test.cpp
         loading_test.cpp
         softwarebackend.h
+        testshapes.h
     LINK_LIBS
         canvas_renderer
 )

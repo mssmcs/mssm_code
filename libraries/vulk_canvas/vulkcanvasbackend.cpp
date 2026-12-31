@@ -408,14 +408,14 @@ private:
 };
 
 struct VulkCanvasBackend::Mesh {
-    VulkRawBuffer vertices;
+    std::shared_ptr<VulkRawBuffer> vertices; // simpler versions of the mesh have the same ones
     VulkRawBuffer indices;
     const uint32_t indexCount;
     const bool hasBones;
 
-    // In the GPU's own memory, which is the fastest to draw from
-    Mesh(VulkDevice& device, VkDeviceSize verticesSize, uint32_t indexCount, bool hasBones)
-        : vertices{device, verticesSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT},
+    // Both are in the GPU's own memory, which is the fastest to draw from
+    Mesh(VulkDevice& device, std::shared_ptr<VulkRawBuffer> vertices, uint32_t indexCount, bool hasBones)
+        : vertices{std::move(vertices)},
           indices{device, indexCount * sizeof(uint32_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT},
           indexCount{indexCount}, hasBones{hasBones}
     {
@@ -431,6 +431,7 @@ struct VulkCanvasBackend::TextureUpload {
 
 struct VulkCanvasBackend::MeshUpload {
     std::shared_ptr<Mesh> mesh;
+    bool hasNewVertices;
     VkDeviceSize firstVertexByte{0}; // in uploadBytes
     VkDeviceSize firstIndexByte{0};
 };
@@ -1486,7 +1487,8 @@ MeshId VulkCanvasBackend::addMesh(const std::vector<TVertex>& vertices, const st
 {
     size_t verticesSize = vertices.size() * sizeof(TVertex);
     size_t indicesSize = indices.size() * sizeof(uint32_t);
-    MeshUpload upload{std::make_shared<Mesh>(device, verticesSize, static_cast<uint32_t>(indices.size()), std::same_as<TVertex, SkinnedVertex>)};
+    auto vertexBuffer = std::make_shared<VulkRawBuffer>(device, verticesSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    MeshUpload upload{std::make_shared<Mesh>(device, std::move(vertexBuffer), static_cast<uint32_t>(indices.size()), std::same_as<TVertex, SkinnedVertex>), true};
     std::memcpy(addUploadBytes(verticesSize, upload.firstVertexByte), vertices.data(), verticesSize);
     std::memcpy(addUploadBytes(indicesSize, upload.firstIndexByte), indices.data(), indicesSize);
 
@@ -1503,6 +1505,18 @@ MeshId VulkCanvasBackend::createMesh(const std::vector<Vertex3dUV>& vertices, co
 MeshId VulkCanvasBackend::createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices)
 {
     return addMesh(vertices, indices);
+}
+
+MeshId VulkCanvasBackend::createSimplerMesh(MeshId original, const std::vector<uint32_t>& indices)
+{
+    auto& from = *meshes.at(original);
+    size_t indicesSize = indices.size() * sizeof(uint32_t);
+    MeshUpload upload{std::make_shared<Mesh>(device, from.vertices, static_cast<uint32_t>(indices.size()), from.hasBones), false};
+    std::memcpy(addUploadBytes(indicesSize, upload.firstIndexByte), indices.data(), indicesSize);
+
+    meshes.emplace(nextMeshId, upload.mesh);
+    meshUploads.push_back(std::move(upload));
+    return nextMeshId++;
 }
 
 void VulkCanvasBackend::destroyMesh(MeshId id)
@@ -1575,9 +1589,11 @@ void VulkCanvasBackend::copyUploads(VkCommandBuffer commands, Flight& flight)
     // Meshes never change, so no earlier frame uses them
     for (auto& upload : meshUploads) {
         auto& mesh = *upload.mesh;
-        const VkBufferCopy vertices{upload.firstVertexByte, 0, mesh.vertices.sizeBytes()};
+        if (upload.hasNewVertices) {
+            const VkBufferCopy vertices{upload.firstVertexByte, 0, mesh.vertices->sizeBytes()};
+            device.fn.vkCmdCopyBuffer(commands, *flight.uploads.buffer, *mesh.vertices, 1, &vertices);
+        }
         const VkBufferCopy indices{upload.firstIndexByte, 0, mesh.indices.sizeBytes()};
-        device.fn.vkCmdCopyBuffer(commands, *flight.uploads.buffer, mesh.vertices, 1, &vertices);
         device.fn.vkCmdCopyBuffer(commands, *flight.uploads.buffer, mesh.indices, 1, &indices);
         flight.garbage.push_back(std::move(upload.mesh));
     }
@@ -1848,7 +1864,7 @@ void VulkCanvasBackend::drawCopies(Flight& flight, const TDraw& draw, VkPipeline
     const VkCommandBuffer commands = flight.commands;
     Mesh* mesh = draw.mesh == NoMesh ? nullptr : meshes.at(draw.mesh).get();
     device.fn.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, mesh && mesh->hasBones ? skinnedPipeline : pipeline);
-    const VkBuffer buffers[] = {mesh ? VkBuffer{mesh->vertices} : VkBuffer{*flight.vertices3d.buffer}, *flight.instances.buffer};
+    const VkBuffer buffers[] = {mesh ? VkBuffer{*mesh->vertices} : VkBuffer{*flight.vertices3d.buffer}, *flight.instances.buffer};
     const VkDeviceSize offsets[] = {0, 0};
     device.fn.vkCmdBindVertexBuffers(commands, 0, 2, buffers, offsets);
     if (mesh) {
@@ -2030,7 +2046,7 @@ void VulkCanvasBackend::draw3d(Drawing& drawing, size_t index)
     device.fn.vkCmdBindDescriptorSets(drawing.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, layout3d, 1, 1, &drawing.flight.settingsSet, 1, &settingsOffset);
 
     if (!mesh || mesh != drawing.mesh) {
-        const VkBuffer vertices = mesh ? mesh->vertices : *drawing.flight.vertices3d.buffer;
+        const VkBuffer vertices = mesh ? *mesh->vertices : *drawing.flight.vertices3d.buffer;
         const VkDeviceSize offset = 0;
         device.fn.vkCmdBindVertexBuffers(drawing.commands, 0, 1, &vertices, &offset);
         if (mesh) {

@@ -9,6 +9,9 @@ namespace mssm {
 
 namespace {
 
+// The graphics card draws smaller meshes so fast that simpler versions wouldn't help
+constexpr size_t MinTrianglesToSimplify = 200;
+
 const Vertex3dUV& corner(const Vertex3dUV& vertex) { return vertex; }
 const Vertex3dUV& corner(const SkinnedVertex& vertex) { return vertex.corner; }
 
@@ -74,7 +77,7 @@ std::vector<GrowingBox> findBoneBoxes(const std::vector<SkinnedVertex>& vertices
 } // namespace
 
 template <typename TVertex>
-CanvasMesh::CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture, const SurfaceMaps& maps)
+CanvasMesh::CanvasMesh(CanvasBackend& backend, MeshSimplifier& simplifier, const TriangularMesh<TVertex>& triMesh, std::optional<Image> texture, const SurfaceMaps& maps)
     : weakBackend{backend.weak()}, indexCount{static_cast<uint32_t>(triMesh.indices.size())}, boneCount{countBones(triMesh.vertices)}, texture{std::move(texture)}, maps{maps}
 {
     if (triMesh.indices.empty() || triMesh.indices.size() % 3 != 0) {
@@ -94,13 +97,50 @@ CanvasMesh::CanvasMesh(CanvasBackend& backend, const TriangularMesh<TVertex>& tr
     }
     hasOpaqueColors = std::ranges::all_of(triMesh.vertices, [](auto& vertex) { return corner(vertex).color.w >= 1; });
     mesh = backend.createMesh(triMesh.vertices, triMesh.indices);
+
+    if (triMesh.indices.size() / 3 >= MinTrianglesToSimplify) {
+        std::vector<Vertex3dUV> corners;
+        corners.reserve(triMesh.vertices.size());
+        for (auto& vertex : triMesh.vertices) {
+            corners.push_back(corner(vertex));
+        }
+        simplifying = std::make_shared<MeshSimplifier::Job>(std::move(corners), triMesh.indices);
+        simplifier.add(simplifying);
+    }
 }
 
 CanvasMesh::~CanvasMesh()
 {
     if (auto backend = weakBackend.lock()) {
         backend->destroyMesh(mesh);
+        for (auto& version : simplerVersions) {
+            backend->destroyMesh(version.mesh);
+        }
     }
+}
+
+void CanvasMesh::takeSimplerVersions()
+{
+    if (auto backend = weakBackend.lock()) {
+        for (auto& version : simplifying->versions()) {
+            // Bones can bend it where it has fewer triangles, which isn't in the error
+            float error = boneCount > 0 ? 2 * version.error : version.error;
+            simplerVersions.push_back({backend->createSimplerMesh(mesh, version.indices), error});
+        }
+    }
+    simplifying.reset();
+}
+
+MeshId CanvasMesh::idWithin(float maxError) const
+{
+    MeshId best = mesh;
+    for (auto& version : simplerVersions) {
+        if (version.error > maxError) {
+            break;
+        }
+        best = version.mesh;
+    }
+    return best;
 }
 
 std::optional<MeshBox> CanvasMesh::boxWith(std::span<const BoneMatrix> bones) const
@@ -129,7 +169,7 @@ std::optional<MeshBox> CanvasMesh::boxWith(std::span<const BoneMatrix> bones) co
 
 std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<Vertex3dUV>& triMesh)
 {
-    return std::make_shared<CanvasMesh>(backend, triMesh, std::nullopt, SurfaceMaps{});
+    return std::make_shared<CanvasMesh>(backend, simplifier, triMesh, std::nullopt, SurfaceMaps{});
 }
 
 std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<Vertex3dUV>& triMesh, const Image& texture, const SurfaceMaps& maps)
@@ -137,12 +177,12 @@ std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const Triangula
     if (!texture.img) {
         return createMesh(triMesh);
     }
-    return std::make_shared<CanvasMesh>(backend, triMesh, texture, maps);
+    return std::make_shared<CanvasMesh>(backend, simplifier, triMesh, texture, maps);
 }
 
 std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const TriangularMesh<SkinnedVertex>& triMesh, const Image& texture, const SurfaceMaps& maps)
 {
-    return std::make_shared<CanvasMesh>(backend, triMesh, texture, maps);
+    return std::make_shared<CanvasMesh>(backend, simplifier, triMesh, texture, maps);
 }
 
 std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::loadMesh(const std::string& /*filepath*/)

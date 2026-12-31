@@ -170,6 +170,7 @@ public:
     void destroyTexture(mssm::TextureId texture) override;
     mssm::MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
     mssm::MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) override;
+    mssm::MeshId createSimplerMesh(mssm::MeshId mesh, const std::vector<uint32_t>& indices) override;
     void destroyMesh(mssm::MeshId mesh) override;
     void draw(const mssm::CanvasFrame& frame) override;
 
