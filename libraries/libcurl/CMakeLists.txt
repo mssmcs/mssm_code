@@ -1,6 +1,14 @@
 set(NAME "libcurl")
 # MSSM_LIB_DESC: libcurl HTTP/HTTPS client (include <curl/curl.h>)
 
+# Macs come with it. One that's built here would use OpenSSL and more from Homebrew, and then
+# the program doesn't start on a Mac without those.
+if(APPLE)
+    add_library(libcurl INTERFACE)
+    target_link_libraries(libcurl INTERFACE curl)
+    return()
+endif()
+
 if(WIN32)
     set(curl_schannel ON)
     set(curl_openssl OFF)
