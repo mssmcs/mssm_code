@@ -260,6 +260,16 @@ public:
     // The context must already be connected, and must outlive this object
     WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureFormat targetFormat);
 
+    // What the next texture, mesh and effect are called. With this, another back end can
+    // have the same ones. The first texture is its own.
+    struct NextIds {
+        TextureId texture;
+        MeshId    mesh;
+        EffectId  effect;
+    };
+    NextIds nextIds() const { return {nextTextureId, nextMeshId, nextEffectId}; }
+    void setNextIds(const NextIds& ids);
+
     // Where to draw the next frame. The size is in pixels.
     void setTarget(WGPUTextureView view, uint32_t width, uint32_t height);
 

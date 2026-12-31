@@ -9,8 +9,9 @@
 #include "canvasrenderer.h"
 #include "frametimes.h"
 #include "glfwindow.h"
-#include "webgpu_canvas_backend.h"
+#include "sleep_notice.h"
 #include "webgpu_context.h"
+#include "webgpu_lasting_backend.h"
 #include "webgpu_surface.h"
 
 // A window with a canvas that WebGPU draws. Apps normally use mssm::Graphics instead.
@@ -20,11 +21,18 @@ private:
     // Each of these uses the ones above it, so the order matters
     mssm::WebGpuContext                        context;
     std::unique_ptr<mssm::WebGpuSurface>       surface;
-    std::unique_ptr<mssm::WebGpuCanvasBackend> canvasBackend;
+    std::unique_ptr<mssm::WebGpuLastingBackend> canvasBackend; // stays when it connects again
     std::unique_ptr<mssm::CanvasRenderer>      canvas;
     std::unique_ptr<mssm::CanvasImageLoader>   imageLoader;
     std::unique_ptr<mssm::CanvasMeshLoader>    meshLoader;
     mssm::FrameTimes                           frameTimes;
+    mssm::SleepNotice                          sleepNotice;
+    bool                                       wantsVsync{true};
+    std::string                                gpuName;
+
+    void connect(); // context and surface
+    void disconnect();
+    void reconnect();
 public:
     WebGpuWindow(std::string title, int width, int height);
 

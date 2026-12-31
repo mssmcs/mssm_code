@@ -541,6 +541,8 @@ New back ends share their drawing code through `libraries/canvas_renderer`. It t
 
 Vulkan and WebGPU use a separate graphics card if the computer has one, instead of the one built into the processor. The console says which. To choose another one, set `MSSM_GPU` to a part of its name before you run the app from the same command prompt, such as `set MSSM_GPU=AMD`.
 
+A WebGPU program goes on after the computer slept, or after the graphics driver restarted. It connects to the graphics card again and gives it all images, meshes and effects a second time, so the program also keeps a copy of them in normal memory.
+
 With `mssm_graphics_vulk` and `mssm_graphics_webgpu`, `g.drawTimeStats()` at the end of every frame draws a bar that shows where the last frame's time went. 20 pixels are a millisecond, and the yellow box is as wide as a frame at 60 frames per second:
 
 - Red: waiting until the graphics card is done with an earlier frame. WebGPU can't measure this separately, so there it's a part of green.
