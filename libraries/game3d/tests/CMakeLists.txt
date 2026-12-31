@@ -10,6 +10,7 @@ mssm_add_gtest(game3d_tests
         firstpersoncamera_test.cpp
         pointing_test.cpp
         shapes3d_test.cpp
+        walls_test.cpp
         modelfile_test.cpp
         skeleton_test.cpp
         testloader.h

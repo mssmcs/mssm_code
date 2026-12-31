@@ -4,12 +4,13 @@
 #include <cmath>
 #include <limits>
 
+#include "moving.h"
+
 namespace mssm {
 
-namespace {
+using moving::Tiny;
 
-// Rounding errors can make a box that stands on another one seem to overlap it by this much
-constexpr double Tiny = 1e-6;
+namespace {
 
 constexpr double Vec3d::* Axes[] = {&Vec3d::x, &Vec3d::y, &Vec3d::z};
 
@@ -33,7 +34,7 @@ bool overlaps(const Cuboid& a, const Cuboid& b, double tolerance)
 }
 
 // Moves the box along one axis until a wall stops it. Returns true if one did.
-bool moveAlong(Cuboid& box, double Vec3d::* axis, double distance, const std::vector<Cuboid>& walls)
+bool moveAlong(Cuboid& box, double Vec3d::* axis, double distance, std::span<const Cuboid> walls)
 {
     bool stopped = false;
     for (const Cuboid& wall : walls) {
@@ -134,22 +135,28 @@ std::optional<double> hitDistance(const Ray& ray, const Cuboid& box)
         return std::nullopt;
     }
 
+    Vec3d half = box.size / 2;
+    return moving::enterDistance(ray.start, ray.direction / length, box.center - half, box.center + half);
+}
+
+std::optional<double> moving::enterDistance(Vec3d start, Vec3d direction, Vec3d low, Vec3d high)
+{
     // The ray is between the two sides of each axis for a part of its way. It's in the box
     // where all three parts overlap.
     double enter = 0;
     double leave = std::numeric_limits<double>::infinity();
     for (auto axis : Axes) {
-        double low = box.center.*axis - box.size.*axis / 2 - ray.start.*axis;
-        double high = box.center.*axis + box.size.*axis / 2 - ray.start.*axis;
-        double speed = ray.direction.*axis / length;
+        double toLow = low.*axis - start.*axis;
+        double toHigh = high.*axis - start.*axis;
+        double speed = direction.*axis;
         if (speed == 0) {
-            if (low > 0 || high < 0) {
+            if (toLow > 0 || toHigh < 0) {
                 return std::nullopt; // it goes past the box
             }
             continue;
         }
-        enter = std::max(enter, std::min(low / speed, high / speed));
-        leave = std::min(leave, std::max(low / speed, high / speed));
+        enter = std::max(enter, std::min(toLow / speed, toHigh / speed));
+        leave = std::min(leave, std::max(toLow / speed, toHigh / speed));
     }
     return enter <= leave ? std::optional{enter} : std::nullopt;
 }
@@ -186,19 +193,23 @@ std::optional<double> hitDistance(const Ray& ray, const std::vector<Cuboid>& wal
     return nearest;
 }
 
-Sides3d move(Cuboid& box, Vec3d distance, const std::vector<Cuboid>& walls)
+bool moving::isInside(const Cuboid& box, const Cuboid& wall)
 {
-    Sides3d stopped;
+    return overlaps(box, wall, Tiny);
+}
 
-    for (const Cuboid& wall : walls) {
-        if (overlaps(box, wall, Tiny)) {
-            Vec3d way = pushOut(box, wall);
-            box.center += way;
-            stopped.bottom |= way.y > 0;
-            stopped.top |= way.y < 0;
-        }
+void moving::pushOutOf(const Cuboid& wall, Cuboid& box, Sides3d& stopped)
+{
+    if (isInside(box, wall)) {
+        Vec3d way = pushOut(box, wall);
+        box.center += way;
+        stopped.bottom |= way.y > 0;
+        stopped.top |= way.y < 0;
     }
+}
 
+void moving::moveInSteps(Cuboid& box, Vec3d distance, std::span<const Cuboid> walls, Sides3d& stopped)
+{
     // Small steps, so that a fast diagonal move goes past the same walls as a slow one
     double longest = std::max({std::abs(distance.x), std::abs(distance.y), std::abs(distance.z)});
     double shortest = std::min({box.size.x, box.size.y, box.size.z});
@@ -216,7 +227,21 @@ Sides3d move(Cuboid& box, Vec3d distance, const std::vector<Cuboid>& walls)
             (step.y > 0 ? stopped.top : stopped.bottom) = true;
         }
     }
+}
+
+Sides3d move(Cuboid& box, Vec3d distance, const std::vector<Cuboid>& walls)
+{
+    Sides3d stopped;
+    for (const Cuboid& wall : walls) {
+        moving::pushOutOf(wall, box, stopped);
+    }
+    moving::moveInSteps(box, distance, walls, stopped);
     return stopped;
+}
+
+Sides3d move(Cuboid& box, Vec3d distance, std::initializer_list<Cuboid> walls)
+{
+    return move(box, distance, std::vector<Cuboid>(walls));
 }
 
 } // namespace mssm

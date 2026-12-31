@@ -34,5 +34,6 @@
 #include "pointing.h"
 #include "rotation.h"
 #include "shapes3d.h"
+#include "walls.h"
 
 #endif // GAME3D_H

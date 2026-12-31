@@ -230,6 +230,17 @@ TEST_F(Object3dTest, WallsStopIt)
     expectNear(player.pos, {0.5, 1, -2});
     expectNear(player.velocity, {1, 0, 0});
     EXPECT_TRUE(stopped.bottom && stopped.front);
+
+    Walls fasterWalls;
+    for (const Cuboid& wall : walls) {
+        fasterWalls.add(wall);
+    }
+    Object3d other(Model::box(loader, {1, 2, 1}), {0, 1, 0});
+    other.velocity = {1, -5, -10};
+    stopped = other.update(0.5, fasterWalls);
+    expectNear(other.pos, {0.5, 1, -2});
+    expectNear(other.velocity, {1, 0, 0});
+    EXPECT_TRUE(stopped.bottom && stopped.front);
 }
 
 TEST_F(Object3dTest, TouchesWithItsBox)
