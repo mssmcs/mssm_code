@@ -17,7 +17,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr int windowWidth = 400;
-constexpr int windowHeight = 300;
+constexpr int windowHeight = 400;
 
 // A window that isn't on the screen. It gets its events from the test.
 class TestWindow : public CoreWindow
@@ -293,7 +293,7 @@ TEST_F(WidgetsTest, GoesInTheChosenCorner)
     const Color background = backend.frame.background;
     const std::vector<std::pair<Corner, Vec2d>> corners{
         {Corner::topLeft, {30, 20}}, {Corner::topRight, {370, 20}},
-        {Corner::bottomLeft, {30, 280}}, {Corner::bottomRight, {370, 280}}};
+        {Corner::bottomLeft, {30, windowHeight - 20}}, {Corner::bottomRight, {370, windowHeight - 20}}};
     for (auto& [corner, inside] : corners) {
         Widgets ui(*g, corner, VStack{Label{"Hello"}});
         frame(ui);
@@ -763,6 +763,7 @@ TEST_F(SettingsPanelTest, ShowsWhatWorksInTheProgram)
         frame(panel);
         bool smoothChanged = false;
         bool shadowsChanged = false;
+        bool farDetailChanged = false;
         bool glowChanged = false;
         bool cornersChanged = false;
         for (int y = 20; y < lastY; y += 8) {
@@ -771,18 +772,19 @@ TEST_F(SettingsPanelTest, ShowsWhatWorksInTheProgram)
                 window.settings().uiSize = 1; // so the rows stay where they are
                 smoothChanged |= !window.settings().smoothEdges;
                 shadowsChanged |= window.settings().shadows != ShadowQuality::High;
+                farDetailChanged |= window.settings().farDetail != FarDetail::Normal;
                 glowChanged |= !window.settings().glow;
                 cornersChanged |= !window.settings().ambientOcclusion;
             }
         }
         fs::remove(file);
-        return std::tuple{smoothChanged, shadowsChanged, glowChanged, cornersChanged};
+        return std::tuple{smoothChanged, shadowsChanged, farDetailChanged, glowChanged, cornersChanged};
     };
     TestGraphics3d g3d(window, *canvas);
-    EXPECT_EQ(clickEverywhere(*g, 155), (std::tuple{false, false, false, false}));
+    EXPECT_EQ(clickEverywhere(*g, 155), (std::tuple{false, false, false, false, false}));
     window.hasQuality = true;
-    EXPECT_EQ(clickEverywhere(*g, 222), (std::tuple{true, false, false, false}));
-    EXPECT_EQ(clickEverywhere(g3d, 312), (std::tuple{true, true, true, true}));
+    EXPECT_EQ(clickEverywhere(*g, 222), (std::tuple{true, false, false, false, false}));
+    EXPECT_EQ(clickEverywhere(g3d, 345), (std::tuple{true, true, true, true, true}));
 }
 
 TEST_F(WidgetsTest, UiSizeSettingChangesEveryPanel)

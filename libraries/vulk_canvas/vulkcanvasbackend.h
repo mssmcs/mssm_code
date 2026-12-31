@@ -155,13 +155,9 @@ public:
     // signal when the window's next picture is free.
     VkSemaphore waitForNextFrame();
 
-    // Measures how long the graphics card draws each frame, without its waiting. That is only for
-    // finding out what is slow, because the card then does all of its work after waiting for the
-    // window's picture. Does nothing if the card can't measure it.
-    void measureDrawing();
-
-    // Of the last frame that is known to be done, or 0
-    double getDrawingMs() const { return drawingMs; }
+    // With this, the card does all of its work after waiting for the window's picture
+    void measureDrawing() override;
+    double getDrawingMs() const override { return drawingMs; }
 
     // Implement CanvasBackend
     mssm::TextureId createTexture(int width, int height, mssm::TextureFormat format, mssm::TextureFilter filter) override;

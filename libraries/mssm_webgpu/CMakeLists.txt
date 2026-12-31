@@ -9,6 +9,8 @@ add_library(${NAME} STATIC
     webgpu_surface.cpp
     webgpu_glfw_surface.h
     webgpu_glfw_surface.cpp
+    webgpu_drawing_timer.h
+    webgpu_drawing_timer.cpp
     webgpu_canvas_backend.h
     webgpu_canvas_backend.cpp
     webgpu_lasting_backend.h

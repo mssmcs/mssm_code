@@ -12,6 +12,13 @@ enum class ShadowQuality {
     High = 2048
 };
 
+// How much detail things that are far away keep, compared to normal, in percent
+enum class FarDetail {
+    Low = 50, // faster, but some shapes visibly change when the camera comes closer
+    Normal = 100,
+    High = 200
+};
+
 // What the player can choose about the graphics. A program can change them at any time with
 // g.settings(), and they take effect at the next draw. SettingsPanel lets the player change them.
 struct GraphicsSettings
@@ -33,6 +40,7 @@ struct GraphicsSettings
     bool smoothEdges{true};                     // text and ellipses always have them
     bool glow{true};                            // the halos around what glows in 3D
     bool ambientOcclusion{true};                // if the program has any. See setAmbientOcclusion.
+    FarDetail farDetail{FarDetail::Normal};     // of models with many triangles
 
     bool showFrameTimes{false}; // a bar that shows what takes how long. See drawTimeStats.
 

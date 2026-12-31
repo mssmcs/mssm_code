@@ -42,6 +42,7 @@ private:
     std::map<TextureId, Texture>         textures;
     std::map<MeshId, Mesh>               meshes;
     std::map<EffectId, Effect>           effects;
+    bool                                 isMeasuring{false};
 
     WebGpuCanvasBackend& connected();
 
@@ -66,9 +67,12 @@ public:
     MeshId createSimplerMesh(MeshId mesh, const std::vector<uint32_t>& indices) override;
     void destroyMesh(MeshId mesh) override;
     bool hasEffects() const override { return true; }
+    bool hasCutOuts() const override { return true; }
     CanvasEffect createEffect(const std::string& code, const std::string& name, EffectBlend blend) override;
     void destroyEffect(EffectId effect) override;
     void draw(const CanvasFrame& frame) override { connected().draw(frame); }
+    void measureDrawing() override;
+    double getDrawingMs() const override { return backend ? backend->getDrawingMs() : 0; }
 };
 
 } // namespace mssm

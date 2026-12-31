@@ -58,6 +58,12 @@ LayoutHelper::Wrapper SettingsPanel::makeWidgets(bool is3d)
                 makeChoice("Low", &GraphicsSettings::shadows, ShadowQuality::Low),
                 makeChoice("High", &GraphicsSettings::shadows, ShadowQuality::High),
             });
+            rows.push_back(HStack{
+                Label{"Far detail"},
+                makeChoice("Low", &GraphicsSettings::farDetail, FarDetail::Low),
+                makeChoice("Normal", &GraphicsSettings::farDetail, FarDetail::Normal),
+                makeChoice("High", &GraphicsSettings::farDetail, FarDetail::High),
+            });
             rows.push_back(CheckBox{"Glow", &settings.glow});
             rows.push_back(CheckBox{"Dark corners (ambient occlusion)", &settings.ambientOcclusion});
         }

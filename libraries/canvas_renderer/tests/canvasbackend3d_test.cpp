@@ -1030,6 +1030,35 @@ TEST_F(CanvasBackend3dTest, EllipsesGoOnTopOfEarlierAndUnderLater3d)
 // ----------------------------------------------------------------- shadows
 
 // A lamp, 20 pixels wide and high, in the middle of a window of 400 x 240 pixels. See CanvasFrame::glow.
+TEST_F(CanvasBackend3dTest, MeasuresHowLongTheGraphicsCardDraws)
+{
+    auto drawFrames = [&](int numShapes) {
+        std::vector<double> times;
+        screen->draw(100, 60, [&] {
+            for (int i = 0; i < 9; i++) {
+                canvas->beginFrame(100, 60);
+                for (int j = 0; j < numShapes; j++) {
+                    canvas->rect({0, 0}, 100, 60, TRANSPARENT, Color(255, 0, 0, 10));
+                }
+                canvas->endFrame();
+                times.push_back(backend().getDrawingMs());
+            }
+        });
+        std::ranges::sort(times);
+        return times[times.size() / 2];
+    };
+    EXPECT_EQ(drawFrames(1), 0) << "nobody asked for it";
+    backend().measureDrawing();
+    drawFrames(1);
+    double few = drawFrames(1);
+    if (few == 0) {
+        GTEST_SKIP() << "this graphics card can't measure it";
+    }
+    drawFrames(2000);
+    double many = drawFrames(2000);
+    EXPECT_GT(many, 3 * few);
+}
+
 class CanvasBackendGlowTest : public CanvasBackend3dTest
 {
 protected:
@@ -2746,4 +2775,230 @@ TEST_F(CanvasBackendLampTest, TakesTurnsWithALightOutside)
     drawScene(model, Kind::Mesh);
     expectShadowOnWall();
     EXPECT_EQ(drawWithLightOutside(), before);
+}
+
+class CanvasBackendCutOutTest : public CanvasBackendShadowTest
+{
+protected:
+    std::optional<CanvasImageLoader> images;
+    std::optional<CanvasMeshLoader>  loader;
+
+    void SetUp() override
+    {
+        CanvasBackendShadowTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        if (!backend().hasCutOuts()) {
+            GTEST_SKIP() << "it blends them";
+        }
+        images.emplace(backend());
+        loader.emplace(backend());
+        canvas->setShadowDistance(0);
+        canvas->setLightParams({0, 0, 1000}, WHITE);
+    }
+
+    void TearDown() override
+    {
+        loader.reset();
+        images.reset();
+    }
+
+    // The left half is there. What isn't has a color that should never show.
+    Image half(int size = 8, Color there = WHITE)
+    {
+        Image image(*images, size, size, there, true);
+        for (int y = 0; y < size; y++) {
+            for (int x = size / 2; x < size; x++) {
+                image.setPixel(x, y, Color(255, 0, 255, 0));
+            }
+        }
+        image.updatePixels();
+        return image;
+    }
+
+    // With the picture once instead of twice
+    static TriangularMesh<Vertex3dUV> card(double left, double bottom, double size, double z, Color color = WHITE)
+    {
+        auto mesh = square(left, bottom, size, z, color);
+        for (auto& vertex : mesh.vertices) {
+            vertex.uv = Vec2f{vertex.uv.x / 2, vertex.uv.y / 2};
+        }
+        return mesh;
+    }
+
+    StaticMesh cutOut(const TriangularMesh<Vertex3dUV>& mesh, const Image& image, double cutOut = 0.5)
+    {
+        return StaticMesh{*loader, mesh, image, SurfaceMaps{.cutOut = cutOut}};
+    }
+};
+
+TEST_F(CanvasBackendCutOutTest, OnlyWhatIsThereShowsAndHidesOthers)
+{
+    auto leaf = cutOut(card(-10, -10, 20, 1), half());
+    for (bool smooth : {true, false}) {
+        for (bool bright : {false, true}) {
+            canvas->beginFrame(100, 60);
+            canvas->setSmoothEdges(smooth);
+            canvas->setBrightGlow(bright ? 1 : 0);
+            canvas->drawMesh(leaf, model); // first, so it would hide the red square if it were blended
+            drawSquare(-20, -20, 40, 0, RED);
+            finish();
+            EXPECT_GT(at(42, 30).g, 100) << smooth << bright;
+            EXPECT_LE(at(57, 30).g, 5) << smooth << bright; // there can be a weak halo
+            EXPECT_LE(at(57, 30).b, 5) << smooth << bright;
+            EXPECT_GT(at(57, 30).r, 100) << smooth << bright;
+            EXPECT_GT(at(32, 30).r, 100) << smooth << bright;
+        }
+        canvas->setBrightGlow(0);
+    }
+}
+
+TEST_F(CanvasBackendCutOutTest, BothSidesShowWithTheLightThatFallsOnThem)
+{
+    canvas->setLightParams({0, 0, 1000}, WHITE); // behind the camera
+    auto sheet = card(-10, -10, 20, 0);
+    auto leaf = cutOut(sheet, half());
+    canvas->drawMesh(leaf, model);
+    finish();
+    const int front = at(42, 30).r;
+    EXPECT_GT(front, 200);
+
+    // The same from behind: the light is on the side that the camera sees
+    mat4x4 turned;
+    mat4x4_rotate_Y(turned, model, 3.14159265f);
+    canvas->beginFrame(100, 60);
+    canvas->drawMesh(leaf, turned);
+    finish();
+    EXPECT_NEAR(at(57, 30).r, front, 2);
+    EXPECT_EQ(at(42, 30), BLACK);
+
+    // Some of the light comes through
+    for (auto& matrix : {std::ref(model), std::ref(turned)}) {
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams({0, 0, -1000}, WHITE);
+        canvas->drawMesh(leaf, matrix.get());
+        finish();
+        const int behind = at(&matrix.get() == &model ? 42 : 57, 30).r;
+        EXPECT_LT(behind, front * 3 / 4);
+        EXPECT_GT(behind, front / 4);
+    }
+}
+
+TEST_F(CanvasBackendCutOutTest, NormalsAlongTheSurfaceStayTheSameOnBothSides)
+{
+    auto grass = card(-10, -10, 20, 0);
+    for (auto& vertex : grass.vertices) {
+        vertex.normal = Vec3f{0, 1, 0};
+    }
+    auto leaf = cutOut(grass, half());
+    int front = 0;
+    for (float turn : {0.0f, 3.14159265f}) {
+        mat4x4 turned;
+        mat4x4_rotate_Y(turned, model, turn);
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams({0, 1000, 0}, WHITE);
+        canvas->drawMesh(leaf, turned);
+        finish();
+        const int now = at(turn == 0 ? 42 : 57, 30).r;
+        EXPECT_GT(now, 150);
+        EXPECT_NEAR(now, turn == 0 ? now : front, 2);
+        front = now;
+    }
+}
+
+TEST_F(CanvasBackendCutOutTest, ShadowHasTheShapeOfThePicture)
+{
+    // The part that is there is as large as the other tests' square, and as much again isn't there
+    auto leaf = cutOut(card(-4, -8, 16, 4, RED), half());
+    canvas->setLightParams({-40, 0, 20}, WHITE);
+    for (bool isThere : {true, false}) {
+        canvas->beginFrame(100, 60);
+        canvas->setShadowDistance(60);
+        drawWall();
+        if (isThere) {
+            canvas->drawMesh(leaf, model);
+        }
+        finish();
+        if (isThere) {
+            EXPECT_NEAR(inShadow(), 25, 1);
+        }
+        else {
+            EXPECT_GT(inShadow(), 60);
+        }
+        for (int x : {69, 74, 80}) { // from the part that isn't there
+            EXPECT_GT(at(x, 30).r, 60) << isThere << " " << x;
+        }
+    }
+}
+
+TEST_F(CanvasBackendCutOutTest, ColorOfWhatIsNotThereDoesNotShowInTheDistance)
+{
+    // Every second pixel is there, so far away all of them are mixed
+    Image image(*images, 256, 256, GREEN, true);
+    fillCheckerboard(image, GREEN, Color(255, 0, 255, 0));
+    auto leaf = cutOut(card(-10, -10, 20, 0), image, 0.4);
+    canvas->drawMesh(leaf, model, {.glows = true});
+    finish();
+    EXPECT_GT(at(50, 30).g, 250);
+    EXPECT_LT(at(50, 30).r, 3);
+    EXPECT_LT(at(50, 30).b, 3);
+}
+
+TEST_F(CanvasBackendCutOutTest, WorksWithBonesHalosAndOcclusion)
+{
+    auto sheet = card(-10, -10, 20, 1);
+    TriangularMesh<SkinnedVertex> bent;
+    for (auto& vertex : sheet.vertices) {
+        bent.vertices.push_back({vertex, {0, 0, 0, 0}, {1, 0, 0, 0}});
+    }
+    bent.indices = sheet.indices;
+    auto image = half();
+    StaticMesh skinned{*loader, bent, image, SurfaceMaps{.cutOut = 0.5}};
+    auto plain = cutOut(sheet, image);
+    const std::vector<BoneMatrix> bones{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
+
+    auto pictureOf = [&](bool isSkinned) {
+        canvas->beginFrame(100, 60);
+        canvas->setLightParams({-40, 0, 20}, WHITE);
+        canvas->setShadowDistance(60);
+        canvas->setAmbientOcclusion(3);
+        drawWall();
+        MeshLook look{.tint = ORANGE, .glows = true};
+        if (isSkinned) {
+            look.bones = bones;
+        }
+        canvas->drawMesh(isSkinned ? skinned : plain, model, look);
+        finish();
+        return pixels;
+    };
+    auto withPlain = pictureOf(false);
+    const Color nextToIt = at(54, 45);
+    EXPECT_GT(nextToIt.r, nextToIt.b + 5); // the halo is around what is there
+    EXPECT_GT(at(54, 30).r, at(58, 30).r - 5);
+    EXPECT_EQ(withPlain, pictureOf(true));
+}
+
+TEST_F(CanvasBackendCutOutTest, CopiesInOneDrawLookLikeSeparateOnes)
+{
+    auto image = half();
+    auto first = cutOut(card(-5, -5, 10, 0), image);
+    auto second = cutOut(card(-5, -5, 10, 0, YELLOW), image, 0.8);
+    StaticMesh solid{*loader, card(-5, -5, 10, 0, BLUE)};
+    auto drawAll = [&](bool isSeparate) {
+        canvas->beginFrame(100, 60);
+        std::mt19937 random{5};
+        for (int i = 0; i < 200; i++) {
+            auto next = [&](int limit) { return static_cast<int>(random() % limit); };
+            mat4x4_translate(model, static_cast<float>(next(100) - 50), static_cast<float>(next(60) - 30), -0.01f * static_cast<float>(next(1000)));
+            const int which = next(3);
+            canvas->drawMesh(which == 0 ? first : which == 1 ? second : solid, model);
+            if (isSeparate) {
+                canvas->resetClip(); // so the next one can't join
+            }
+        }
+        finish();
+        return pixels;
+    };
+    EXPECT_EQ(drawAll(true), drawAll(false));
 }

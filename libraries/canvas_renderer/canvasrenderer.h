@@ -68,6 +68,7 @@ private:
         MeshId mesh;
         const MeshBox* box;
         std::vector<CanvasInstance> instances;
+        TextureId cutOutTexture;
     };
     double       shadowDistance{0};
     CameraParams shadowCamera;
@@ -125,6 +126,7 @@ private:
     };
     std::vector<AreaToDraw> areasToDraw;
 
+    double farDetail{1};
     float  pixelsPerUnit{0}; // how many pixels something 1 unit large has, 1 unit away
     bool   viewChanged{true};
 
@@ -193,6 +195,7 @@ private:
         bool isOpaque;
         bool castsShadow;
         bool isOccluded;
+        bool isCutOut; // only if it's opaque
     };
     CanvasInstance instanceWith(const MeshLook& look, const SurfaceMaps& maps) const; // without its place and bones
     // Returns which draw copies of this version can join, or nothing if everything is clipped
@@ -226,6 +229,7 @@ public:
     void setSmoothEdges(bool smooth) { frame.smoothEdges = smooth; } // of everything but text and ellipses
     void setGlowAllowed(bool allowed) { hasGlow = allowed; } // without it, nothing has a halo
     void setOcclusionAllowed(bool allowed); // without it, there is no ambient occlusion
+    void setFarDetail(double amount) { farDetail = amount; } // with 0.5, models get their simpler versions twice as near
 
     // Canvas2d interface
     bool isDrawable() override { return frame.width > 0 && frame.height > 0; }

@@ -414,7 +414,7 @@ private:
     // The part that looks the same as this one, which has no triangles yet
     ModelPart& partLike(ModelPart look)
     {
-        auto lookOf = [](const ModelPart& part) { return std::tie(part.picture, part.bumps, part.roughnessAndMetal, part.roughness, part.metal); };
+        auto lookOf = [](const ModelPart& part) { return std::tie(part.picture, part.bumps, part.roughnessAndMetal, part.cutOut, part.roughness, part.metal); };
         for (auto& part : parts) {
             if (lookOf(part) == lookOf(look)) {
                 return part;
@@ -553,6 +553,9 @@ private:
                 throw problem(path, "its pictures aren't PNG or JPEG. Export it again with one of those");
             }
             look.picture = numberOf(*view->texture->image);
+            if (primitive.material->alpha_mode == cgltf_alpha_mode_mask) {
+                look.cutOut = std::max(primitive.material->alpha_cutoff, 0.0f);
+            }
         }
         else {
             view = nullptr;

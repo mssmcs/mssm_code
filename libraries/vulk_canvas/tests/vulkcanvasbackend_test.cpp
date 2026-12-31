@@ -123,31 +123,3 @@ TEST_F(VulkCanvasBackendTest, DestroysMeshesWhileTheGpuDraws)
     });
     EXPECT_EQ(at(50, 30), Color(50, 0, 0)); // the last one, because all are equally far away
 }
-
-TEST_F(VulkCanvasBackendTest, MeasuresHowLongTheGraphicsCardDraws)
-{
-    auto& vulkan = dynamic_cast<VulkCanvasBackend&>(backend());
-    auto drawFrames = [&](int numShapes) {
-        std::vector<double> times;
-        screen->draw(100, 60, [&] {
-            for (int i = 0; i < 9; i++) {
-                canvas->beginFrame(100, 60);
-                for (int j = 0; j < numShapes; j++) {
-                    canvas->rect({0, 0}, 100, 60, TRANSPARENT, Color(255, 0, 0, 10));
-                }
-                canvas->endFrame();
-                times.push_back(vulkan.getDrawingMs());
-            }
-        });
-        std::ranges::sort(times);
-        return times[times.size() / 2];
-    };
-    EXPECT_EQ(drawFrames(1), 0) << "nobody asked for it";
-    vulkan.measureDrawing();
-    drawFrames(1);
-    double few = drawFrames(1);
-    drawFrames(2000);
-    double many = drawFrames(2000);
-    EXPECT_GT(few, 0);
-    EXPECT_GT(many, 3 * few);
-}

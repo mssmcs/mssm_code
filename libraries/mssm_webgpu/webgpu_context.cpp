@@ -229,6 +229,13 @@ void WebGpuContext::connect(WGPUSurface surface)
     descriptor.deviceLostCallbackInfo.callback = onLost;
     descriptor.deviceLostCallbackInfo.userdata1 = this;
 
+    const WGPUFeatureName timestamps = WGPUFeatureName_TimestampQuery;
+    canMeasure = wgpuAdapterHasFeature(adapter.get(), timestamps);
+    if (canMeasure) {
+        descriptor.requiredFeatureCount = 1;
+        descriptor.requiredFeatures = &timestamps;
+    }
+
     WGPURequestDeviceCallbackInfo onDevice{};
     onDevice.mode = WGPUCallbackMode_AllowProcessEvents;
     onDevice.userdata1 = &deviceRequest;

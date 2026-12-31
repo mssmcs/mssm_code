@@ -78,6 +78,49 @@ double median(vector<double> values)
     return values[values.size() / 2];
 }
 
+// A trunk, and leaves on small flat cards around it. The picture has the leaf in its left half and the bark in its right half.
+Triangles treeTriangles()
+{
+    Triangles tree = cylinderTriangles(0.15, 3, WHITE);
+    for (auto& vertex : tree.vertices) {
+        vertex.pos.y += 1.5f;
+        vertex.uv = Vec2f{0.75f, 0.5f};
+    }
+    for (int i = 0; i < 1500; i++) {
+        // These numbers are spread evenly in a ball
+        const double height = 1 - 2 * (i + 0.5) / 1500;
+        const double angle = i * 2.4;
+        const double around = sqrt(1 - height * height);
+        const Vec3d  outward{around * cos(angle), height, around * sin(angle)};
+        const Vec3d  center = Vec3d{0, 4, 0} + outward * (1 + i % 7 / 7.0);
+        const Vec3d  across = Vec3d{cos(i * 1.3), 0.3 * sin(i * 0.7), sin(i * 1.3)} * 0.15;
+        const Vec3d  up = Vec3d{0.5 * sin(i * 0.9), 1, 0.5 * cos(i * 1.1)} * 0.15;
+        const auto   first = static_cast<uint32_t>(tree.vertices.size());
+        tree.vertices.push_back({center - across - up, outward, WHITE, Vec2f{0, 1}});
+        tree.vertices.push_back({center + across - up, outward, WHITE, Vec2f{0.5, 1}});
+        tree.vertices.push_back({center + across + up, outward, WHITE, Vec2f{0.5, 0}});
+        tree.vertices.push_back({center - across + up, outward, WHITE, Vec2f{0, 0}});
+        for (uint32_t corner : {0, 1, 2, 0, 2, 3}) {
+            tree.indices.push_back(first + corner);
+        }
+    }
+    return tree;
+}
+
+Image leafImage(Graphics3d& g)
+{
+    Image image(g, 128, 64, Color(110, 80, 50), true);
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) {
+            const double along = (y - 32) / 30.0;
+            const bool   isThere = abs(along) < 1 && abs(x - 32) < 18 * (1 - along * along);
+            image.setPixel(x, y, isThere ? Color(60 + x, 130 + y, 40) : Color(60, 130, 40, 0));
+        }
+    }
+    image.updatePixels();
+    return image;
+}
+
 struct Scene {
     string           name;
     function<void()> draw;
@@ -235,6 +278,13 @@ int main(int argc, char** argv)
         g.setLightParams(lightPosition, WHITE);
     };
 
+    // From close to the camera to far away
+    ModelCopies trees(Model::fromTriangles(g, treeTriangles(), Material{.picture = leafImage(g), .isCutOut = true}));
+    for (int i = 0; i < 3000; i++) {
+        const double distance = 10 + 390 * sqrt(i / 3000.0);
+        trees.add({(i * 37 % 101 / 50.0 - 1) * distance, -8, 60 - distance}, Rotation::yawPitchRoll(i, 0), 1 + i % 5 * 0.1);
+    }
+
     auto withOcclusion = [&](const function<void()>& drawScene) {
         g.setAmbientOcclusion(2);
         drawScene();
@@ -360,6 +410,8 @@ int main(int argc, char** argv)
         {"1,000 detailed balls all around", drawBalls},
         {"1,000 balls with shadows", [&] { g.setShadowDistance(150); drawBalls(); g.setShadowDistance(0); }},
         {"1,000 balls moved by bones", drawBentBalls},
+        {"3,000 trees with leaves", [&] { trees.draw(g); }},
+        {"3,000 trees with shadows", [&] { g.setShadowDistance(150); trees.draw(g); g.setShadowDistance(0); }},
         {"a wall", [&] { drawWall(); }},
         {"a wall, ambient occlusion", [&] { withOcclusion([&] { drawWall(); }); }},
         {"a wall with halos if it's bright", [&] { g.setBrightGlow(1); drawWall(); g.setBrightGlow(0); }},
@@ -385,16 +437,18 @@ int main(int argc, char** argv)
     if (build == "Debug") {
         build += OPTIMIZED_LIBRARIES ? ", with optimized libraries" : ", without optimized libraries";
     }
-    vector<string> results{build, format("{:34}{:>12}{:>12}", "", "CPU", "frame")};
+    vector<string> results{build, format("{:34}{:>12}{:>12}{:>12}", "", "CPU", "card", "frame")};
     for (auto& line : results) {
         cout << line << endl;
     }
 
     cpuMs(); // on Windows, the first call takes a while
+    g.getWindow()->measureDrawing();
 
     size_t         scene = 0;
     int            frame = 0;
     vector<double> cpuTimes;
+    vector<double> cardTimes;
     vector<double> wallTimes;
     double         lastCpu = 0;
     double         lastWall = 0;
@@ -410,14 +464,15 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 32 + 14 * i;
+                double y = 28 + 13.5 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;
                 }
-                g.text({40, y}, 16, results[i].substr(0, 34), WHITE);
-                g.text({500, y}, 16, results[i].substr(34, 12), WHITE, HAlign::right);
-                g.text({640, y}, 16, results[i].substr(46), WHITE, HAlign::right);
+                g.text({40, y}, 14, results[i].substr(0, 34), WHITE);
+                g.text({480, y}, 14, results[i].substr(34, 12), WHITE, HAlign::right);
+                g.text({610, y}, 14, results[i].substr(46, 12), WHITE, HAlign::right);
+                g.text({740, y}, 14, results[i].substr(58), WHITE, HAlign::right);
             }
             continue;
         }
@@ -426,15 +481,19 @@ int main(int argc, char** argv)
         double wall = wallMs();
         if (frame > NumWarmUpFrames) {
             cpuTimes.push_back(cpu - lastCpu);
+            cardTimes.push_back(g.getWindow()->getDrawingMs());
             wallTimes.push_back(wall - lastWall);
         }
         lastCpu = cpu;
         lastWall = wall;
 
         if (frame == NumWarmUpFrames + NumFrames) {
-            results.push_back(format("{:34}{:9.2f} ms{:9.2f} ms", scenes[scene].name, median(cpuTimes), median(wallTimes)));
+            const double card = median(cardTimes);
+            results.push_back(format("{:34}{:9.2f} ms{:>12}{:9.2f} ms", scenes[scene].name, median(cpuTimes),
+                                     card > 0 ? format("{:.2f} ms", card) : "?", median(wallTimes)));
             cout << results.back() << endl;
             cpuTimes.clear();
+            cardTimes.clear();
             wallTimes.clear();
             frame = 0;
             scene++;

@@ -1213,6 +1213,99 @@ TEST(MeshSimplifierTest, TilesOfALandscapeKeepTheirEdges)
     }
 }
 
+// A trunk and leaves in all directions. Each leaf is a square with both sides, and touches others.
+static TriangularMesh<Vertex3dUV> treeTriangles(int numLeaves)
+{
+    TriangularMesh<Vertex3dUV> tree;
+    auto addQuad = [&](const Vec3d& center, const Vec3d& across, const Vec3d& up) {
+        auto first = static_cast<uint32_t>(tree.vertices.size());
+        for (auto [x, y] : {std::pair{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) {
+            tree.vertices.push_back(Vertex3dUV{center + across * x + up * y, Vec3d{0, 1, 0}, WHITE, Vec2f{(x + 1) / 2.0f, (1 - y) / 2.0f}});
+        }
+        for (uint32_t i : {0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2}) {
+            tree.indices.push_back(first + i);
+        }
+    };
+    addQuad({0, 2, 0}, {0.3, 0, 0}, {0, 2, 0});
+    tree.indices.resize(6);
+    std::mt19937 random{3};
+    auto next = [&] { return static_cast<double>(random() % 1000) / 500 - 1; };
+    for (int i = 0; i < numLeaves; i++) {
+        double turn = 3 * next();
+        addQuad({2 * next(), 5 + 2 * next(), 2 * next()}, Vec3d{std::cos(turn), 0, std::sin(turn)} * 0.1, {0, 0.1, 0});
+    }
+    return tree;
+}
+
+TEST(MeshSimplifierTest, TreesGetFewerButLargerLeaves)
+{
+    auto tree = treeTriangles(2000);
+    auto versions = simplifyLeaves(tree.vertices, tree.indices);
+    ASSERT_EQ(versions.size(), 4u);
+    auto areaOf = [](const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) {
+        double area = 0;
+        for (size_t i = 0; i < indices.size(); i += 3) {
+            const Vec3d a{vertices[indices[i]].pos};
+            area += crossProduct(Vec3d{vertices[indices[i + 1]].pos} - a, Vec3d{vertices[indices[i + 2]].pos} - a).magnitude() / 2;
+        }
+        return area;
+    };
+    const double fullArea = areaOf(tree.vertices, tree.indices);
+    float errorBefore = 0;
+    const double parts[] = {0.4, 0.15, 0.05, 0.02};
+    for (size_t i = 0; i < versions.size(); i++) {
+        auto& version = versions[i];
+        EXPECT_NEAR(static_cast<double>(version.indices.size()) / static_cast<double>(tree.indices.size()), parts[i], 0.02);
+        EXPECT_GT(areaOf(version.vertices, version.indices), 0.6 * fullArea);
+        EXPECT_LT(areaOf(version.vertices, version.indices), 1.2 * fullArea);
+        EXPECT_GT(version.error, errorBefore);
+        errorBefore = version.error;
+        for (auto& vertex : version.vertices) { // so checking the full mesh's box is enough
+            EXPECT_LT(std::abs(vertex.pos.x), 2.11);
+            EXPECT_LT(std::abs(vertex.pos.z), 2.11);
+            EXPECT_GT(vertex.pos.y, -0.001);
+            EXPECT_LT(vertex.pos.y, 7.11);
+        }
+        // The trunk is still there
+        EXPECT_TRUE(std::ranges::any_of(version.vertices, [](auto& vertex) { return vertex.pos.y < 0.001f; }));
+    }
+}
+
+TEST(MeshSimplifierTest, CutOutsWithoutManyLeavesAreLikeOthers)
+{
+    auto ball = ballTriangles(10, WHITE);
+    auto versions = simplifyLeaves(ball.vertices, ball.indices);
+    auto same = simplify(ball.vertices, ball.indices);
+    ASSERT_EQ(versions.size(), same.size());
+    for (size_t i = 0; i < same.size(); i++) {
+        EXPECT_EQ(versions[i].indices, same[i].indices);
+        EXPECT_TRUE(versions[i].vertices.empty());
+    }
+}
+
+TEST(MeshSimplifierTest, SmallPiecesDisappearInTheDistance)
+{
+    // One large ball with many small ones around it, too small to get any simpler
+    auto many = ballTriangles(10, WHITE);
+    auto small = ballTriangles(0.2, WHITE, 6);
+    for (int i = 0; i < 200; i++) {
+        auto first = static_cast<uint32_t>(many.vertices.size());
+        for (auto vertex : small.vertices) {
+            vertex.pos = vertex.pos + Vec3f{static_cast<float>(12 * std::cos(i)), 0.1f * static_cast<float>(i) - 10, static_cast<float>(12 * std::sin(i))};
+            many.vertices.push_back(vertex);
+        }
+        for (uint32_t index : small.indices) {
+            many.indices.push_back(first + index);
+        }
+    }
+    auto versions = simplify(many.vertices, many.indices);
+    ASSERT_FALSE(versions.empty());
+    ASSERT_FALSE(versions.back().indices.empty());
+    for (uint32_t index : versions.back().indices) {
+        EXPECT_LT(Vec3d{many.vertices.at(index).pos}.magnitude(), 10.01); // only the large one is left
+    }
+}
+
 TEST(MeshSimplifierTest, StopsWithoutDoingTheRest)
 {
     auto ball = ballTriangles(10, WHITE);
@@ -1245,6 +1338,72 @@ TEST(MeshSimplifierTest, CanDoOneRightNow)
     }
     simplifier.finish();
     EXPECT_EQ(jobs[0]->versions().size(), 3u);
+}
+
+class CanvasRendererCutOutTest : public CanvasRenderer3dTest
+{
+protected:
+    CanvasImageLoader images{backend};
+    Image leaf{images, 8, 8, std::vector<Color>(64, Color(0, 200, 0, 100)), true}; // see-through, unless it's cut out
+    mat4x4 model;
+
+    void SetUp() override
+    {
+        CanvasRenderer3dTest::SetUp();
+        backend.allowsCutOuts = true;
+        mat4x4_identity(model);
+        canvas->beginFrame(200, 100);
+    }
+};
+
+TEST_F(CanvasRendererCutOutTest, IsOpaqueAndHasShadows)
+{
+    StaticMesh cutOut{loader, triangle(), leaf, SurfaceMaps{.cutOut = 0.25}};
+    StaticMesh blended{loader, triangle(), leaf};
+    canvas->setLightParams({0, 100, 100}, WHITE);
+    canvas->setShadowDistance(50);
+    canvas->drawMesh(blended, model);
+    canvas->drawMesh(cutOut, model);
+    auto& draws = finish();
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_FALSE(draws[0].isCutOut);
+    EXPECT_TRUE(draws[1].isCutOut);
+    EXPECT_EQ(backend.frame.instances.at(draws[0].firstInstance).cutOut, 0.0f);
+    EXPECT_EQ(backend.frame.instances.at(draws[1].firstInstance).cutOut, 0.25f);
+    ASSERT_FALSE(backend.frame.shadows.casters.empty()); // a blended one has no shadow
+    for (auto& caster : backend.frame.shadows.casters) {
+        EXPECT_EQ(caster.cutOutTexture, draws[1].texture);
+    }
+}
+
+TEST_F(CanvasRendererCutOutTest, IsBlendedIfItHasToBe)
+{
+    StaticMesh cutOut{loader, triangle(), leaf, SurfaceMaps{.cutOut = 0.25}};
+    canvas->drawMesh(cutOut, model, {.tint = Color(255, 255, 255, 100)});
+    EXPECT_FALSE(finish().at(0).isCutOut);
+    EXPECT_EQ(backend.frame.instances.at(0).cutOut, 0.0f);
+
+    backend.allowsCutOuts = false;
+    StaticMesh other{loader, triangle(), leaf, SurfaceMaps{.cutOut = 0.25}};
+    canvas->beginFrame(200, 100);
+    canvas->drawMesh(other, model);
+    EXPECT_FALSE(finish().at(0).isCutOut);
+    EXPECT_EQ(backend.frame.instances.at(0).cutOut, 0.0f);
+}
+
+TEST_F(CanvasRendererCutOutTest, DrawsEachTriangleOnlyOnceIfItHasBothSides)
+{
+    auto sheet = triangle();
+    sheet.indices = {0, 1, 2, 0, 2, 1};
+    StaticMesh bothSides{loader, sheet, leaf, SurfaceMaps{.cutOut = 0.5}};
+    canvas->beginFrame(200, 100);
+    canvas->drawMesh(bothSides, model);
+    EXPECT_EQ(backend.meshes.at(finish().at(0).mesh).indices, (std::vector<uint32_t>{0, 1, 2}));
+
+    StaticMesh blended{loader, sheet, leaf};
+    canvas->beginFrame(200, 100);
+    canvas->drawMesh(blended, model);
+    EXPECT_EQ(backend.meshes.at(finish().at(0).mesh).indices, sheet.indices);
 }
 
 // Sees 100 pixels for each unit that's 1 away

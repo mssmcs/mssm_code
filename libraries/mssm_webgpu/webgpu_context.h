@@ -21,6 +21,7 @@ private:
     WebGpuQueue    queue;
     WebGpuBuffer   probe; // see isLost
     bool           lost{false};
+    bool           canMeasure{false};
 
     static void onError(WGPUDevice const*, WGPUErrorType, WGPUStringView message, void* context, void*);
     static void onLost(WGPUDevice const*, WGPUDeviceLostReason, WGPUStringView message, void* context, void*);
@@ -47,6 +48,9 @@ public:
     // driver was restarted. That's for good: only a new device works again. wgpu-native ends the
     // whole program if it gets a frame or commands after that, so ask right before.
     bool isLost();
+
+    // Whether it can measure how long it works on something
+    bool canMeasureDrawing() const { return canMeasure; }
 
     // The GPU's name and the graphics API in use, such as "GeForce RTX 3060 (D3D12)"
     std::string description() const;

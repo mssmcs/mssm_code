@@ -183,7 +183,7 @@ struct Settings {
     shadowViewSize: f32, // how many of the map's pixels each view is wide and high
     skyLight: f32, // how much light the sky gives, or 0 without one
     numLights: i32, // besides the one above
-    flags: i32, // as in CanvasDraw3d::flags, plus 32 if the light has six views
+    flags: i32, // as in CanvasDraw3d::flags, plus 32 if the light has six views, plus 128 without smooth edges
     skyTurn: f32, // to the left, in radians
     exposure: f32, // as in CanvasDraw3d
     brightHalo: f32, // also
@@ -221,7 +221,7 @@ struct Vertex {
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
     @location(4) @interpolate(flat) glows: vec2f, // 1 if light doesn't change the color, and how strong the halo is
-    @location(5) @interpolate(flat) material: vec2f, // roughness and metal, as in CanvasInstance
+    @location(5) @interpolate(flat) material: vec3f, // roughness, metal and cutOut, as in CanvasInstance
 }
 
 // Returns zero for a vector with no direction, instead of dividing by zero
@@ -245,7 +245,7 @@ struct Instance {
     @location(10) tint: vec4f,
     @location(11) glows: vec2f, // glows and halo
     @location(12) firstBone: u32, // of a mesh with bones
-    @location(13) material: vec2f, // roughness and metal
+    @location(13) material: vec3f, // roughness, metal and cutOut
 }
 
 fn modelMatrix(instance: Instance) -> mat4x4f {
@@ -286,14 +286,56 @@ fn skinnedVertexMain(input: VertexInput, instance: Instance, @location(4) boneNu
 }
 
 // These draw what the light sees, with its view as viewProjection. They only need the depth.
+fn placeIn(model: mat4x4f, input: VertexInput) -> vec4f {
+    return settings.viewProjection * model * vec4f(input.position, 1.0);
+}
+
 @vertex
 fn shadowVertexMain(input: VertexInput, instance: Instance) -> @builtin(position) vec4f {
-    return settings.viewProjection * modelMatrix(instance) * vec4f(input.position, 1.0);
+    return placeIn(modelMatrix(instance), input);
 }
 
 @vertex
 fn skinnedShadowVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> @builtin(position) vec4f {
-    return settings.viewProjection * bentMatrix(instance, boneNumbers, weights) * vec4f(input.position, 1.0);
+    return placeIn(bentMatrix(instance, boneNumbers, weights), input);
+}
+
+// The same for cut-outs, which also need to know what is there
+struct CutOutVertex {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) @interpolate(flat) cutOut: f32,
+}
+
+@vertex
+fn cutOutShadowVertexMain(input: VertexInput, instance: Instance) -> CutOutVertex {
+    return CutOutVertex(placeIn(modelMatrix(instance), input), input.uv, instance.material.z);
+}
+
+@vertex
+fn skinnedCutOutShadowVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> CutOutVertex {
+    return CutOutVertex(placeIn(bentMatrix(instance, boneNumbers, weights), input), input.uv, instance.material.z);
+}
+
+// How much of a pixel something with this alpha covers, if only what is at least as opaque as cutOut
+// is there. It's 0 or 1 everywhere but at the edges, which are about as wide as a pixel.
+//
+// The smaller copies of a picture have the average alpha, so thin leaves would disappear in the
+// distance. Making it larger there helps.
+fn covered(alpha: f32, uv: vec2f, cutOut: f32) -> f32 {
+    let size = vec2f(textureDimensions(image));
+    let across = dpdx(uv) * size;
+    let down = dpdy(uv) * size;
+    let copy = max(0.5 * log2(max(max(dot(across, across), dot(down, down)), 1e-9)), 0.0);
+    let larger = alpha * (1.0 + 0.25 * copy);
+    return clamp((larger - cutOut) / max(fwidth(larger), 1e-4) + 0.5, 0.0, 1.0);
+}
+
+@fragment
+fn cutOutShadowMain(vertex: CutOutVertex) {
+    if (covered(textureSample(image, textureSampler, vertex.uv).a, vertex.uv, vertex.cutOut) < 0.5) {
+        discard;
+    }
 }
 
 // Which of the light's six views has a point. See CanvasShadows in canvasbackend.h.
@@ -595,6 +637,10 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
     if (any(direct > vec3f(0.0))) {
         direct *= lightAt(surface.position, flatNormal, toLight);
     }
+    else if (vertex.material.z > 0.0) {
+        // Some of the light on the back of a leaf comes through
+        direct = 0.35 * max(-dot(normal, toLight), 0.0) * surface.color * lightAt(surface.position, -flatNormal, toLight);
+    }
     var ambient = 0.1 * surface.color;
     var skyLight = vec3f(0.0); // the program's light doesn't change this
     if (settings.skyLight > 0.0) {
@@ -660,16 +706,53 @@ fn brightTriangleMain(vertex: Vertex) -> TwoColors {
     return TwoColors(shown(pixel), vec4f(bright, pixel.alpha));
 }
 
+// The side of a cut-out that is seen. On its back, the normal is mirrored at the triangle. That turns a
+// normal at a right angle to the triangle around, and one along it stays the same. Grass often has those,
+// because it looks best with the same light as the ground.
+fn seenSide(vertex: Vertex) -> Vertex {
+    var seen = vertex;
+    let across = direction(cross(dpdx(vertex.worldPosition), dpdy(vertex.worldPosition)));
+    let toFront = across * sign(dot(across, settings.cameraPosition - vertex.worldPosition));
+    seen.normal -= 2.0 * min(dot(vertex.normal, toFront), 0.0) * toFront;
+    return seen;
+}
+
+// With smooth edges, the alpha says how many of a pixel's samples there are
+fn cutPixel(pixel: Pixel, vertex: Vertex) -> f32 {
+    let alpha = covered(pixel.alpha, vertex.uv, vertex.material.z);
+    if (alpha < select(0.01, 0.5, (settings.flags & 128) != 0)) {
+        discard;
+    }
+    return alpha;
+}
+
+@fragment
+fn cutOutMain(vertex: Vertex) -> @location(0) vec4f {
+    let pixel = trianglePixel(seenSide(vertex));
+    let alpha = cutPixel(pixel, vertex);
+    return vec4f(shown(pixel).rgb, alpha);
+}
+
+@fragment
+fn brightCutOutMain(vertex: Vertex) -> TwoColors {
+    let pixel = trianglePixel(seenSide(vertex));
+    let alpha = cutPixel(pixel, vertex);
+    let bright = select(vec3f(0.0), aboveWhite(pixel.light), pixel.isExposed);
+    return TwoColors(vec4f(shown(pixel).rgb, alpha), vec4f(bright, 1.0));
+}
+
 // Draws what the halos are made from. Dark colors have much weaker ones, because they don't look
 // like a light. The alpha says how much of a pixel is something with a halo. The Vulkan shader does the same.
 @fragment
 fn haloMain(vertex: Vertex) -> @location(0) vec4f {
     let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
+    let isThere = covered(color.a, vertex.uv, vertex.material.z);
     if (vertex.glows.y <= 0.0) {
         return vec4f(0.0); // a copy of the same mesh without a halo
     }
     let brightness = max(color.r, max(color.g, color.b));
-    return vec4f(color.rgb * (brightness * brightness * vertex.glows.y), color.a);
+    let alpha = select(color.a, isThere, vertex.material.z > 0.0);
+    return vec4f(color.rgb * (brightness * brightness * vertex.glows.y), alpha);
 }
 
 // Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on
@@ -705,7 +788,18 @@ fn vertexMain(@builtin(vertex_index) index: u32) -> Vertex {
 
 @fragment
 fn copyMain(vertex: Vertex) -> @location(0) vec4f {
-    return textureSample(image, textureSampler, vertex.uv);
+    let average = textureSample(image, textureSampler, vertex.uv);
+    // What is see-through often has another color, such as black or white. It shouldn't show at the
+    // edges of the rest, so the more opaque pixels count more.
+    let alphas = textureGather(3, image, textureSampler, vertex.uv);
+    let sum = dot(alphas, vec4f(1.0));
+    if (sum <= 0.0 || all(alphas == vec4f(alphas.x))) {
+        return average;
+    }
+    let red = dot(textureGather(0, image, textureSampler, vertex.uv), alphas);
+    let green = dot(textureGather(1, image, textureSampler, vertex.uv), alphas);
+    let blue = dot(textureGather(2, image, textureSampler, vertex.uv), alphas);
+    return vec4f(vec3f(red, green, blue) / sum, average.a);
 }
 
 const Pi = 3.14159265;
@@ -1153,7 +1247,7 @@ WebGpuShader WebGpuCanvasBackend::createShader(const char* code)
 
 WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader,
                                                    WGPUPipelineLayout layout, const char* vertexFunction, const char* fragmentFunction,
-                                                   WGPUPrimitiveTopology topology, TargetKind kind, bool is3d, EffectBlend blendMode, bool isHalo)
+                                                   WGPUPrimitiveTopology topology, TargetKind kind, bool is3d, EffectBlend blendMode, bool isHalo, bool isCutOut)
 {
     WGPUBlendState blend{};
     blend.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha};
@@ -1167,6 +1261,12 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     colorTarget.format = isHalo ? HaloShapesFormat : targetFormat;
     colorTarget.blend = &blend;
     colorTarget.writeMask = WGPUColorWriteMask_All;
+
+    if (isCutOut && !isHalo) {
+        // Its alpha only says how much of the pixel it covers
+        colorTarget.blend = nullptr;
+        colorTarget.writeMask = WGPUColorWriteMask_Red | WGPUColorWriteMask_Green | WGPUColorWriteMask_Blue;
+    }
 
     // 2D shapes and lines leave the second one as it is
     const bool isLines = topology == WGPUPrimitiveTopology_LineList; // these have no front
@@ -1196,10 +1296,11 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     descriptor.vertex.buffers = buffers.data();
     descriptor.primitive.topology = topology;
     descriptor.primitive.frontFace = WGPUFrontFace_CCW;
-    descriptor.primitive.cullMode = is3d && !isLines ? WGPUCullMode_Back : WGPUCullMode_None;
+    descriptor.primitive.cullMode = is3d && !isLines && !isCutOut ? WGPUCullMode_Back : WGPUCullMode_None;
     descriptor.depthStencil = kind != TargetKind::OnlyColor ? &depthState : nullptr;
     descriptor.multisample.count = numSamples;
     descriptor.multisample.mask = 0xFFFFFFFF;
+    descriptor.multisample.alphaToCoverageEnabled = isCutOut && !isHalo && numSamples > 1;
     descriptor.fragment = &fragment;
 
     WebGpuPipeline pipeline{wgpuDeviceCreateRenderPipeline(context.getDevice(), &descriptor)};
@@ -1319,70 +1420,92 @@ void WebGpuCanvasBackend::prepare3d()
     createPipelines3d(TargetKind::WithDepth);
 }
 
+namespace {
+
+// How the vertices and instances of 3D shapes are laid out
+struct VertexBuffers3d {
+    WGPUVertexAttribute    attributes[6]{};
+    WGPUVertexAttribute    instanceAttributes[8]{};
+    WGPUVertexBufferLayout plain[2]{};
+    WGPUVertexBufferLayout skinned[2]{}; // for meshes with bones
+
+    VertexBuffers3d()
+    {
+        attributes[0].format = WGPUVertexFormat_Float32x3;
+        attributes[0].offset = offsetof(Vertex3dUV, pos);
+        attributes[0].shaderLocation = 0;
+        attributes[1].format = WGPUVertexFormat_Float32x3;
+        attributes[1].offset = offsetof(Vertex3dUV, normal);
+        attributes[1].shaderLocation = 1;
+        attributes[2].format = WGPUVertexFormat_Float32x2;
+        attributes[2].offset = offsetof(Vertex3dUV, uv);
+        attributes[2].shaderLocation = 2;
+        attributes[3].format = WGPUVertexFormat_Float32x4;
+        attributes[3].offset = offsetof(Vertex3dUV, color);
+        attributes[3].shaderLocation = 3;
+
+        WGPUVertexBufferLayout vertices{};
+        vertices.stepMode = WGPUVertexStepMode_Vertex;
+        vertices.arrayStride = sizeof(Vertex3dUV);
+        vertices.attributeCount = 4;
+        vertices.attributes = attributes;
+
+        // A vertex with bones starts with an ordinary one
+        static_assert(offsetof(SkinnedVertex, corner) == 0);
+        attributes[4].format = WGPUVertexFormat_Uint16x4;
+        attributes[4].offset = offsetof(SkinnedVertex, bones);
+        attributes[4].shaderLocation = 4;
+        attributes[5].format = WGPUVertexFormat_Float32x4;
+        attributes[5].offset = offsetof(SkinnedVertex, weights);
+        attributes[5].shaderLocation = 5;
+
+        WGPUVertexBufferLayout skinnedVertices = vertices;
+        skinnedVertices.arrayStride = sizeof(SkinnedVertex);
+        skinnedVertices.attributeCount = 6;
+
+        for (uint32_t column = 0; column < 4; column++) {
+            instanceAttributes[column].format = WGPUVertexFormat_Float32x4;
+            instanceAttributes[column].offset = offsetof(CanvasInstance, model) + column * sizeof(vec4);
+            instanceAttributes[column].shaderLocation = 6 + column;
+        }
+        instanceAttributes[4].format = WGPUVertexFormat_Unorm8x4;
+        instanceAttributes[4].offset = offsetof(CanvasInstance, tint);
+        instanceAttributes[4].shaderLocation = 10;
+        static_assert(offsetof(CanvasInstance, halo) == offsetof(CanvasInstance, glows) + sizeof(float));
+        instanceAttributes[5].format = WGPUVertexFormat_Float32x2;
+        instanceAttributes[5].offset = offsetof(CanvasInstance, glows);
+        instanceAttributes[5].shaderLocation = 11;
+        instanceAttributes[6].format = WGPUVertexFormat_Uint32;
+        instanceAttributes[6].offset = offsetof(CanvasInstance, firstBone);
+        instanceAttributes[6].shaderLocation = 12;
+        static_assert(offsetof(CanvasInstance, metal) == offsetof(CanvasInstance, roughness) + sizeof(float));
+        static_assert(offsetof(CanvasInstance, cutOut) == offsetof(CanvasInstance, metal) + sizeof(float));
+        instanceAttributes[7].format = WGPUVertexFormat_Float32x3;
+        instanceAttributes[7].offset = offsetof(CanvasInstance, roughness);
+        instanceAttributes[7].shaderLocation = 13;
+
+        WGPUVertexBufferLayout instances{};
+        instances.stepMode = WGPUVertexStepMode_Instance;
+        instances.arrayStride = sizeof(CanvasInstance);
+        instances.attributeCount = 8;
+        instances.attributes = instanceAttributes;
+
+        plain[0] = vertices;
+        plain[1] = instances;
+        skinned[0] = skinnedVertices;
+        skinned[1] = instances;
+    }
+    VertexBuffers3d(const VertexBuffers3d&) = delete; // the layouts point to the attributes
+    VertexBuffers3d& operator=(const VertexBuffers3d&) = delete;
+};
+
+} // namespace
+
 void WebGpuCanvasBackend::createPipelines3d(TargetKind kind)
 {
-    WGPUVertexAttribute attributes[6]{};
-    attributes[0].format = WGPUVertexFormat_Float32x3;
-    attributes[0].offset = offsetof(Vertex3dUV, pos);
-    attributes[0].shaderLocation = 0;
-    attributes[1].format = WGPUVertexFormat_Float32x3;
-    attributes[1].offset = offsetof(Vertex3dUV, normal);
-    attributes[1].shaderLocation = 1;
-    attributes[2].format = WGPUVertexFormat_Float32x2;
-    attributes[2].offset = offsetof(Vertex3dUV, uv);
-    attributes[2].shaderLocation = 2;
-    attributes[3].format = WGPUVertexFormat_Float32x4;
-    attributes[3].offset = offsetof(Vertex3dUV, color);
-    attributes[3].shaderLocation = 3;
-
-    WGPUVertexBufferLayout vertices{};
-    vertices.stepMode = WGPUVertexStepMode_Vertex;
-    vertices.arrayStride = sizeof(Vertex3dUV);
-    vertices.attributeCount = 4;
-    vertices.attributes = attributes;
-
-    // A vertex with bones starts with an ordinary one
-    static_assert(offsetof(SkinnedVertex, corner) == 0);
-    attributes[4].format = WGPUVertexFormat_Uint16x4;
-    attributes[4].offset = offsetof(SkinnedVertex, bones);
-    attributes[4].shaderLocation = 4;
-    attributes[5].format = WGPUVertexFormat_Float32x4;
-    attributes[5].offset = offsetof(SkinnedVertex, weights);
-    attributes[5].shaderLocation = 5;
-
-    WGPUVertexBufferLayout skinnedVertices = vertices;
-    skinnedVertices.arrayStride = sizeof(SkinnedVertex);
-    skinnedVertices.attributeCount = 6;
-
-    WGPUVertexAttribute instanceAttributes[8]{};
-    for (uint32_t column = 0; column < 4; column++) {
-        instanceAttributes[column].format = WGPUVertexFormat_Float32x4;
-        instanceAttributes[column].offset = offsetof(CanvasInstance, model) + column * sizeof(vec4);
-        instanceAttributes[column].shaderLocation = 6 + column;
-    }
-    instanceAttributes[4].format = WGPUVertexFormat_Unorm8x4;
-    instanceAttributes[4].offset = offsetof(CanvasInstance, tint);
-    instanceAttributes[4].shaderLocation = 10;
-    static_assert(offsetof(CanvasInstance, halo) == offsetof(CanvasInstance, glows) + sizeof(float));
-    instanceAttributes[5].format = WGPUVertexFormat_Float32x2;
-    instanceAttributes[5].offset = offsetof(CanvasInstance, glows);
-    instanceAttributes[5].shaderLocation = 11;
-    instanceAttributes[6].format = WGPUVertexFormat_Uint32;
-    instanceAttributes[6].offset = offsetof(CanvasInstance, firstBone);
-    instanceAttributes[6].shaderLocation = 12;
-    static_assert(offsetof(CanvasInstance, metal) == offsetof(CanvasInstance, roughness) + sizeof(float));
-    instanceAttributes[7].format = WGPUVertexFormat_Float32x2;
-    instanceAttributes[7].offset = offsetof(CanvasInstance, roughness);
-    instanceAttributes[7].shaderLocation = 13;
-
-    WGPUVertexBufferLayout instances{};
-    instances.stepMode = WGPUVertexStepMode_Instance;
-    instances.arrayStride = sizeof(CanvasInstance);
-    instances.attributeCount = 8;
-    instances.attributes = instanceAttributes;
-
-    const WGPUVertexBufferLayout buffers[] = {vertices, instances};
-    const WGPUVertexBufferLayout skinnedBuffers[] = {skinnedVertices, instances};
+    const VertexBuffers3d layouts;
+    const auto& buffers = layouts.plain;
+    const auto& skinnedBuffers = layouts.skinned;
     const char* triangleFunction = kind == TargetKind::WithBright ? "brightTriangleMain" : "triangleMain";
     auto& pipelines = kind == TargetKind::WithBright ? brightPipelines3d : pipelines3d;
     pipelines.shapes2d = createPipeline2d(kind);
@@ -1400,6 +1523,48 @@ void WebGpuCanvasBackend::createPipelines3d(TargetKind kind)
         skinnedCasterPipeline = createDepthPipeline(skinnedBuffers, shader3d.get(), "skinnedShadowVertexMain", WGPUCullMode_None, WGPUCompareFunction_Greater);
         occluderPipeline = createDepthPipeline(buffers, shader3d.get(), "shadowVertexMain", WGPUCullMode_Back, WGPUCompareFunction_Less);
         skinnedOccluderPipeline = createDepthPipeline(skinnedBuffers, shader3d.get(), "skinnedShadowVertexMain", WGPUCullMode_Back, WGPUCompareFunction_Less);
+    }
+}
+
+// Most programs have no cut-outs, so these wait until there are some
+void WebGpuCanvasBackend::prepareCutOuts(const CanvasFrame& frame)
+{
+    auto isCutOut = [](const CanvasDraw3d& draw) { return draw.isCutOut; };
+    auto isCaster = [](const CanvasCaster& caster) { return caster.cutOutTexture != NoTexture; };
+    const bool hasCasters = std::ranges::any_of(frame.shadows.casters, isCaster);
+    if (!hasCasters && std::ranges::none_of(frame.draws3d, isCutOut)) {
+        return;
+    }
+    const VertexBuffers3d layouts;
+    auto create = [&](CutOutPipelines::Pair& pair, const char* fragmentFunction, TargetKind kind, bool isHalo) {
+        if (!pair.plain) {
+            pair.plain = createPipeline(layouts.plain, shader3d.get(), layout3d.get(), "vertexMain", fragmentFunction,
+                                        WGPUPrimitiveTopology_TriangleList, kind, true, EffectBlend::over, isHalo, true);
+            pair.skinned = createPipeline(layouts.skinned, shader3d.get(), layout3d.get(), "skinnedVertexMain", fragmentFunction,
+                                          WGPUPrimitiveTopology_TriangleList, kind, true, EffectBlend::over, isHalo, true);
+        }
+    };
+    if (frame.hasBrightHalos) {
+        create(cutOuts.bright, "brightCutOutMain", TargetKind::WithBright, false);
+    }
+    else {
+        create(cutOuts.triangles, "cutOutMain", TargetKind::WithDepth, false);
+    }
+    if (frame.glow > 0) {
+        create(cutOuts.halos, "haloMain", TargetKind::WithDepth, true);
+    }
+
+    auto createDepths = [&](CutOutPipelines::Pair& pair, WGPUCompareFunction nearer) {
+        if (!pair.plain) {
+            pair.plain = createDepthPipeline(layouts.plain, shader3d.get(), "cutOutShadowVertexMain", WGPUCullMode_None, nearer, "cutOutShadowMain");
+            pair.skinned = createDepthPipeline(layouts.skinned, shader3d.get(), "skinnedCutOutShadowVertexMain", WGPUCullMode_None, nearer, "cutOutShadowMain");
+        }
+    };
+    if (hasCasters) {
+        createDepths(cutOuts.casters, WGPUCompareFunction_Greater);
+    }
+    if (frame.occlusion.distance > 0) {
+        createDepths(cutOuts.occluders, WGPUCompareFunction_Less);
     }
 }
 
@@ -1422,6 +1587,9 @@ void WebGpuCanvasBackend::setSmoothEdges(bool smooth)
         }
     }
     brightPipelines3d = {};
+    cutOuts.triangles = {};
+    cutOuts.bright = {};
+    cutOuts.halos = {};
     if (pipelines3d.triangles) {
         createPipelines3d(TargetKind::WithDepth);
     }
@@ -1444,12 +1612,12 @@ void WebGpuCanvasBackend::createShadowMap(uint32_t width, uint32_t height)
 }
 
 WebGpuPipeline WebGpuCanvasBackend::createDepthPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction,
-                                                        WGPUCullMode hides, WGPUCompareFunction nearer)
+                                                        WGPUCullMode hides, WGPUCompareFunction nearer, const char* fragmentFunction)
 {
-    const WGPUBindGroupLayout settings = casterLayout.get();
+    const WGPUBindGroupLayout layouts[] = {casterLayout.get(), textureLayout.get()};
     WGPUPipelineLayoutDescriptor layoutDesc{};
-    layoutDesc.bindGroupLayoutCount = 1;
-    layoutDesc.bindGroupLayouts = &settings;
+    layoutDesc.bindGroupLayoutCount = fragmentFunction ? 2 : 1;
+    layoutDesc.bindGroupLayouts = layouts;
     WebGpuPipelineLayout layout{wgpuDeviceCreatePipelineLayout(context.getDevice(), &layoutDesc)};
 
     WGPUDepthStencilState depthState{};
@@ -1470,6 +1638,12 @@ WebGpuPipeline WebGpuCanvasBackend::createDepthPipeline(std::span<const WGPUVert
     descriptor.depthStencil = &depthState;
     descriptor.multisample.count = 1;
     descriptor.multisample.mask = 0xFFFFFFFF;
+    WGPUFragmentState fragment{};
+    if (fragmentFunction) {
+        fragment.module = shader;
+        fragment.entryPoint = view(fragmentFunction);
+        descriptor.fragment = &fragment;
+    }
     WebGpuPipeline pipeline{wgpuDeviceCreateRenderPipeline(context.getDevice(), &descriptor)};
     if (!pipeline) {
         throw std::runtime_error("WebGPU: could not set up depths for 3D");
@@ -2189,7 +2363,7 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
         s.numLights = static_cast<int32_t>(frame.lights.size());
-        s.flags = draw.flags() + (draw.hasShadows && shadows.numViews == 6 ? 32 : 0);
+        s.flags = draw.flags() + (draw.hasShadows && shadows.numViews == 6 ? 32 : 0) + (numSamples == 1 ? 128 : 0);
         s.skyLight = draw.skyLight;
         s.skyTurn = draw.skyTurn;
         s.exposure = draw.exposure;
@@ -2258,7 +2432,9 @@ void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& 
     const Mesh* mesh = draw.mesh == NoMesh ? nullptr : &meshes.at(draw.mesh);
     bool hasBones = mesh && mesh->hasBones;
     auto& pipelines = frame.hasBrightHalos ? brightPipelines3d : pipelines3d;
-    auto& pipeline = isHalo ? (hasBones ? skinnedHaloPipeline : haloPipeline)
+    auto& cutOut = isHalo ? cutOuts.halos : frame.hasBrightHalos ? cutOuts.bright : cutOuts.triangles;
+    auto& pipeline = draw.isCutOut ? (hasBones ? cutOut.skinned : cutOut.plain)
+                     : isHalo ? (hasBones ? skinnedHaloPipeline : haloPipeline)
                      : draw.isLines ? pipelines.lines : hasBones ? pipelines.skinned : pipelines.triangles;
 
     wgpuRenderPassEncoderSetPipeline(pass, pipeline.get());
@@ -2286,6 +2462,18 @@ void WebGpuCanvasBackend::drawCopies(WGPURenderPassEncoder pass, const CanvasFra
     }
 }
 
+// ordinary: without bones, then with
+void WebGpuCanvasBackend::setDepthPipeline(WGPURenderPassEncoder pass, const std::array<WGPURenderPipeline, 2>& ordinary, const CutOutPipelines::Pair& cutOut,
+                                           bool hasBones, TextureId cutOutTexture)
+{
+    if (cutOutTexture == NoTexture) {
+        wgpuRenderPassEncoderSetPipeline(pass, ordinary[hasBones ? 1 : 0]);
+        return;
+    }
+    wgpuRenderPassEncoderSetPipeline(pass, hasBones ? cutOut.skinned.get() : cutOut.plain.get());
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, textures.at(cutOutTexture).repeatingBindGroup.get(), 0, nullptr);
+}
+
 void WebGpuCanvasBackend::drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame)
 {
     WGPURenderPassDepthStencilAttachment depthAttachment{};
@@ -2309,7 +2497,7 @@ void WebGpuCanvasBackend::drawShadowMap(WGPUCommandEncoder encoder, const Canvas
                                              static_cast<float>(rect.width), static_cast<float>(rect.height), 0, 1);
         }
         const Mesh* mesh = caster.mesh == NoMesh ? nullptr : &meshes.at(caster.mesh);
-        wgpuRenderPassEncoderSetPipeline(pass.get(), mesh && mesh->hasBones ? skinnedCasterPipeline.get() : casterPipeline.get());
+        setDepthPipeline(pass.get(), {casterPipeline.get(), skinnedCasterPipeline.get()}, cutOuts.casters, mesh && mesh->hasBones, caster.cutOutTexture);
         drawCopies(pass.get(), frame, mesh, caster);
     }
     wgpuRenderPassEncoderEnd(pass.get());
@@ -2335,7 +2523,7 @@ void WebGpuCanvasBackend::makeOcclusion(WGPUCommandEncoder encoder, const Canvas
         auto settingsOffset = static_cast<uint32_t>(i * sizeof(Settings3d));
         auto clip = toPixels(draw.clip, frame, pictures.width, pictures.height);
         const Mesh* mesh = draw.mesh == NoMesh ? nullptr : &meshes.at(draw.mesh);
-        wgpuRenderPassEncoderSetPipeline(pass.get(), mesh && mesh->hasBones ? skinnedOccluderPipeline.get() : occluderPipeline.get());
+        setDepthPipeline(pass.get(), {occluderPipeline.get(), skinnedOccluderPipeline.get()}, cutOuts.occluders, mesh && mesh->hasBones, draw.isCutOut ? draw.texture : NoTexture);
         wgpuRenderPassEncoderSetBindGroup(pass.get(), 0, casterBindGroup.get(), 1, &settingsOffset);
         wgpuRenderPassEncoderSetScissorRect(pass.get(), clip.x, clip.y, clip.width, clip.height);
         drawCopies(pass.get(), frame, mesh, draw);
@@ -2355,6 +2543,11 @@ void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, const Ca
             if (id != NoTexture) {
                 makeSmallerCopies(encoder, textures.at(id));
             }
+        }
+    }
+    for (auto& caster : frame.shadows.casters) { // some of them don't show
+        if (caster.cutOutTexture != NoTexture) {
+            makeSmallerCopies(encoder, textures.at(caster.cutOutTexture));
         }
     }
 }
@@ -2497,6 +2690,13 @@ void WebGpuCanvasBackend::makeHalos(WGPUCommandEncoder encoder, const CanvasFram
     }
 }
 
+void WebGpuCanvasBackend::measureDrawing()
+{
+    if (!timer && context.canMeasureDrawing()) {
+        timer.emplace(context);
+    }
+}
+
 void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
 {
     if (!target) {
@@ -2524,7 +2724,14 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
         prepareHalos(frame);
     }
 
+    if (has3d) {
+        prepareCutOuts(frame);
+    }
+
     WebGpuCommandEncoder encoder{wgpuDeviceCreateCommandEncoder(context.getDevice(), nullptr)};
+    if (timer) {
+        timer->start(encoder.get());
+    }
     if (has3d) {
         makeSmallerCopies(encoder.get(), frame);
         makeBlurredSkies(encoder.get(), frame);
@@ -2591,12 +2798,18 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
         pass.reset();
     }
 
+    if (timer) {
+        timer->finish(encoder.get());
+    }
     WebGpuCommandBuffer commands{wgpuCommandEncoderFinish(encoder.get(), nullptr)};
     WGPUCommandBuffer commandList = commands.get();
     if (context.isLost()) {
         return;
     }
     wgpuQueueSubmit(context.getQueue(), 1, &commandList);
+    if (timer) {
+        timer->wasSubmitted();
+    }
 
     // Most programs draw the same textures in every frame. Others could need new groups all the time.
     auto wasUnused = [](auto& group) { return !std::exchange(group.second.isInUse, false); };

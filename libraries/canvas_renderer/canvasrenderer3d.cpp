@@ -305,8 +305,8 @@ std::optional<MeshId> CanvasRenderer::versionToDraw(CanvasMesh& mesh, const Copi
 // The distance is to the nearest point
 MeshId CanvasRenderer::versionToDraw(const CanvasMesh& mesh, float distance, float scale) const
 {
-    constexpr float MaxPixels = 0.5f; // that its surface can move
-    return distance > 0 && scale > 0 ? mesh.idWithin(MaxPixels * distance / (pixelsPerUnit * scale)) : mesh.id();
+    const float maxPixels = static_cast<float>(0.5 / farDetail); // that its surface can move
+    return distance > 0 && scale > 0 ? mesh.idWithin(maxPixels * distance / (pixelsPerUnit * scale)) : mesh.id();
 }
 
 // ------------------------------------------------------------------ lights
@@ -472,7 +472,8 @@ std::vector<CanvasInstance>& CanvasRenderer::hiddenCopies(const StaticMesh& mesh
 {
     auto [found, isNew] = hiddenCasterOf.try_emplace(version, hiddenCasters.size());
     if (isNew) {
-        hiddenCasters.push_back({version, canvasMesh.getBoneCount() == 0 ? &canvasMesh.getBox() : nullptr, {}});
+        hiddenCasters.push_back({version, canvasMesh.getBoneCount() == 0 ? &canvasMesh.getBox() : nullptr, {},
+                                 canvasMesh.isCutOut() ? canvasMesh.getTexture()->textureIndex() : NoTexture});
         meshesInUse.push_back(mesh.internal);
     }
     return hiddenCasters[found->second].instances;
@@ -485,12 +486,12 @@ void CanvasRenderer::collectCasters()
     for (size_t i = 0; i < frame.draws3d.size(); i++) {
         if (drawsCast[i]) {
             auto& draw = frame.draws3d[i];
-            casters.push_back({draw.mesh, draw.firstVertex, draw.vertexCount, draw.firstInstance, draw.instanceCount});
+            casters.push_back({draw.mesh, draw.firstVertex, draw.vertexCount, draw.firstInstance, draw.instanceCount, 0, draw.isCutOut ? draw.texture : NoTexture});
             casterBoxes.push_back(drawBoxes[i]);
         }
     }
     for (auto& hidden : hiddenCasters) {
-        casters.push_back({hidden.mesh, 0, 0, static_cast<uint32_t>(frame.instances.size()), static_cast<uint32_t>(hidden.instances.size())});
+        casters.push_back({hidden.mesh, 0, 0, static_cast<uint32_t>(frame.instances.size()), static_cast<uint32_t>(hidden.instances.size()), 0, hidden.cutOutTexture});
         casterBoxes.push_back(hidden.box);
         frame.instances.insert(frame.instances.end(), hidden.instances.begin(), hidden.instances.end());
     }
@@ -943,7 +944,7 @@ std::optional<size_t> CanvasRenderer::drawFor(const StaticMesh& mesh, const Canv
     auto last = lastDrawOf.find(version);
     size_t index = last == lastDrawOf.end() ? frame.draws3d.size() : last->second;
     bool canJoin = index < frame.draws3d.size() && index >= firstWithSettings3d
-                   && frame.draws3d[index].draws2dBefore == frame.draws.size()
+                   && frame.draws3d[index].draws2dBefore == frame.draws.size() && frame.draws3d[index].isCutOut == kind.isCutOut
                    && (index + 1 == frame.draws3d.size() || (kind.isOpaque && index >= firstOpenDraw3d));
     if (!canJoin) {
         auto* draw = startDraw3d(kind.castsShadow, canvasMesh.getBoneCount() == 0 ? &canvasMesh.getBox() : nullptr);
@@ -952,6 +953,7 @@ std::optional<size_t> CanvasRenderer::drawFor(const StaticMesh& mesh, const Canv
         }
         draw->mesh = version;
         draw->hasOcclusion = kind.isOccluded;
+        draw->isCutOut = kind.isCutOut;
         if (auto* texture = canvasMesh.getTexture()) {
             draw->texture = texture->textureIndex();
         }
@@ -976,7 +978,9 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     CanvasInstance instance = instanceWith(look, canvasMesh.getMaps());
     mat4x4_dup(instance.model, model);
 
-    MeshKind kind{.isOpaque = look.tint.a == 255 && canvasMesh.isOpaque(), .castsShadow = false, .isOccluded = false};
+    MeshKind kind{.isOpaque = look.tint.a == 255 && canvasMesh.isOpaque(), .castsShadow = false, .isOccluded = false, .isCutOut = false};
+    kind.isCutOut = kind.isOpaque && canvasMesh.isCutOut();
+    instance.cutOut = kind.isCutOut ? static_cast<float>(canvasMesh.getMaps().cutOut) : 0.0f;
     kind.castsShadow = kind.isOpaque && !look.glows && updateShadows();
     auto& shadows = frame.shadows;
     std::optional<MeshBox> box = canvasMesh.boxWith(look.bones);
@@ -1039,7 +1043,9 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
         const auto& area = areas[toDraw.area];
         auto inArea = copies.subspan(toDraw.firstCopy, area.numCopies);
 
-        MeshKind kind{.isOpaque = area.isOpaque && canvasMesh.isOpaque(), .castsShadow = false, .isOccluded = false};
+        MeshKind kind{.isOpaque = area.isOpaque && canvasMesh.isOpaque(), .castsShadow = false, .isOccluded = false, .isCutOut = false};
+        kind.isCutOut = kind.isOpaque && canvasMesh.isCutOut();
+        instance.cutOut = kind.isCutOut ? static_cast<float>(canvasMesh.getMaps().cutOut) : 0.0f;
         kind.castsShadow = kind.isOpaque && !look.glows && updateShadows();
         auto& shadows = frame.shadows;
         const MeshBox box{area.center, area.halfSize};

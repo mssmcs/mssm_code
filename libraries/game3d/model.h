@@ -38,6 +38,11 @@ struct Material {
     std::optional<Image> bumps{};      // the "normal map". The shape stays flat, but light shows bumps.
     std::optional<Image> roughness{};  // black for a mirror, and white for something dull
     std::optional<Image> metal{};      // white for metal, and black for everything else
+
+    // For leaves, grass and fences: the see-through parts of the picture are cut away. The others are
+    // solid, so they have shadows, both of their sides show, and they can be in any order.
+    // For now this only works with WebGPU. With Vulkan, the picture is blended as usual.
+    bool isCutOut{false};
 };
 
 // What a shape is covered with. You never have to type this: pass a color, an Image or a Material.
@@ -152,7 +157,8 @@ public:
     // an Object3d can play them.
     //
     // glTF files can also have pictures for bumps, roughness and metal, as in a Material. Pictures
-    // of these that are missing or aren't PNG or JPEG are left out.
+    // of these that are missing or aren't PNG or JPEG are left out. Leaves and other parts with the
+    // alpha mode "mask" are cut out, as with isCutOut in a Material.
     static Model load(Loader3d g, const std::string& file);
     static Model load(Loader3d g, const std::string& file, double longestSide);
 

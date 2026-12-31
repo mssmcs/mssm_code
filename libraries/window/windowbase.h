@@ -77,6 +77,12 @@ public:
     GraphicsSettings& settings() { return graphicsSettings; }
     // Whether the settings besides vsync and full screen do something
     virtual bool hasQualitySettings() const { return false; }
+
+    // How long the graphics card drew an earlier frame. It's 0 until measureDrawing is called, and it
+    // stays 0 if that can't be measured.
+    virtual void measureDrawing() {}
+    virtual double getDrawingMs() const { return 0; }
+
     bool isVsyncForced() const { return forcedVsync.has_value(); } // so the setting does nothing
 
     // For something on top of the game that needs the keyboard and mouse. The program's Graphics
