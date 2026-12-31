@@ -1,16 +1,19 @@
 #ifndef WALLS_H
 #define WALLS_H
 
+#include "boxtree.h"
 #include "shapes3d.h"
 
 #include <cstddef>
-#include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
 namespace mssm {
 
+class Ground;
 class ModelCopies;
+class Object3d;
 
 // Boxes that stop things, like a vector<Cuboid>, but it only looks at those nearby. With
 // thousands of them, that's much faster:
@@ -27,29 +30,19 @@ class ModelCopies;
 //     }
 //
 // It's for walls that stay where they are. After more are added, the next use takes longer,
-// because it sorts all of them by where they are. So it's best to add them before the loop.
+// because it sorts all boxes by where they are. So it's best to add them before the loop.
 class Walls
 {
-    // A tree. Each node has all of the walls in a region, and its two children have half of them each.
-    struct Node {
-        Vec3d    low; // the corners of a box around its walls
-        Vec3d    high;
-        uint32_t first; // in order
-        uint32_t count;
-        uint32_t second; // its second child, or 0 if it has none. The first one is the next node.
-    };
-
-    std::vector<Cuboid> walls; // as they were added
-    // These are made when they're needed
-    mutable std::vector<uint32_t> order; // indices of walls. Those of a node are together.
-    mutable std::vector<Node>     nodes;
+    std::vector<Cuboid>                        walls;   // as they were added
+    std::vector<std::shared_ptr<const Ground>> grounds; // each of them is sorted already
+    mutable BoxTree                            tree;    // of the walls. It's made when it's needed.
 
     void add(const std::vector<Cuboid>& more);
     void sort() const;
-    void addNode(uint32_t first, uint32_t count) const;
+    void moveOnGround(Cuboid& box, Vec3d distance, Sides3d& stopped) const;
+    void standOnGround(const Cuboid& before, Cuboid& box, Vec3d step, Sides3d& stopped) const;
 
-    template <typename TFound>
-    void visit(Vec3d low, Vec3d high, const TFound& found) const;
+    std::vector<Cuboid> aroundItsWay(const Cuboid& box, Vec3d distance) const;
 
     friend Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls);
     friend std::optional<double> hitDistance(const Ray& ray, const Walls& walls);
@@ -66,14 +59,32 @@ public:
     void add(const ModelCopies& copies);
     void add(const ModelCopies& copies, const Cuboid& part);
 
-    void clear(); // removes all of them
+    // A landscape with hills. Things stand on its triangles, wherever the object is now and however
+    // it's turned. Slopes of more than 50 degrees are too steep to walk up, and things slide down.
+    // Only what's below the middle of a thing counts, so a wide one goes into a slope a little.
+    //
+    //     Object3d island(Model::load(g, "island.glb", 500));
+    //     walls.addGround(island);
+    //
+    // Something that starts deep below the ground falls, so use groundBelow to put things on it.
+    void addGround(const Object3d& ground);
 
-    size_t size() const { return walls.size(); }
+    // How high the ground is below a place, or empty if there is none. This is only about
+    // addGround, not about boxes. With a high y, it's the highest ground:
+    //
+    //     if (auto height = walls.groundBelow({x, 1000, z})) {
+    //         trees.add({x, *height, z});
+    //     }
+    std::optional<double> groundBelow(Vec3d pos) const;
+
+    void clear(); // removes all of them, and the ground
+
+    size_t size() const { return walls.size(); } // the number of boxes
 
     std::vector<Cuboid> near(const Cuboid& box) const; // those that touch it, in the order they were added
 };
 
-// These do the same as with a vector<Cuboid>
+// These do the same as with a vector<Cuboid>, and the ground counts too
 Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls);
 std::optional<double> hitDistance(const Ray& ray, const Walls& walls);
 

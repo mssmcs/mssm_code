@@ -15,6 +15,8 @@ object3d.h object3d.cpp
 modelcopies.h modelcopies.cpp
 shapes3d.h shapes3d.cpp
 moving.h
+boxtree.h boxtree.cpp
+ground.h ground.cpp
 walls.h walls.cpp
 orbitcamera.h orbitcamera.cpp
 followcamera.h followcamera.cpp

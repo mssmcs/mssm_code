@@ -11,6 +11,7 @@
 
 #include <concepts>
 #include <memory>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -85,6 +86,7 @@ class Model
     struct Parts {
         std::vector<Part>                              parts; // one for each picture and material
         std::vector<Vec3f>                             corners;
+        std::vector<uint32_t>                          triangles; // 3 indices of corners for each
         std::shared_ptr<const Skeleton>                skeleton; // empty if the model has no animations
         std::vector<BoneMatrix>                        bones;    // for when nothing is playing
     };
@@ -100,6 +102,7 @@ class Model
                                                  const std::string& animation = "");
     friend class Object3d; // plays the animations
     friend class ModelCopies;
+    friend class Walls;
 public:
     static Model box(Loader3d g, Vec3d size, const Paint& paint = WHITE); // a picture is on all six sides
     static Model sphere(Loader3d g, double radius, const Paint& paint = WHITE); // a map of the world fits around it

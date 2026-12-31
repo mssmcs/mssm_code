@@ -65,6 +65,7 @@ Model::Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Pain
     for (const auto& vertex : triangles.vertices) {
         made->corners.push_back(vertex.pos);
     }
+    made->triangles = triangles.indices;
     *this = Model(made);
 }
 
@@ -175,6 +176,12 @@ void Model::LoadingFile::read()
     }
     BoxAround box;
     for (const auto& part : fileParts) {
+        auto numBefore = static_cast<uint32_t>(made->corners.size()); // one of these two is empty
+        for (const auto* indices : {&part.triangles.indices, &part.skinned.indices}) {
+            for (uint32_t index : *indices) {
+                made->triangles.push_back(numBefore + index);
+            }
+        }
         for (const auto& vertex : part.triangles.vertices) {
             made->corners.push_back(vertex.pos);
         }
