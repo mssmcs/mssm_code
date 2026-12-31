@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 
+#include "modelcopies.h"
 #include "moving.h"
 
 namespace mssm {
@@ -27,6 +28,22 @@ Vec3d highCorner(const Cuboid& box)
 void Walls::add(const Cuboid& wall)
 {
     walls.push_back(wall);
+    nodes.clear();
+}
+
+void Walls::add(const ModelCopies& copies)
+{
+    add(copies.boxes());
+}
+
+void Walls::add(const ModelCopies& copies, const Cuboid& part)
+{
+    add(copies.boxes(part));
+}
+
+void Walls::add(const std::vector<Cuboid>& more)
+{
+    walls.insert(walls.end(), more.begin(), more.end());
     nodes.clear();
 }
 

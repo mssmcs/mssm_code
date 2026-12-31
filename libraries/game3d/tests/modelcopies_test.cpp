@@ -267,3 +267,58 @@ TEST_F(ModelCopiesTest, ObjectsNeedTheSameModel)
     ModelCopies copies(Model::box(loader, {1, 1, 1}));
     EXPECT_THROW(copies.add(Object3d(Model::box(loader, {1, 1, 1}))), std::logic_error);
 }
+
+TEST_F(ModelCopiesTest, CanBeWalls)
+{
+    ModelCopies copies(Model::box(loader, {2, 4, 6}));
+    copies.add({10, 0, 0});
+    copies.add({20, 1, 0}, Rotation::yawPitchRoll(pi / 2, 0), 0.5);
+    Walls walls;
+    walls.add({{0, -5, 0}, {1, 1, 1}});
+    walls.add(copies);
+    ASSERT_EQ(walls.size(), 3u);
+    auto one = walls.near({{10, 0, 0}, {1, 1, 1}});
+    ASSERT_EQ(one.size(), 1u);
+    expectNear(one[0].center, {10, 0, 0});
+    expectNear(one[0].size, {2, 4, 6});
+    auto turned = walls.near({{20, 0, 0}, {1, 1, 1}});
+    ASSERT_EQ(turned.size(), 1u);
+    expectNear(turned[0].center, {20, 1, 0});
+    expectNear(turned[0].size, {3, 2, 1});
+}
+
+TEST_F(ModelCopiesTest, APartOfThemCanBeWalls)
+{
+    ModelCopies trees(Model::cone(loader, 3, 8));
+    trees.add({10, 0, 0}, Rotation::yawPitchRoll(0.6, 0), 2);
+    trees.add({30, 0, 0}, Rotation::yawPitchRoll(0, pi / 2)); // fell backward
+    Walls walls;
+    walls.add(trees, {{0, -3, 0}, {1, 2, 1}});
+    auto trunk = walls.near({{10, -6, 0}, {1, 1, 1}});
+    ASSERT_EQ(trunk.size(), 1u);
+    expectNear(trunk[0].center, {10, -6, 0});
+    expectNear(trunk[0].size, {2, 4, 2}); // it doesn't get thicker when it's turned
+    EXPECT_TRUE(walls.near({{10, 0, 0}, {1, 1, 1}}).empty()); // below the crown
+
+    auto fallen = walls.near({{30, 0, 0}, {1, 1, 10}});
+    ASSERT_EQ(fallen.size(), 1u);
+    expectNear(fallen[0].center, {30, 0, -3});
+    expectNear(fallen[0].size, {1, 1, 2});
+}
+
+// The part is where someone sees it when the model isn't turned by a copy
+TEST_F(ModelCopiesTest, WallsKnowThatTheModelIsTurned)
+{
+    ModelCopies copies(Model::box(loader, {2, 4, 6}).turned(pi / 2));
+    copies.add({10, 0, 0});
+    Walls walls;
+    walls.add(copies);
+    walls.add(copies, {{2, 5, 0}, {4, 2, 1}});
+    auto whole = walls.near({{10, 0, 0}, {1, 1, 1}});
+    ASSERT_EQ(whole.size(), 1u);
+    expectNear(whole[0].size, {6, 4, 2});
+    auto part = walls.near({{12, 5, 0}, {1, 1, 1}});
+    ASSERT_EQ(part.size(), 1u);
+    expectNear(part[0].center, {12, 5, 0});
+    expectNear(part[0].size, {4, 2, 1});
+}
