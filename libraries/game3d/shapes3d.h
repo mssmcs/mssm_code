@@ -3,6 +3,7 @@
 
 #include "vec3d.h"
 
+#include <initializer_list>
 #include <optional>
 #include <vector>
 
@@ -64,8 +65,9 @@ struct Sides3d {
 
 // Moves a box until a wall stops it, separately in each direction so that it slides along
 // walls. It can't jump over a wall, however fast it is. If it starts inside of a wall, it's
-// pushed out first. Object3d::update uses this.
+// pushed out first. Object3d::update uses this. With thousands of walls, use Walls.
 Sides3d move(Cuboid& box, Vec3d distance, const std::vector<Cuboid>& walls);
+Sides3d move(Cuboid& box, Vec3d distance, std::initializer_list<Cuboid> walls); // for {}, or a few in braces
 
 } // namespace mssm
 

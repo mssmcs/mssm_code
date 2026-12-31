@@ -155,6 +155,18 @@ int main()
 
 **The boxes that stop things don't turn.** `crate.box()` stays straight even if the crate is turned, so don't turn walls by a little.
 
+**With thousands of walls, use `Walls` instead of a `vector<Cuboid>`.** It only looks at the walls near the player, so it stays fast in a huge maze. Add them before the loop, because sorting them takes a while:
+
+```cpp
+Walls walls;
+walls.add({{0, -1, 0}, {40, 2, 40}});
+for (const Object3d& crate : crates) {
+    walls.add(crate.box());
+}
+```
+
+The rest of the program stays the same. `hitDistance(ray, walls)` works with it too.
+
 ## Shadows
 
 To turn on shadows in the program above, add this line after `g.setLightParams`:

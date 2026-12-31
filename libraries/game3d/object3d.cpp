@@ -20,6 +20,23 @@ Sides3d Object3d::update(double seconds, const std::vector<Cuboid>& walls)
 {
     Cuboid  moved = box();
     Sides3d stopped = move(moved, velocity * seconds, walls);
+    return finishUpdate(seconds, moved, stopped);
+}
+
+Sides3d Object3d::update(double seconds, const Walls& walls)
+{
+    Cuboid  moved = box();
+    Sides3d stopped = move(moved, velocity * seconds, walls);
+    return finishUpdate(seconds, moved, stopped);
+}
+
+Sides3d Object3d::update(double seconds, std::initializer_list<Cuboid> walls)
+{
+    return update(seconds, std::vector<Cuboid>(walls));
+}
+
+Sides3d Object3d::finishUpdate(double seconds, const Cuboid& moved, Sides3d stopped)
+{
     pos = moved.center;
     animator.update(seconds, animationSpeed);
 
