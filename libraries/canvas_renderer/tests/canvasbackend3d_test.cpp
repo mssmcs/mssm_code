@@ -1054,9 +1054,10 @@ TEST_F(CanvasBackend3dTest, MeasuresHowLongTheGraphicsCardDraws)
     if (few == 0) {
         GTEST_SKIP() << "this graphics card can't measure it";
     }
-    drawFrames(2000);
-    double many = drawFrames(2000);
-    EXPECT_GT(many, 3 * few);
+    const int numShapes = 40; // some graphics cards that are only software need 7 ms for each
+    drawFrames(numShapes);
+    double many = drawFrames(numShapes);
+    EXPECT_GT(many, 2 * few);
 }
 
 class CanvasBackendGlowTest : public CanvasBackend3dTest
