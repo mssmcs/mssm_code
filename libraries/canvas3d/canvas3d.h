@@ -67,6 +67,21 @@ struct MeshLook {
     std::span<const BoneMatrix> bones{};
 };
 
+// One of many copies of a mesh, for drawCopies
+struct MeshCopy {
+    mat4x4 modelMatrix;
+    Color  tint{WHITE};
+};
+
+// Some copies that are near each other. drawCopies leaves them out together if they're out of view.
+struct CopiesArea {
+    size_t numCopies{0};
+    Vec3f  center;          // of a box in the world that all of them fit in
+    Vec3f  halfSize;
+    float  largestScale{0}; // that any of their matrices has, in any direction
+    bool   isOpaque{true};  // whether the alpha of every tint is 255
+};
+
 // For the back ends: throws an error if the look doesn't have all of the bones that a mesh needs
 void checkBones(const StaticMesh& mesh, const MeshLook& look);
 
@@ -161,6 +176,12 @@ public:
 
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
+    // Looks like drawMesh for each of the copies, and is faster if there are many. They have their
+    // own tints instead of the look's. The areas split up the copies: the first one has the first
+    // copies, and so on. It's for copies that don't move, because then the areas stay the same. A
+    // ModelCopies in game3d does all of this.
+    virtual void drawCopies(const StaticMesh& mesh, std::span<const MeshCopy> copies, std::span<const CopiesArea> areas, const MeshLook& look = {}) = 0;
+
     virtual std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) = 0;
 };
 
@@ -252,6 +273,7 @@ public:
     void setAmbientOcclusion(double distance, double amount = 1) override { canvas->setAmbientOcclusion(distance, amount); }
     void setExposure(double amount) override { canvas->setExposure(amount); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
+    void drawCopies(const StaticMesh& mesh, std::span<const MeshCopy> copies, std::span<const CopiesArea> areas, const MeshLook& look = {}) override { canvas->drawCopies(mesh, copies, areas, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
 
     // Canvas2d interface

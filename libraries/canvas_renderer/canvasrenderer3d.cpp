@@ -171,6 +171,15 @@ uint8_t viewsWith(const StraightBox& box, const Vec3f& light)
 }
 
 // 0 for NaN
+CanvasMesh& canvasMeshOf(const StaticMesh& mesh)
+{
+    auto* canvasMesh = dynamic_cast<CanvasMesh*>(mesh.internal.get());
+    if (!canvasMesh) {
+        throw std::logic_error("This mesh was made for a different graphics back end");
+    }
+    return *canvasMesh;
+}
+
 float zeroToOne(double value)
 {
     return value > 0 ? static_cast<float>(std::min(value, 1.0)) : 0.0f;
@@ -250,8 +259,6 @@ bool CanvasRenderer::canSee(const MeshBox& box, const mat4x4& model)
 
 MeshId CanvasRenderer::versionToDraw(CanvasMesh& mesh, const std::optional<MeshBox>& box, const mat4x4& model)
 {
-    constexpr float MaxPixels = 0.5f; // that its surface can move
-
     if (!box || !mesh.hasSimplerVersions()) {
         return mesh.id();
     }
@@ -269,10 +276,37 @@ MeshId CanvasRenderer::versionToDraw(CanvasMesh& mesh, const std::optional<MeshB
     const Vec3f& half = box->halfSize;
     float radius = std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z) * scale;
     float nearest = std::sqrt(offset) - radius;
-    if (!(nearest > 0) || !(scale > 0)) {
+    return versionToDraw(mesh, nearest, scale);
+}
+
+std::optional<MeshId> CanvasRenderer::versionToDraw(CanvasMesh& mesh, const CopiesArea& area)
+{
+    if (!mesh.hasSimplerVersions()) {
         return mesh.id();
     }
-    return mesh.idWithin(MaxPixels * nearest / (pixelsPerUnit * scale));
+    updateViewProjection();
+    const Vec3d eye = camera.camera;
+    float nearest = 0;
+    float farthest = 0;
+    auto addAxis = [&](double from, float center, float halfSize) {
+        float toCenter = std::abs(static_cast<float>(from) - center);
+        float outside = std::max(toCenter - halfSize, 0.0f);
+        nearest += outside * outside;
+        farthest += (toCenter + halfSize) * (toCenter + halfSize);
+    };
+    addAxis(eye.x, area.center.x, area.halfSize.x);
+    addAxis(eye.y, area.center.y, area.halfSize.y);
+    addAxis(eye.z, area.center.z, area.halfSize.z);
+    MeshId version = versionToDraw(mesh, std::sqrt(nearest), area.largestScale);
+    bool   isSame = version == versionToDraw(mesh, std::sqrt(farthest), area.largestScale);
+    return isSame ? std::optional{version} : std::nullopt;
+}
+
+// The distance is to the nearest point
+MeshId CanvasRenderer::versionToDraw(const CanvasMesh& mesh, float distance, float scale) const
+{
+    constexpr float MaxPixels = 0.5f; // that its surface can move
+    return distance > 0 && scale > 0 ? mesh.idWithin(MaxPixels * distance / (pixelsPerUnit * scale)) : mesh.id();
 }
 
 // ------------------------------------------------------------------ lights
@@ -434,14 +468,14 @@ void CanvasRenderer::addBones(CanvasInstance& instance, std::span<const BoneMatr
     }
 }
 
-void CanvasRenderer::addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const CanvasInstance& instance)
+std::vector<CanvasInstance>& CanvasRenderer::hiddenCopies(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version)
 {
     auto [found, isNew] = hiddenCasterOf.try_emplace(version, hiddenCasters.size());
     if (isNew) {
         hiddenCasters.push_back({version, canvasMesh.getBoneCount() == 0 ? &canvasMesh.getBox() : nullptr, {}});
         meshesInUse.push_back(mesh.internal);
     }
-    hiddenCasters[found->second].instances.push_back(instance);
+    return hiddenCasters[found->second].instances;
 }
 
 void CanvasRenderer::collectCasters()
@@ -886,72 +920,174 @@ void CanvasRenderer::addSpotLight(Vec3d pos, Vec3d direction, double angle, Colo
     frame.lights.push_back(light);
 }
 
-void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const MeshLook& look)
+CanvasInstance CanvasRenderer::instanceWith(const MeshLook& look, const SurfaceMaps& maps) const
 {
-    auto* canvasMesh = dynamic_cast<CanvasMesh*>(mesh.internal.get());
-    if (!canvasMesh) {
-        throw std::logic_error("This mesh was made for a different graphics back end");
-    }
-    checkBones(mesh, look);
-    showSky();
     CanvasInstance instance;
-    mat4x4_dup(instance.model, model);
     instance.tint = look.tint;
     instance.glows = look.glows ? 1.0f : 0.0f;
     if (look.glows && hasGlow) {
         instance.halo = static_cast<float>(std::min(glow * zeroOrMore(look.glowAmount), MaxGlow));
     }
-    auto& maps = canvasMesh->getMaps();
     if (look.roughness || look.metal || maps.roughness || maps.metal) {
         instance.roughness = zeroToOne(look.roughness.value_or(maps.roughness ? 1 : 0.5));
         instance.metal = zeroToOne(look.metal.value_or(maps.metal ? 1 : 0));
     }
+    return instance;
+}
 
-    bool isOpaque = look.tint.a == 255 && canvasMesh->isOpaque();
-    bool castsShadow = isOpaque && !look.glows && updateShadows();
-    auto& shadows = frame.shadows;
-    std::optional<MeshBox> box = canvasMesh->boxWith(look.bones);
-    MeshId version = versionToDraw(*canvasMesh, box, model); // its shadow has the same one
-    if (box && !canSee(*box, model)) {
-        if (castsShadow && (shadows.numViews == 6 || isInView(*box, model, shadows.lightViews[2], {}))) {
-            addBones(instance, look.bones, box);
-            addHiddenCaster(mesh, *canvasMesh, version, instance);
-        }
-        return;
-    }
-    bool isOccluded = isOpaque && !look.glows && updateOcclusion();
-
+std::optional<size_t> CanvasRenderer::drawFor(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const MeshKind& kind)
+{
     // Every copy can join the last draw. An opaque one can also join an earlier draw, unless
     // it would have to pass a see-through shape.
-    auto& lastDrawOf = lastDraws[castsShadow || isOccluded ? 1 : 0];
+    auto& lastDrawOf = lastDraws[kind.castsShadow || kind.isOccluded ? 1 : 0];
     auto last = lastDrawOf.find(version);
     size_t index = last == lastDrawOf.end() ? frame.draws3d.size() : last->second;
     bool canJoin = index < frame.draws3d.size() && index >= firstWithSettings3d
                    && frame.draws3d[index].draws2dBefore == frame.draws.size()
-                   && (index + 1 == frame.draws3d.size() || (isOpaque && index >= firstOpenDraw3d));
+                   && (index + 1 == frame.draws3d.size() || (kind.isOpaque && index >= firstOpenDraw3d));
     if (!canJoin) {
-        auto* draw = startDraw3d(castsShadow, canvasMesh->getBoneCount() == 0 ? &canvasMesh->getBox() : nullptr);
+        auto* draw = startDraw3d(kind.castsShadow, canvasMesh.getBoneCount() == 0 ? &canvasMesh.getBox() : nullptr);
         if (!draw) {
-            return;
+            return {};
         }
         draw->mesh = version;
-        draw->hasOcclusion = isOccluded;
-        if (auto* texture = canvasMesh->getTexture()) {
+        draw->hasOcclusion = kind.isOccluded;
+        if (auto* texture = canvasMesh.getTexture()) {
             draw->texture = texture->textureIndex();
         }
         auto idOf = [](const std::optional<Image>& map) { return map && map->img ? map->textureIndex() : NoTexture; };
+        auto& maps = canvasMesh.getMaps();
         draw->maps = {idOf(maps.bumps), idOf(maps.roughness), idOf(maps.metal)};
         meshesInUse.push_back(mesh.internal);
         index = frame.draws3d.size() - 1;
         lastDrawOf[version] = static_cast<uint32_t>(index);
     }
-
-    addBones(instance, look.bones, castsShadow ? box : std::nullopt);
-    frame.draws3d[index].hasHalo |= instance.halo > 0;
-    frame.glow = std::max(frame.glow, instance.halo);
-    addInstance(index, instance);
-    if (!isOpaque) {
+    if (!kind.isOpaque) {
         firstOpenDraw3d = frame.draws3d.size();
+    }
+    return index;
+}
+
+void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const MeshLook& look)
+{
+    auto& canvasMesh = canvasMeshOf(mesh);
+    checkBones(mesh, look);
+    showSky();
+    CanvasInstance instance = instanceWith(look, canvasMesh.getMaps());
+    mat4x4_dup(instance.model, model);
+
+    MeshKind kind{.isOpaque = look.tint.a == 255 && canvasMesh.isOpaque(), .castsShadow = false, .isOccluded = false};
+    kind.castsShadow = kind.isOpaque && !look.glows && updateShadows();
+    auto& shadows = frame.shadows;
+    std::optional<MeshBox> box = canvasMesh.boxWith(look.bones);
+    MeshId version = versionToDraw(canvasMesh, box, model); // its shadow has the same one
+    if (box && !canSee(*box, model)) {
+        if (kind.castsShadow && (shadows.numViews == 6 || isInView(*box, model, shadows.lightViews[2], {}))) {
+            addBones(instance, look.bones, box);
+            hiddenCopies(mesh, canvasMesh, version).push_back(instance);
+        }
+        return;
+    }
+    kind.isOccluded = kind.isOpaque && !look.glows && updateOcclusion();
+
+    if (auto index = drawFor(mesh, canvasMesh, version, kind)) {
+        addBones(instance, look.bones, kind.castsShadow ? box : std::nullopt);
+        frame.draws3d[*index].hasHalo |= instance.halo > 0;
+        frame.glow = std::max(frame.glow, instance.halo);
+        addInstance(*index, instance);
+    }
+}
+
+void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy> copies, std::span<const CopiesArea> areas, const MeshLook& look)
+{
+    auto& canvasMesh = canvasMeshOf(mesh);
+    checkBones(mesh, look);
+    showSky();
+    CanvasInstance instance = instanceWith(look, canvasMesh.getMaps());
+    bool hasBones = false; // all of the copies share them
+    std::optional<MeshBox> meshBox = canvasMesh.boxWith(look.bones);
+    mat4x4 inWorld;        // the areas already are
+    mat4x4_identity(inWorld);
+
+    // The nearest solid ones come first, because the graphics card can skip the pixels that they
+    // hide. See-through ones look better from far to near.
+    areasToDraw.clear();
+    const Vec3f eye{camera.camera};
+    size_t first = 0;
+    for (size_t i = 0; i < areas.size(); i++) {
+        const auto& area = areas[i];
+        if (area.numCopies > copies.size() - first) {
+            throw std::logic_error("drawCopies: the areas have more copies than there are");
+        }
+        float x = area.center.x - eye.x;
+        float y = area.center.y - eye.y;
+        float z = area.center.z - eye.z;
+        float distance = x * x + y * y + z * z;
+        areasToDraw.push_back({area.isOpaque && canvasMesh.isOpaque() ? distance : -distance, i, first});
+        first += area.numCopies;
+    }
+    std::ranges::sort(areasToDraw, {}, &AreaToDraw::order);
+
+    for (const auto& toDraw : areasToDraw) {
+        const auto& area = areas[toDraw.area];
+        auto inArea = copies.subspan(toDraw.firstCopy, area.numCopies);
+
+        MeshKind kind{.isOpaque = area.isOpaque && canvasMesh.isOpaque(), .castsShadow = false, .isOccluded = false};
+        kind.castsShadow = kind.isOpaque && !look.glows && updateShadows();
+        auto& shadows = frame.shadows;
+        const MeshBox box{area.center, area.halfSize};
+        bool isHidden = !canSee(box, inWorld);
+        if (inArea.empty() || (isHidden && !(kind.castsShadow && (shadows.numViews == 6 || isInView(box, inWorld, shadows.lightViews[2], {}))))) {
+            continue;
+        }
+        if (!hasBones) {
+            addBones(instance, look.bones, kind.castsShadow ? meshBox : std::nullopt);
+            hasBones = true;
+        }
+        if (!isHidden) {
+            kind.isOccluded = kind.isOpaque && !look.glows && updateOcclusion();
+        }
+        if (auto version = versionToDraw(canvasMesh, area)) {
+            addCopies(mesh, canvasMesh, *version, inArea, instance, kind, isHidden);
+            continue;
+        }
+        // Those with the same version are often next to each other
+        size_t numBefore = 0;
+        MeshId version = versionToDraw(canvasMesh, meshBox, inArea.front().modelMatrix);
+        for (size_t i = 1; i <= inArea.size(); i++) {
+            MeshId next = i < inArea.size() ? versionToDraw(canvasMesh, meshBox, inArea[i].modelMatrix) : NoMesh;
+            if (next != version) {
+                addCopies(mesh, canvasMesh, version, inArea.subspan(numBefore, i - numBefore), instance, kind, isHidden);
+                numBefore = i;
+                version = next;
+            }
+        }
+    }
+}
+
+void CanvasRenderer::addCopies(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
+                               CanvasInstance instance, const MeshKind& kind, bool isHidden)
+{
+    std::vector<CanvasInstance>* instances = &frame.instances;
+    if (isHidden) {
+        instances = &hiddenCopies(mesh, canvasMesh, version);
+    }
+    else {
+        auto index = drawFor(mesh, canvasMesh, version, kind);
+        if (!index) {
+            return;
+        }
+        auto& draw = frame.draws3d[*index];
+        draw.hasHalo |= instance.halo > 0;
+        frame.glow = std::max(frame.glow, instance.halo);
+        instancesAreSorted &= *index + 1 == frame.draws3d.size();
+        draw.instanceCount += static_cast<uint32_t>(copies.size());
+        instanceDraws.insert(instanceDraws.end(), copies.size(), static_cast<uint32_t>(*index));
+    }
+    for (const auto& copy : copies) {
+        mat4x4_dup(instance.model, copy.modelMatrix);
+        instance.tint = copy.tint;
+        instances->push_back(instance);
     }
 }
 

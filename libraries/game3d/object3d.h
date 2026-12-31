@@ -17,6 +17,7 @@ class Object3d
 {
     Model    model;
     Animator animator;
+    friend class ModelCopies;
 public:
     Vec3d    pos;          // the center
     Vec3d    velocity;     // units per second
