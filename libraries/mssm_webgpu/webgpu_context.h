@@ -25,6 +25,7 @@ private:
     static void onError(WGPUDevice const*, WGPUErrorType, WGPUStringView message, void* context, void*);
     static void onLost(WGPUDevice const*, WGPUDeviceLostReason, WGPUStringView message, void* context, void*);
     void createInstance();
+    void finishWork();
     WebGpuAdapter requestAdapter(WGPUSurface surface);
     WebGpuAdapter findAdapter(const std::string& name, WGPUSurface surface);
 public:

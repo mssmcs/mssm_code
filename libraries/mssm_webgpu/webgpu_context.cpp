@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -123,9 +124,34 @@ void WebGpuContext::createInstance()
     }
 }
 
+// With D3D12, a frame that is still being drawn keeps the window, so nothing else could draw to it
+void WebGpuContext::finishWork()
+{
+    using namespace std::chrono_literals;
+
+    auto isDone = std::make_unique<bool>(false);
+    WGPUQueueWorkDoneCallbackInfo onDone{};
+    onDone.mode = WGPUCallbackMode_AllowProcessEvents;
+    onDone.userdata1 = isDone.get();
+    onDone.callback = [](WGPUQueueWorkDoneStatus, WGPUStringView, void* done, void*) { *static_cast<bool*>(done) = true; };
+    wgpuQueueOnSubmittedWorkDone(queue.get(), onDone);
+
+    const auto deadline = std::chrono::steady_clock::now() + 500ms; // a lost GPU may never finish
+    wgpuInstanceProcessEvents(instance.get());
+    while (!*isDone && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(1ms);
+        wgpuInstanceProcessEvents(instance.get());
+    }
+    if (!*isDone) {
+        static_cast<void>(isDone.release()); // the callback could still come
+    }
+}
+
 void WebGpuContext::disconnect()
 {
     if (isLost()) {
+        finishWork();
+
         // Releasing a lost device ends the program, because wgpu-native waits for its work first.
         // Some of its memory stays in use because of that.
         static_cast<void>(device.release());
