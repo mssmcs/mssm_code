@@ -208,25 +208,45 @@ void moving::pushOutOf(const Cuboid& wall, Cuboid& box, Sides3d& stopped)
     }
 }
 
-void moving::moveInSteps(Cuboid& box, Vec3d distance, std::span<const Cuboid> walls, Sides3d& stopped)
+int moving::numSteps(const Cuboid& box, Vec3d distance)
 {
-    // Small steps, so that a fast diagonal move goes past the same walls as a slow one
     double longest = std::max({std::abs(distance.x), std::abs(distance.y), std::abs(distance.z)});
     double shortest = std::min({box.size.x, box.size.y, box.size.z});
-    int    steps = shortest > 0 ? static_cast<int>(std::clamp(std::ceil(longest / (shortest / 2)), 1.0, 100.0)) : 1;
-    Vec3d  step = distance / steps;
+    return shortest > 0 ? static_cast<int>(std::clamp(std::ceil(longest / (shortest / 2)), 1.0, 100.0)) : 1;
+}
 
-    for (int i = 0; i < steps; i++) {
-        if (moveAlong(box, &Vec3d::x, step.x, walls)) {
-            (step.x > 0 ? stopped.right : stopped.left) = true;
-        }
-        if (moveAlong(box, &Vec3d::z, step.z, walls)) {
-            (step.z > 0 ? stopped.back : stopped.front) = true;
-        }
-        if (moveAlong(box, &Vec3d::y, step.y, walls)) {
-            (step.y > 0 ? stopped.top : stopped.bottom) = true;
-        }
+void moving::moveOneStep(Cuboid& box, Vec3d step, std::span<const Cuboid> walls, Sides3d& stopped)
+{
+    if (moveAlong(box, &Vec3d::x, step.x, walls)) {
+        (step.x > 0 ? stopped.right : stopped.left) = true;
     }
+    if (moveAlong(box, &Vec3d::z, step.z, walls)) {
+        (step.z > 0 ? stopped.back : stopped.front) = true;
+    }
+    if (moveAlong(box, &Vec3d::y, step.y, walls)) {
+        (step.y > 0 ? stopped.top : stopped.bottom) = true;
+    }
+}
+
+std::optional<double> moving::hitTriangle(Vec3d start, Vec3d direction, Vec3d a, Vec3d b, Vec3d c)
+{
+    // Solves start + direction * distance = a + (b - a) * u + (c - a) * v
+    Vec3d  ab = b - a;
+    Vec3d  ac = c - a;
+    Vec3d  p = crossProduct(direction, ac);
+    double determinant = dot(ab, p);
+    if (determinant == 0) {
+        return std::nullopt; // it goes past the triangle's edge
+    }
+    Vec3d  toStart = start - a;
+    double u = dot(toStart, p) / determinant;
+    Vec3d  q = crossProduct(toStart, ab);
+    double v = dot(direction, q) / determinant;
+    double distance = dot(ac, q) / determinant;
+
+    constexpr double Overlap = 1e-9; // so that nothing gets through between two triangles
+    bool isHit = u >= -Overlap && v >= -Overlap && u + v <= 1 + Overlap && distance >= 0;
+    return isHit ? std::optional{distance} : std::nullopt;
 }
 
 Sides3d move(Cuboid& box, Vec3d distance, const std::vector<Cuboid>& walls)
@@ -235,7 +255,10 @@ Sides3d move(Cuboid& box, Vec3d distance, const std::vector<Cuboid>& walls)
     for (const Cuboid& wall : walls) {
         moving::pushOutOf(wall, box, stopped);
     }
-    moving::moveInSteps(box, distance, walls, stopped);
+    int steps = moving::numSteps(box, distance);
+    for (int i = 0; i < steps; i++) {
+        moving::moveOneStep(box, distance / steps, walls, stopped);
+    }
     return stopped;
 }
 

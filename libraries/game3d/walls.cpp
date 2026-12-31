@@ -4,23 +4,23 @@
 #include <cmath>
 #include <limits>
 
+#include "ground.h"
 #include "modelcopies.h"
 #include "moving.h"
+#include "object3d.h"
 
 namespace mssm {
 
 namespace {
 
-constexpr uint32_t MaxInLeaf = 8; // looking at a few walls is as fast as looking at more nodes
+// For ground of 50 degrees
+constexpr double SteepestRise = 1.19;     // how much higher it is after a distance of 1
+constexpr double SteepestNormalY = 0.643; // it's less if the ground is steeper
 
-Vec3d lowCorner(const Cuboid& box)
+BoxTree::Corners cornersOf(const Cuboid& box)
 {
-    return box.center - box.size / 2;
-}
-
-Vec3d highCorner(const Cuboid& box)
-{
-    return box.center + box.size / 2;
+    Vec3d half = box.size / 2;
+    return {box.center - half, box.center + half};
 }
 
 } // namespace
@@ -28,7 +28,7 @@ Vec3d highCorner(const Cuboid& box)
 void Walls::add(const Cuboid& wall)
 {
     walls.push_back(wall);
-    nodes.clear();
+    tree = {};
 }
 
 void Walls::add(const ModelCopies& copies)
@@ -44,98 +44,45 @@ void Walls::add(const ModelCopies& copies, const Cuboid& part)
 void Walls::add(const std::vector<Cuboid>& more)
 {
     walls.insert(walls.end(), more.begin(), more.end());
-    nodes.clear();
+    tree = {};
+}
+
+void Walls::addGround(const Object3d& ground)
+{
+    const auto&        parts = *ground.model.parts;
+    Rotation           turn = ground.rotation * Rotation::yawPitchRoll(ground.model.yaw, 0);
+    std::vector<Vec3d> corners;
+    corners.reserve(parts.triangles.size());
+    for (uint32_t index : parts.triangles) {
+        corners.push_back(ground.pos + turn * (Vec3d{parts.corners[index]} * ground.scale));
+    }
+    grounds.push_back(std::make_shared<const Ground>(corners));
 }
 
 void Walls::clear()
 {
     walls.clear();
-    nodes.clear();
+    grounds.clear();
+    tree = {};
 }
 
 void Walls::sort() const
 {
-    if (!nodes.empty() || walls.empty()) {
-        return;
-    }
-    order.resize(walls.size());
-    for (uint32_t i = 0; i < order.size(); i++) {
-        order[i] = i;
-    }
-    addNode(0, static_cast<uint32_t>(walls.size()));
-}
-
-void Walls::addNode(uint32_t first, uint32_t count) const
-{
-    constexpr double Most = std::numeric_limits<double>::infinity();
-    Node  node{{Most, Most, Most}, {-Most, -Most, -Most}, first, count, 0};
-    Vec3d leastCenter = node.low;
-    Vec3d mostCenter = node.high;
-    auto  indices = order.begin() + first;
-    for (auto i = indices; i != indices + count; ++i) {
-        const Cuboid& wall = walls[*i];
-        Vec3d low = lowCorner(wall);
-        Vec3d high = highCorner(wall);
-        for (auto axis : {&Vec3d::x, &Vec3d::y, &Vec3d::z}) {
-            node.low.*axis = std::min(node.low.*axis, low.*axis);
-            node.high.*axis = std::max(node.high.*axis, high.*axis);
-            leastCenter.*axis = std::min(leastCenter.*axis, wall.center.*axis);
-            mostCenter.*axis = std::max(mostCenter.*axis, wall.center.*axis);
+    if (tree.empty() && !walls.empty()) {
+        std::vector<BoxTree::Corners> boxes;
+        boxes.reserve(walls.size());
+        for (const Cuboid& wall : walls) {
+            boxes.push_back(cornersOf(wall));
         }
-    }
-
-    size_t self = nodes.size();
-    nodes.push_back(node);
-    if (count <= MaxInLeaf) {
-        return;
-    }
-
-    // Half of them on each side, across the direction in which they're spread the most. That works
-    // for any shape, and no matter how far apart they are.
-    Vec3d    spread = mostCenter - leastCenter;
-    auto     widest = std::ranges::max({&Vec3d::x, &Vec3d::y, &Vec3d::z}, {}, [&](auto axis) { return spread.*axis; });
-    uint32_t half = count / 2;
-    std::nth_element(indices, indices + half, indices + count, [&](uint32_t a, uint32_t b) { return walls[a].center.*widest < walls[b].center.*widest; });
-    addNode(first, half);
-    nodes[self].second = static_cast<uint32_t>(nodes.size());
-    addNode(first + half, count - half);
-}
-
-// Calls found with the index of each wall that could overlap the box between two corners. A few
-// that don't are among them.
-template <typename TFound>
-void Walls::visit(Vec3d low, Vec3d high, const TFound& found) const
-{
-    sort();
-    // Each level of the tree has half as many walls in a node, so there are at most 32 levels, and
-    // one node of each has to wait
-    uint32_t waiting[40];
-    int      numWaiting = 0;
-    if (!nodes.empty()) {
-        waiting[numWaiting++] = 0;
-    }
-    while (numWaiting > 0) {
-        uint32_t    index = waiting[--numWaiting];
-        const Node& node = nodes[index];
-        if (node.low.x > high.x || node.high.x < low.x || node.low.y > high.y || node.high.y < low.y || node.low.z > high.z || node.high.z < low.z) {
-            continue;
-        }
-        if (node.second == 0) {
-            for (uint32_t i = node.first; i < node.first + node.count; i++) {
-                found(order[i]);
-            }
-        }
-        else {
-            waiting[numWaiting++] = node.second;
-            waiting[numWaiting++] = index + 1;
-        }
+        tree = BoxTree(boxes);
     }
 }
 
 std::vector<Cuboid> Walls::near(const Cuboid& box) const
 {
+    sort();
     std::vector<uint32_t> found;
-    visit(lowCorner(box), highCorner(box), [&](uint32_t i) {
+    tree.visit(cornersOf(box), [&](uint32_t i) {
         if (touches(box, walls[i])) {
             found.push_back(i);
         }
@@ -149,8 +96,33 @@ std::vector<Cuboid> Walls::near(const Cuboid& box) const
     return result;
 }
 
+std::optional<double> Walls::groundBelow(Vec3d pos) const
+{
+    std::optional<double> highest;
+    for (const auto& ground : grounds) {
+        if (auto place = ground->highest(pos.x, pos.z, pos.y)) {
+            highest = std::max(place->height, highest.value_or(place->height));
+        }
+    }
+    return highest;
+}
+
+std::vector<Cuboid> Walls::aroundItsWay(const Cuboid& box, Vec3d distance) const
+{
+    constexpr double Margin = 10 * moving::Tiny;
+    BoxTree::Corners way = cornersOf(box);
+    for (auto axis : {&Vec3d::x, &Vec3d::y, &Vec3d::z}) {
+        way.low.*axis += std::min(distance.*axis, 0.0) - Margin;
+        way.high.*axis += std::max(distance.*axis, 0.0) + Margin;
+    }
+    std::vector<Cuboid> found;
+    tree.visit(way, [&](uint32_t i) { found.push_back(walls[i]); });
+    return found;
+}
+
 Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls)
 {
+    walls.sort();
     Sides3d stopped;
 
     // Out of the walls that it starts in, in the order they were added. It's somewhere else after
@@ -158,7 +130,7 @@ Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls)
     uint32_t from = 0;
     while (true) {
         auto next = static_cast<uint32_t>(walls.size());
-        walls.visit(lowCorner(box), highCorner(box), [&](uint32_t i) {
+        walls.tree.visit(cornersOf(box), [&](uint32_t i) {
             if (i >= from && i < next && moving::isInside(box, walls.walls[i])) {
                 next = i;
             }
@@ -170,70 +142,126 @@ Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls)
         from = next + 1;
     }
 
-    // Everything around its way
-    constexpr double Margin = 10 * moving::Tiny;
-    Vec3d low = lowCorner(box);
-    Vec3d high = highCorner(box);
-    for (auto axis : {&Vec3d::x, &Vec3d::y, &Vec3d::z}) {
-        low.*axis += std::min(distance.*axis, 0.0) - Margin;
-        high.*axis += std::max(distance.*axis, 0.0) + Margin;
+    if (!walls.grounds.empty()) {
+        walls.moveOnGround(box, distance, stopped);
+        return stopped;
     }
-    std::vector<Cuboid> onItsWay;
-    walls.visit(low, high, [&](uint32_t i) { onItsWay.push_back(walls.walls[i]); });
-    moving::moveInSteps(box, distance, onItsWay, stopped);
+    std::vector<Cuboid> around = walls.aroundItsWay(box, distance);
+    int                 steps = moving::numSteps(box, distance);
+    for (int i = 0; i < steps; i++) {
+        moving::moveOneStep(box, distance / steps, around, stopped);
+    }
     return stopped;
+}
+
+void Walls::moveOnGround(Cuboid& box, Vec3d distance, Sides3d& stopped) const
+{
+    // Out of the ground, if it isn't too deep in there
+    double bottom = box.center.y - box.size.y / 2;
+    if (auto height = groundBelow(box.center); height && *height > bottom + moving::Tiny) {
+        box.center.y += *height - bottom;
+        stopped.bottom = true;
+    }
+
+    int   steps = moving::numSteps(box, distance);
+    Vec3d step = distance / steps;
+    for (int i = 0; i < steps; i++) {
+        Cuboid  before = box;
+        Sides3d now;
+        // The ground can lift it, so it isn't known yet which walls are around the whole way
+        moving::moveOneStep(box, step, aroundItsWay(box, step), now);
+        standOnGround(before, box, step, now);
+        stopped.left |= now.left;
+        stopped.right |= now.right;
+        stopped.top |= now.top;
+        stopped.bottom |= now.bottom;
+        stopped.front |= now.front;
+        stopped.back |= now.back;
+    }
+}
+
+// After a step past the walls
+void Walls::standOnGround(const Cuboid& before, Cuboid& box, Vec3d step, Sides3d& stopped) const
+{
+    double half = box.size.y / 2;
+    double higher = std::max(before.center.y, box.center.y) - half; // its bottom, before or after the step
+    auto   mostClimb = [&] { return SteepestRise * std::hypot(box.center.x - before.center.x, box.center.z - before.center.z) + moving::Tiny; };
+
+    // Ground that's too steep is in the way at the height that it could climb to
+    for (int attempt = 0; attempt < 2; attempt++) {
+        double height = higher + mostClimb();
+        Vec3d  from{before.center.x, height, before.center.z};
+        Vec3d  to{box.center.x, height, box.center.z};
+        std::optional<Vec3d> normal;
+        for (const auto& ground : grounds) {
+            if (!normal) {
+                normal = ground->inTheWay(from, to);
+            }
+        }
+        if (!normal) {
+            break;
+        }
+        Vec3d outward = Vec3d{normal->x, 0, normal->z}.unit();
+        if (std::abs(outward.x) > std::abs(outward.z)) {
+            (outward.x > 0 ? stopped.left : stopped.right) = true;
+        }
+        else {
+            (outward.z > 0 ? stopped.front : stopped.back) = true;
+        }
+        // Slide along it, unless there's more of it in that direction
+        Vec3d way = to - from;
+        way = attempt == 0 ? way - outward * dot(way, outward) : Vec3d{0, 0, 0};
+        box.center.x = before.center.x + way.x;
+        box.center.z = before.center.z + way.z;
+    }
+
+    auto below = [&] {
+        std::optional<Ground::Place> highest;
+        for (const auto& ground : grounds) {
+            auto place = ground->highest(box.center.x, box.center.z, higher + mostClimb());
+            if (place && (!highest || place->height > highest->height)) {
+                highest = place;
+            }
+        }
+        return highest;
+    };
+    auto place = below();
+    if (!place) {
+        return;
+    }
+    double gap = box.center.y - half - place->height;
+    if (place->normal.y < SteepestNormalY) {
+        if (gap < 0) {
+            // It slides down, because the ground only pushes it straight away
+            box.center += place->normal * (-gap * place->normal.y);
+            if (auto now = below()) {
+                box.center.y = std::max(box.center.y, now->height + half);
+            }
+        }
+        return;
+    }
+    // When something walks down a slope, there's a small gap after each step until gravity closes
+    // it. It would hardly ever stand on the ground, and couldn't jump.
+    bool isWalkingDown = step.y < 0 && !stopped.bottom && gap <= mostClimb();
+    if (gap < 0 || isWalkingDown) {
+        box.center.y -= gap;
+        stopped.bottom = true;
+    }
 }
 
 std::optional<double> hitDistance(const Ray& ray, const Walls& walls)
 {
     double length = ray.direction.magnitude();
-    if (length == 0 || walls.size() == 0) {
+    if (length == 0) {
         return std::nullopt;
     }
     walls.sort();
     Vec3d direction = ray.direction / length;
-    auto  distanceTo = [&](uint32_t node) { return moving::enterDistance(ray.start, direction, walls.nodes[node].low, walls.nodes[node].high); };
-
-    struct Waiting {
-        uint32_t node;
-        double   distance;
-    };
-    Waiting waiting[40]; // see visit
-    int     numWaiting = 0;
-    if (auto distance = distanceTo(0)) {
-        waiting[numWaiting++] = {0, *distance};
-    }
-
-    std::optional<double> nearest;
-    while (numWaiting > 0) {
-        auto [index, distance] = waiting[--numWaiting];
-        if (nearest && distance >= *nearest) {
-            continue; // everything in there is farther away
-        }
-        const auto& node = walls.nodes[index];
-        if (node.second == 0) {
-            for (uint32_t i = node.first; i < node.first + node.count; i++) {
-                auto hit = hitDistance(ray, walls.walls[walls.order[i]]);
-                if (hit && (!nearest || *hit < *nearest)) {
-                    nearest = hit;
-                }
-            }
-            continue;
-        }
-        // The nearer child is last, so it's next
-        auto a = distanceTo(index + 1);
-        auto b = distanceTo(node.second);
-        if (a && b && *a < *b) {
-            waiting[numWaiting++] = {node.second, *b};
-            waiting[numWaiting++] = {index + 1, *a};
-        }
-        else {
-            if (a) {
-                waiting[numWaiting++] = {index + 1, *a};
-            }
-            if (b) {
-                waiting[numWaiting++] = {node.second, *b};
-            }
+    auto  nearest = walls.tree.nearest(ray.start, direction, [&](uint32_t i) { return hitDistance(ray, walls.walls[i]); });
+    for (const auto& ground : walls.grounds) {
+        auto distance = ground->hitDistance(ray.start, direction);
+        if (distance && (!nearest || *distance < *nearest)) {
+            nearest = distance;
         }
     }
     return nearest;

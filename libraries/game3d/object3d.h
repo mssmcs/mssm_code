@@ -20,6 +20,7 @@ class Object3d
     Model    model;
     Animator animator;
     friend class ModelCopies;
+    friend class Walls;
 
     Sides3d finishUpdate(double seconds, const Cuboid& moved, Sides3d stopped);
 
