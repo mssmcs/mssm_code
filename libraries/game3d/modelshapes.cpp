@@ -147,4 +147,25 @@ Triangles floorTriangles(double width, double depth, double pictureSize, Color c
     return mesh;
 }
 
+Triangles landscapeTriangles(double width, double depth, const HeightFunction& height, Color color, double pictureSize, int squares)
+{
+    double square = std::max(width, depth) / squares;
+    int    columns = std::max(static_cast<int>(std::lround(width / square)), 1);
+    int    rows = std::max(static_cast<int>(std::lround(depth / square)), 1);
+
+    Triangles mesh;
+    addSurface(mesh, columns, rows, color, [&](double u, double v) {
+        double x = width * (u - 0.5);
+        double z = depth * (v - 0.5);
+        // Straight away from the ground, from how much higher it is on one side than on the other
+        double slopeX = (height(x + square / 2, z) - height(x - square / 2, z)) / square;
+        double slopeZ = (height(x, z + square / 2) - height(x, z - square / 2)) / square;
+        return Point{{x, height(x, z), z}, Vec3d{-slopeX, 1, -slopeZ}.unit()};
+    });
+    for (auto& vertex : mesh.vertices) {
+        vertex.uv = Vec2f{vertex.uv.x * width / pictureSize, vertex.uv.y * depth / pictureSize};
+    }
+    return mesh;
+}
+
 } // namespace mssm
