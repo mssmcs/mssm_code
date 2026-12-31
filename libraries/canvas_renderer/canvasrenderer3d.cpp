@@ -1004,6 +1004,13 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
     checkBones(mesh, look);
     showSky();
     CanvasInstance instance = instanceWith(look, canvasMesh.getMaps());
+
+    // With this many triangles, a frame with the full mesh takes longer than making the simpler ones
+    constexpr uint64_t ManyTriangles = 5'000'000;
+    if (static_cast<uint64_t>(canvasMesh.getIndexCount()) / 3 * copies.size() > ManyTriangles) {
+        canvasMesh.finishSimplifying();
+    }
+
     bool hasBones = false; // all of the copies share them
     std::optional<MeshBox> meshBox = canvasMesh.boxWith(look.bones);
     mat4x4 inWorld;        // the areas already are

@@ -401,6 +401,40 @@ The knight is a small file, so its loading screen is gone almost at once. The `p
 
 You can also load something during the game, such as the next level. Then `nextLevel.isReady()` tells you when `nextLevel.get()` won't wait. The files only load while you keep calling `g.draw()`.
 
+## Thousands of trees
+
+An `Object3d` for each tree works well for a few hundred of them. For thousands of things that don't move, `ModelCopies` is much faster, because it draws all copies of a model with one call.
+
+To put a forest around the program with the crates, make the ground larger first: change `40, 40` to `400, 400` where it's made, and `{40, 2, 40}` to `{400, 2, 400}` in `walls`. Then add this before the loop:
+
+```cpp
+ModelCopies forest(Model::cone(g, 1, 4, Color{50, 110, 60}));
+while (forest.size() < 10000) {
+    Vec3d place{g.randomDouble(-200, 200), 2, g.randomDouble(-200, 200)};
+    if (max(abs(place.x), abs(place.z)) > 20) { // not where the player is
+        forest.add(place);
+    }
+}
+```
+
+Draw it in the loop, after `ground.draw(g);`:
+
+```cpp
+forest.draw(g);
+```
+
+![A forest with 40,000 trees, seen from above](images/forest3d.png)
+
+- **They don't have to look the same.** `add` can also take a rotation, a size and a tint: `forest.add(place, Rotation::yawPitchRoll(1, 0), 1.5, YELLOW);`. It also takes an `Object3d` with the same model, which is easier if you want to change its `roughness` or tip it over.
+- **Copies can't move or disappear.** Use an `Object3d` for something that does, such as a tree that the player can chop down. `forest.clear()` removes all of them.
+- **Add all of them before the loop.** After you add more, the next frame takes longer.
+- **They aren't walls.** For collisions, keep your own list of places.
+- **Make a whole tree one model if you can.** With a trunk and a crown in separate models, there are twice as many copies to draw. The `forest` example shows how to put shapes together.
+
+Models that are far away are drawn with fewer triangles, so details that you couldn't see anyway don't cost time. The library does that for every model, and you don't have to change anything.
+
+The picture is from that example. It also has hills, two kinds of trees, and trunks that you can't walk through.
+
 ## Other cameras
 
 | Camera | What it's for |
@@ -422,6 +456,6 @@ for (Object3d& crate : crates) {
 
 A `tint` multiplies the model's own colors, and `WHITE` leaves them as they are.
 
-See `solar_system`, `gem_hunt`, `maze`, `planet_tour` and `night_street` in the examples for complete programs.
+See `solar_system`, `gem_hunt`, `maze`, `planet_tour`, `night_street` and `forest` in the examples for complete programs.
 
 Next: [Graphics settings](settings.md)

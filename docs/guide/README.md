@@ -41,6 +41,7 @@ These are in the [examples](https://github.com/mssmcs/mssm_examples). [Start a p
 | `planet_tour` | A loading screen for large files |
 | `night_street` | Several lights at night, a wet road and a polished car |
 | `metal_balls` | A sky that metal and polished things reflect |
+| `forest` | 40,000 trees on hills, drawn with one call for each kind |
 
 ## Finding out more
 
