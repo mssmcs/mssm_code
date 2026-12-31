@@ -430,6 +430,7 @@ forest.draw(g);
 - **Add all of them before the loop.** After you add more, the next frame takes longer.
 - **They aren't walls.** For collisions, keep your own list of places.
 - **Make a whole tree one model if you can.** With a trunk and a crown in separate models, there are twice as many copies to draw. The `forest` example shows how to put shapes together.
+- **Make round shapes simpler.** The ready-made ones have 64 sides, which is more than a small tree needs. The example makes its trees with 16, and that takes half as long to draw on a computer without a graphics card.
 
 Models that are far away are drawn with fewer triangles, so details that you couldn't see anyway don't cost time. The library does that for every model, and you don't have to change anything.
 
