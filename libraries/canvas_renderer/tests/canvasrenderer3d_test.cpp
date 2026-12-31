@@ -1227,6 +1227,26 @@ TEST(MeshSimplifierTest, StopsWithoutDoingTheRest)
     EXPECT_FALSE(jobs.back()->isReady());
 }
 
+TEST(MeshSimplifierTest, CanDoOneRightNow)
+{
+    auto ball = ballTriangles(10, WHITE);
+    auto large = ballTriangles(10, WHITE, 512);
+    MeshSimplifier simplifier;
+    simplifier.add(std::make_shared<MeshSimplifier::Job>(large.vertices, large.indices));
+    std::vector<std::shared_ptr<MeshSimplifier::Job>> jobs;
+    for (int i = 0; i < 20; i++) {
+        jobs.push_back(std::make_shared<MeshSimplifier::Job>(ball.vertices, ball.indices));
+        simplifier.add(jobs.back());
+    }
+    for (size_t i = jobs.size(); i-- > 0;) { // at some point, both threads want the same one
+        jobs[i]->doNow();
+        EXPECT_TRUE(jobs[i]->isReady());
+        EXPECT_EQ(jobs[i]->versions().size(), 3u);
+    }
+    simplifier.finish();
+    EXPECT_EQ(jobs[0]->versions().size(), 3u);
+}
+
 // Sees 100 pixels for each unit that's 1 away
 class CanvasRendererVersionsTest : public CanvasRenderer3dTest
 {

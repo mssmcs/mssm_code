@@ -31,13 +31,14 @@ public:
         std::vector<Vertex3dUV>  vertices;
         std::vector<uint32_t>    indices;
         std::vector<SimplerMesh> result;
+        std::atomic<bool>        isTaken{false}; // by the thread that does it
         std::atomic<bool>        isDone{false};
-        friend class MeshSimplifier;
 
     public:
         Job(std::vector<Vertex3dUV> vertices, std::vector<uint32_t> indices) : vertices{std::move(vertices)}, indices{std::move(indices)} {}
 
         bool isReady() const { return isDone; }
+        void doNow();                               // does it in this thread, or waits if another one already does it
         std::vector<SimplerMesh>& versions() { return result; } // don't use it before it's ready
     };
 

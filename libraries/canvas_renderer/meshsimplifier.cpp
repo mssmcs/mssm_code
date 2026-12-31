@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <new>
 
 #include "meshoptimizer.h"
 
@@ -42,6 +43,24 @@ std::vector<SimplerMesh> simplify(const std::vector<Vertex3dUV>& vertices, const
         }
     }
     return versions;
+}
+
+void MeshSimplifier::Job::doNow()
+{
+    if (isTaken.exchange(true)) {
+        isDone.wait(false);
+        return;
+    }
+    try {
+        result = simplify(vertices, indices);
+    }
+    catch (const std::bad_alloc&) {
+        result.clear(); // it only has the full mesh then
+    }
+    vertices = {};
+    indices = {};
+    isDone = true;
+    isDone.notify_all();
 }
 
 MeshSimplifier::~MeshSimplifier()
@@ -88,15 +107,7 @@ void MeshSimplifier::work()
         isWorking = true;
         lock.unlock();
         if (job.use_count() > 1) { // otherwise, the program doesn't have the mesh anymore
-            try {
-                job->result = simplify(job->vertices, job->indices);
-            }
-            catch (const std::bad_alloc&) {
-                job->result.clear(); // it only has the full mesh then
-            }
-            job->vertices = {};
-            job->indices = {};
-            job->isDone = true;
+            job->doNow();
         }
         job.reset();
         lock.lock();

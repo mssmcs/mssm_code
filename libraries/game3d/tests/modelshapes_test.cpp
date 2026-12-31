@@ -131,3 +131,22 @@ TEST(ModelShapesTest, HaveTheirColor)
         EXPECT_FLOAT_EQ(v.color.w, 1);
     }
 }
+
+TEST(ModelShapesTest, CanHaveFewerSides)
+{
+    for (int sides : {3, 12, 16}) {
+        auto wholeTurn = [sides](auto&& shape) { return shape.indices.size() / 3 / static_cast<size_t>(sides); }; // triangles for each side
+        EXPECT_EQ(wholeTurn(cylinderTriangles(1, 3, WHITE, sides)), 4u); // 2 around it, and 1 at each end
+        EXPECT_LE(wholeTurn(coneTriangles(1, 3, WHITE, sides)), 5u);
+        EXPECT_LE(wholeTurn(sphereTriangles(1, WHITE, sides)), 16u);
+        EXPECT_LE(wholeTurn(torusTriangles(3, 1, WHITE, sides)), 16u);
+    }
+    for (int sides : {12, 16}) {
+        checkSurface(sphereTriangles(2, WHITE, sides));
+        checkSurface(cylinderTriangles(1, 3, WHITE, sides));
+        checkSurface(coneTriangles(1, 3, WHITE, sides));
+        checkSurface(torusTriangles(3, 1, WHITE, sides));
+    }
+    EXPECT_NEAR(volume(sphereTriangles(1, WHITE, 16)), 4 * pi / 3, 0.3);
+    EXPECT_NEAR(volume(coneTriangles(1, 3, WHITE, 16)), pi, 0.1);
+}

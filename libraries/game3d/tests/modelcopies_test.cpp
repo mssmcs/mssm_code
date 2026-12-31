@@ -191,6 +191,20 @@ TEST_F(ModelCopiesTest, FarAreasHaveSimplerVersions)
     EXPECT_EQ(numCopies, 400u);
 }
 
+TEST_F(ModelCopiesTest, ThousandsAreSimplerInTheFirstFrame)
+{
+    auto triangles = ballTriangles(1, WHITE);
+    Model large = Model::fromTriangles(loader, ballTriangles(1, WHITE, 512)); // the simplifier starts with this
+    ModelCopies copies(Model::fromTriangles(loader, triangles));
+    for (int i = 0; i < 2000; i++) {
+        copies.add({any(10), any(10), -2000});
+    }
+    copies.draw(*canvas);
+    canvas->endFrame();
+    ASSERT_EQ(backend.frame.draws3d.size(), 1u);
+    EXPECT_LT(backend.meshes.at(backend.frame.draws3d[0].mesh).indices.size(), triangles.indices.size() / 5);
+}
+
 TEST_F(ModelCopiesTest, EachHasTheVersionItWouldHaveAlone)
 {
     Model model = Model::fromTriangles(loader, ballTriangles(5, WHITE));

@@ -63,6 +63,12 @@ public:
         }
         return !simplerVersions.empty();
     }
+    void         finishSimplifying() // otherwise, the simpler versions come a little later
+    {
+        if (simplifying) {
+            simplifying->doNow();
+        }
+    }
     // The version with the fewest triangles whose surface is at most this far from the full mesh
     MeshId       idWithin(float maxError) const;
     const MeshBox& getBox() const { return box; } // bones can move vertices out of it

@@ -389,6 +389,8 @@ while (g.draw()) {
 
 A `Model` is a `box`, `sphere`, `cylinder`, `cone`, `torus` or `floor`, or `fromTriangles` for a shape of your own. Each takes a color or an `Image`. Many objects can share one model, and each has its own `pos`, `velocity`, `rotation`, `scale` and `tint`. Set `glows` for something that shines by itself. A model with many triangles gets simpler versions of itself in the background, which are drawn wherever it's so small on the screen that they look the same.
 
+`ModelCopies` draws thousands of copies of a model that don't move, such as a forest, much faster than an `Object3d` for each. See `forest` in the examples repo.
+
 y points up, angles are in radians, and an object that hasn't been turned faces toward negative z. See `solar_system` in the examples repo.
 
 ### Model files, walls and a camera that follows

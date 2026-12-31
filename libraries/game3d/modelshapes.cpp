@@ -1,5 +1,6 @@
 #include "modelshapes.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -10,8 +11,6 @@ namespace mssm {
 namespace {
 
 using std::numbers::pi;
-
-constexpr int Around = 64; // sides of a round shape
 
 struct Point {
     Vec3d pos;
@@ -49,17 +48,17 @@ void addSurface(Triangles& mesh, int columns, int rows, Color color, const std::
 }
 
 // A flat circle that faces up or down, with a round piece of the picture
-void addDisc(Triangles& mesh, double radius, double y, bool facesUp, Color color)
+void addDisc(Triangles& mesh, double radius, double y, bool facesUp, Color color, int sides)
 {
     double up = facesUp ? 1 : -1;
     auto center = static_cast<uint32_t>(mesh.vertices.size());
     mesh.vertices.push_back(Vertex3dUV{Vec3d{0, y, 0}, Vec3d{0, up, 0}, color, Vec2f{0.5, 0.5}});
-    for (int i = 0; i <= Around; i++) {
-        Vec3d out = outward(static_cast<double>(i) / Around);
+    for (int i = 0; i <= sides; i++) {
+        Vec3d out = outward(static_cast<double>(i) / sides);
         mesh.vertices.push_back(Vertex3dUV{out * radius + Vec3d{0, y, 0}, Vec3d{0, up, 0}, color,
                                            Vec2f{0.5 + out.x / 2, 0.5 + up * out.z / 2}});
     }
-    for (uint32_t i = 1; i <= Around; i++) {
+    for (uint32_t i = 1; i <= static_cast<uint32_t>(sides); i++) {
         mesh.indices.push_back(center);
         mesh.indices.push_back(center + (facesUp ? i : i + 1));
         mesh.indices.push_back(center + (facesUp ? i + 1 : i));
@@ -89,45 +88,45 @@ Triangles boxTriangles(Vec3d size, Color color)
     return mesh;
 }
 
-Triangles sphereTriangles(double radius, Color color)
+Triangles sphereTriangles(double radius, Color color, int sides)
 {
     Triangles mesh;
-    addSurface(mesh, Around, Around / 2, color, [&](double u, double v) {
+    addSurface(mesh, sides, std::max(sides / 2, 2), color, [&](double u, double v) {
         Vec3d out = outward(u) * std::sin(pi * v) + Vec3d{0, std::cos(pi * v), 0};
         return Point{out * radius, out};
     });
     return mesh;
 }
 
-Triangles cylinderTriangles(double radius, double height, Color color)
+Triangles cylinderTriangles(double radius, double height, Color color, int sides)
 {
     Triangles mesh;
-    addSurface(mesh, Around, 1, color, [&](double u, double v) {
+    addSurface(mesh, sides, 1, color, [&](double u, double v) {
         Vec3d out = outward(u);
         return Point{out * radius + Vec3d{0, height * (0.5 - v), 0}, out};
     });
-    addDisc(mesh, radius, height / 2, true, color);
-    addDisc(mesh, radius, -height / 2, false, color);
+    addDisc(mesh, radius, height / 2, true, color, sides);
+    addDisc(mesh, radius, -height / 2, false, color, sides);
     return mesh;
 }
 
-Triangles coneTriangles(double radius, double height, Color color)
+Triangles coneTriangles(double radius, double height, Color color, int sides)
 {
     Triangles mesh;
     // Several rows, because a triangle has to be small near the tip for the light to look right
-    addSurface(mesh, Around, 8, color, [&](double u, double v) {
+    addSurface(mesh, sides, std::max(sides / 8, 1), color, [&](double u, double v) {
         Vec3d out = outward(u);
         Vec3d normal = (out * height + Vec3d{0, radius, 0}).unit();
         return Point{out * (radius * v) + Vec3d{0, height * (0.5 - v), 0}, normal};
     });
-    addDisc(mesh, radius, -height / 2, false, color);
+    addDisc(mesh, radius, -height / 2, false, color, sides);
     return mesh;
 }
 
-Triangles torusTriangles(double radius, double thickness, Color color)
+Triangles torusTriangles(double radius, double thickness, Color color, int sides)
 {
     Triangles mesh;
-    addSurface(mesh, Around, Around / 2, color, [&](double u, double v) {
+    addSurface(mesh, sides, std::max(sides / 2, 3), color, [&](double u, double v) {
         // The picture starts and ends on the inside, and its middle is on the outside
         Vec3d out = outward(u);
         Vec3d normal = out * -std::cos(2 * pi * v) + Vec3d{0, std::sin(2 * pi * v), 0};
