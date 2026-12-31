@@ -419,6 +419,37 @@ while (g.draw()) {
 
 `player.touches(crate)` checks for a collision, and `pushOut(ball.sphere(), wall)` says how far to move something so that it no longer overlaps. Boxes don't turn with their objects. For a wall that goes the other way, use `wallModel.turned(numbers::pi / 2)`, which turns its size too. See `gem_hunt` in the examples repo.
 
+### 3D physics
+
+`physics3d` is like `physics2d`, for things that fall, roll, stack and tip over in 3D. Add it to `set(LIBRARIES ...)` in place of `game3d`, which it brings along, and include `physics3d.h`. The [Jolt](https://github.com/jrouwe/JoltPhysics) library does the work inside. It makes the first build of a project about a minute longer.
+
+```cpp
+struct Crate {
+    Object3d object;
+    Body3d   body;
+};
+
+World3d world;           // gravity pulls everything in it down
+world.addGround(ground); // a Model::landscape, or another object to stand on
+vector<Crate> crates;
+for (int i = 0; i < 10; i++) {
+    Object3d object(crateModel, {0, 10 + 1.5 * i, 0});
+    crates.push_back({object, world.addBox(object, 20)}); // 20 kg
+}
+
+while (g.draw()) {
+    world.update(g.elapsedSeconds());
+    for (Crate& crate : crates) {
+        crate.body.place(crate.object); // the object goes where the physics put it
+        crate.object.draw(g);
+    }
+}
+```
+
+One unit is a meter here. There's also `addSphere`, `addCylinder`, `addPlatform` for a lift, `addWall` for a wall or a ramp, and `addWalls` for `ModelCopies`. `world.bodyAt(rayThrough(g, camera, g.mousePos()))` finds what the mouse points at. A `Body3d` works like a `Body2d`. See `barrel_hill` in the examples repo.
+
+`Walls` are simpler for a game where things only have to stop and don't push each other.
+
 ### Animated characters
 
 A glTF file can have animations. `play` repeats one, and changes to it smoothly from what came before. Call it in every frame, because it goes on if it's already playing. `playOnce` is for something that happens once, such as a hit, and then the one from `play` goes on:

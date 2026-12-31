@@ -24,6 +24,8 @@ bool  isMirrored(const ModelMatrix& m);
 // Scales something, then turns it, and then moves it to pos
 void placeMatrix(mat4x4& result, Vec3d pos, const Rotation& rotation, double scale);
 
+Rotation rotationOf(const mat4x4& m); // of a matrix from placeMatrix
+
 // Moves a vertex and its normal. The length of the normal can change.
 void transform(Vertex3dUV& vertex, const ModelMatrix& m);
 

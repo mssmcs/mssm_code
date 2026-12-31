@@ -49,14 +49,7 @@ void Walls::add(const std::vector<Cuboid>& more)
 
 void Walls::addGround(const Object3d& ground)
 {
-    const auto&        parts = *ground.model.parts;
-    Rotation           turn = ground.rotation * Rotation::yawPitchRoll(ground.model.yaw, 0);
-    std::vector<Vec3d> corners;
-    corners.reserve(parts.triangles.size());
-    for (uint32_t index : parts.triangles) {
-        corners.push_back(ground.pos + turn * (Vec3d{parts.corners[index]} * ground.scale));
-    }
-    grounds.push_back(std::make_shared<const Ground>(corners));
+    grounds.push_back(std::make_shared<const Ground>(ground.triangleCorners()));
 }
 
 void Walls::clear()

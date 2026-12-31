@@ -21,6 +21,9 @@ class Object3d
     Animator animator;
     friend class ModelCopies;
     friend class Walls;
+    friend class World3d;
+
+    std::vector<Vec3d> triangleCorners() const; // where they are in the world, 3 for each triangle
 
     Sides3d finishUpdate(double seconds, const Cuboid& moved, Sides3d stopped);
 

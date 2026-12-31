@@ -103,7 +103,6 @@ class Model
                                                  const std::string& animation = "");
     friend class Object3d; // plays the animations
     friend class ModelCopies;
-    friend class Walls;
 public:
     static Model box(Loader3d g, Vec3d size, const Paint& paint = WHITE); // a picture is on all six sides
     static Model sphere(Loader3d g, double radius, const Paint& paint = WHITE); // a map of the world fits around it
