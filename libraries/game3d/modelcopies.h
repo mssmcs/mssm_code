@@ -66,6 +66,16 @@ class ModelCopies
     std::vector<Cuboid> boxes(Vec3d partCenter, Vec3d partHalfSize) const; // before the model's yaw turns it
     friend class Walls;
 
+    // For World3d, where walls can be turned. These are for boxes in the model after its yaw turned it.
+    struct Place {
+        Vec3d    pos;
+        Rotation rotation;
+        double   scale;
+    };
+    std::vector<Place> places() const;
+    Cuboid             wholeModel() const;
+    friend class World3d;
+
 public:
     explicit ModelCopies(const Model& model);
 

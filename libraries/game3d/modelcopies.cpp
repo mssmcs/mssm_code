@@ -170,6 +170,27 @@ std::vector<Cuboid> ModelCopies::boxes(Vec3d partCenter, Vec3d partHalfSize) con
     return result;
 }
 
+std::vector<ModelCopies::Place> ModelCopies::places() const
+{
+    Rotation           back = Rotation::yawPitchRoll(-model.yaw, 0);
+    std::vector<Place> result;
+    result.reserve(numCopies);
+    for (const auto& [look, same] : looks) {
+        for (const auto& copy : same.copies) {
+            auto&  m = copy.modelMatrix;
+            double scale = std::hypot(m[1][0], m[1][1], m[1][2]);
+            result.push_back({{m[3][0], m[3][1], m[3][2]}, rotationOf(m) * back, scale});
+        }
+    }
+    return result;
+}
+
+Cuboid ModelCopies::wholeModel() const
+{
+    // The same way as Object3d::size, for a model that's turned by a multiple of 90 degrees
+    return {Rotation::yawPitchRoll(model.yaw, 0) * center, model.size()};
+}
+
 void ModelCopies::draw(Canvas3d& g)
 {
     if (!isSorted) {

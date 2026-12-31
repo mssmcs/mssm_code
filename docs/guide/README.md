@@ -21,6 +21,7 @@ Each project's `CMakeLists.txt` has a line that starts with `set(LIBRARIES`. It 
 | 2D games | `set(LIBRARIES mssm_graphics_nanovg game2d)` | `graphics.h`, `game2d.h` |
 | 2D games with physics | `set(LIBRARIES mssm_graphics_nanovg physics2d)` | `graphics.h`, `physics2d.h` |
 | 3D games | `set(LIBRARIES mssm_graphics_webgpu game3d)` | `graphics3d.h`, `game3d.h` |
+| 3D games with physics | `set(LIBRARIES mssm_graphics_webgpu physics3d)` | `graphics3d.h`, `physics3d.h` |
 
 For widgets, add `layout` to any of these, and include `widgets.h`. The [settings panel](settings.md) needs `layout` too, and `settingspanel.h`.
 
@@ -42,6 +43,7 @@ These are in the [examples](https://github.com/mssmcs/mssm_examples). [Start a p
 | `night_street` | Several lights at night, a wet road and a polished car |
 | `metal_balls` | A sky that metal and polished things reflect |
 | `forest` | 40,000 trees on hills, drawn with one call for each kind |
+| `barrel_hill` | 3D physics: barrels that roll down a hill and knock over a wall |
 
 ## Finding out more
 

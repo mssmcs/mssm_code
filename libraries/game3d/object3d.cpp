@@ -52,6 +52,18 @@ Sides3d Object3d::finishUpdate(double seconds, const Cuboid& moved, Sides3d stop
     return stopped;
 }
 
+std::vector<Vec3d> Object3d::triangleCorners() const
+{
+    const auto&        parts = *model.parts;
+    Rotation           turn = rotation * Rotation::yawPitchRoll(model.yaw, 0);
+    std::vector<Vec3d> corners;
+    corners.reserve(parts.triangles.size());
+    for (uint32_t index : parts.triangles) {
+        corners.push_back(pos + turn * (Vec3d{parts.corners[index]} * scale));
+    }
+    return corners;
+}
+
 Sphere Object3d::sphere() const
 {
     Vec3d s = size() * hitScale;
