@@ -1,0 +1,177 @@
+#include "webgpu_lasting_backend.h"
+
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <utility>
+
+namespace mssm {
+
+namespace {
+
+int bytesPerPixel(TextureFormat format)
+{
+    return format == TextureFormat::Alpha ? 1 : 4;
+}
+
+} // namespace
+
+WebGpuLastingBackend::WebGpuLastingBackend(WebGpuContext& context, WGPUTextureFormat targetFormat)
+    : backend{std::make_unique<WebGpuCanvasBackend>(context, targetFormat)}
+{
+}
+
+WebGpuCanvasBackend& WebGpuLastingBackend::connected()
+{
+    if (!backend) {
+        throw std::runtime_error("WebGPU: there is no connection to the GPU");
+    }
+    return *backend;
+}
+
+void WebGpuLastingBackend::disconnect()
+{
+    if (backend) {
+        nextIds = backend->nextIds();
+        backend.reset();
+    }
+}
+
+void WebGpuLastingBackend::reconnect(WebGpuContext& context, WGPUTextureFormat targetFormat)
+{
+    disconnect();
+    auto restored = std::make_unique<WebGpuCanvasBackend>(context, targetFormat);
+
+    for (const auto& [id, texture] : textures) {
+        restored->setNextIds({.texture = id, .mesh = nextIds.mesh, .effect = nextIds.effect});
+        restored->createTexture(texture.width, texture.height, texture.format, texture.filter);
+        for (size_t copy = 0; copy < texture.copies.size(); copy++) {
+            if (texture.copies[copy].empty()) {
+                continue;
+            }
+            const CanvasRect all{0, 0, std::max(texture.width >> copy, 1), std::max(texture.height >> copy, 1)};
+            const int        bytesPerRow = all.width * bytesPerPixel(texture.format);
+            if (copy == 0) {
+                restored->updateTexture(id, all, texture.copies[copy].data(), bytesPerRow);
+            }
+            else {
+                restored->updateSmallerCopy(id, static_cast<int>(copy), all, texture.copies[copy].data(), bytesPerRow);
+            }
+        }
+    }
+
+    std::map<const void*, MeshId> withVertices; // the first mesh that has them
+    for (const auto& [id, mesh] : meshes) {
+        restored->setNextIds({.texture = nextIds.texture, .mesh = id, .effect = nextIds.effect});
+        const void* vertices = mesh.vertices ? static_cast<const void*>(mesh.vertices.get()) : mesh.skinnedVertices.get();
+        if (auto [first, isNew] = withVertices.emplace(vertices, id); !isNew) {
+            restored->createSimplerMesh(first->second, mesh.indices);
+        }
+        else if (mesh.vertices) {
+            restored->createMesh(*mesh.vertices, mesh.indices);
+        }
+        else {
+            restored->createMesh(*mesh.skinnedVertices, mesh.indices);
+        }
+    }
+
+    for (const auto& [id, effect] : effects) {
+        restored->setNextIds({.texture = nextIds.texture, .mesh = nextIds.mesh, .effect = id});
+        restored->createEffect(effect.code, effect.name, effect.blend);
+    }
+
+    restored->setNextIds(nextIds);
+    backend = std::move(restored);
+}
+
+TextureId WebGpuLastingBackend::createTexture(int width, int height, TextureFormat format, TextureFilter filter)
+{
+    TextureId id = connected().createTexture(width, height, format, filter);
+    textures.emplace(id, Texture{width, height, format, filter, {}});
+    return id;
+}
+
+void WebGpuLastingBackend::updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow)
+{
+    updateSmallerCopy(texture, 0, rect, pixels, bytesPerRow);
+}
+
+void WebGpuLastingBackend::updateSmallerCopy(TextureId id, int copy, const CanvasRect& rect, const void* pixels, int bytesPerRow)
+{
+    if (copy == 0) {
+        connected().updateTexture(id, rect, pixels, bytesPerRow);
+    }
+    else {
+        connected().updateSmallerCopy(id, copy, rect, pixels, bytesPerRow);
+    }
+
+    auto&        texture = textures.at(id);
+    const size_t pixelSize = bytesPerPixel(texture.format);
+    const size_t width = std::max(texture.width >> copy, 1);
+    const size_t height = std::max(texture.height >> copy, 1);
+    if (texture.copies.size() <= static_cast<size_t>(copy)) {
+        texture.copies.resize(copy + 1);
+    }
+    auto& kept = texture.copies[copy];
+    kept.resize(width * height * pixelSize); // only the first time
+    for (int row = 0; row < rect.height; row++) {
+        std::memcpy(kept.data() + ((rect.y + row) * width + rect.x) * pixelSize,
+                    static_cast<const uint8_t*>(pixels) + static_cast<size_t>(row) * bytesPerRow,
+                    rect.width * pixelSize);
+    }
+}
+
+void WebGpuLastingBackend::destroyTexture(TextureId texture)
+{
+    textures.erase(texture);
+    if (backend) {
+        backend->destroyTexture(texture);
+    }
+}
+
+MeshId WebGpuLastingBackend::createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
+{
+    MeshId id = connected().createMesh(vertices, indices);
+    meshes.emplace(id, Mesh{std::make_shared<const std::vector<Vertex3dUV>>(vertices), nullptr, indices});
+    return id;
+}
+
+MeshId WebGpuLastingBackend::createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices)
+{
+    MeshId id = connected().createMesh(vertices, indices);
+    meshes.emplace(id, Mesh{nullptr, std::make_shared<const std::vector<SkinnedVertex>>(vertices), indices});
+    return id;
+}
+
+MeshId WebGpuLastingBackend::createSimplerMesh(MeshId mesh, const std::vector<uint32_t>& indices)
+{
+    MeshId      id = connected().createSimplerMesh(mesh, indices);
+    const auto& original = meshes.at(mesh);
+    meshes.emplace(id, Mesh{original.vertices, original.skinnedVertices, indices});
+    return id;
+}
+
+void WebGpuLastingBackend::destroyMesh(MeshId mesh)
+{
+    meshes.erase(mesh);
+    if (backend) {
+        backend->destroyMesh(mesh);
+    }
+}
+
+CanvasEffect WebGpuLastingBackend::createEffect(const std::string& code, const std::string& name, EffectBlend blend)
+{
+    CanvasEffect effect = connected().createEffect(code, name, blend);
+    effects.emplace(effect.id, Effect{code, name, blend});
+    return effect;
+}
+
+void WebGpuLastingBackend::destroyEffect(EffectId effect)
+{
+    effects.erase(effect);
+    if (backend) {
+        backend->destroyEffect(effect);
+    }
+}
+
+} // namespace mssm

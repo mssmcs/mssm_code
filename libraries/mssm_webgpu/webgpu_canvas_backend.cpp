@@ -1513,6 +1513,13 @@ WebGpuPipeline WebGpuCanvasBackend::createCopyPipeline(WGPUShaderModule shader, 
     return pipeline;
 }
 
+void WebGpuCanvasBackend::setNextIds(const NextIds& ids)
+{
+    nextTextureId = ids.texture;
+    nextMeshId = ids.mesh;
+    nextEffectId = ids.effect;
+}
+
 void WebGpuCanvasBackend::setTarget(WGPUTextureView view, uint32_t width, uint32_t height)
 {
     target = view;
@@ -2586,6 +2593,9 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
 
     WebGpuCommandBuffer commands{wgpuCommandEncoderFinish(encoder.get(), nullptr)};
     WGPUCommandBuffer commandList = commands.get();
+    if (context.isLost()) {
+        return;
+    }
     wgpuQueueSubmit(context.getQueue(), 1, &commandList);
 
     // Most programs draw the same textures in every frame. Others could need new groups all the time.

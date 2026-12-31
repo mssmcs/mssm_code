@@ -26,9 +26,13 @@ private:
 public:
     // The context must already be connected, and must outlive this object
     WebGpuSurface(WebGpuContext& context, WebGpuSurfaceHandle surface);
+    ~WebGpuSurface();
+    WebGpuSurface(const WebGpuSurface&) = delete;
+    WebGpuSurface& operator=(const WebGpuSurface&) = delete;
 
     // Width and height are in pixels. Returns null if there is nothing to draw to
-    // this time, for example because the window is minimized.
+    // this time, for example because the window is minimized, or the GPU is lost
+    // (see WebGpuContext::isLost).
     WGPUTextureView beginFrame(uint32_t newWidth, uint32_t newHeight);
 
     // Shows the frame. This waits for the monitor's refresh, unless vsync is off.

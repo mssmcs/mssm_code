@@ -57,6 +57,16 @@ WebGpuSurface::WebGpuSurface(WebGpuContext& context, WebGpuSurfaceHandle surface
     format = chooseFormat(this->surface.get(), context.getAdapter());
 }
 
+WebGpuSurface::~WebGpuSurface()
+{
+    if (frameTexture && context.isLost()) {
+        // The GPU was lost in the middle of a frame. Then wgpu-native can't let go of either of
+        // these, and would end the program.
+        static_cast<void>(frameTexture.release());
+        static_cast<void>(surface.release());
+    }
+}
+
 void WebGpuSurface::setVsync(bool vsync)
 {
     presentMode = vsync ? WGPUPresentMode_Fifo : choosePresentModeWithoutVsync(surface.get(), context.getAdapter());
@@ -81,7 +91,7 @@ void WebGpuSurface::configure(uint32_t newWidth, uint32_t newHeight)
 
 WGPUTextureView WebGpuSurface::beginFrame(uint32_t newWidth, uint32_t newHeight)
 {
-    if (newWidth == 0 || newHeight == 0) {
+    if (newWidth == 0 || newHeight == 0 || context.isLost()) {
         return nullptr;
     }
     if (newWidth != width || newHeight != height) {
@@ -116,8 +126,14 @@ WGPUTextureView WebGpuSurface::beginFrame(uint32_t newWidth, uint32_t newHeight)
 
 void WebGpuSurface::present()
 {
-    wgpuSurfacePresent(surface.get());
     frameView.reset();
+    if (context.isLost()) {
+        return; // the destructor needs to know that there still is a frame
+    }
+    if (wgpuSurfacePresent(surface.get()) != WGPUStatus_Success) {
+        // Releasing a texture that wasn't shown ends the program if the GPU is lost
+        static_cast<void>(frameTexture.release());
+    }
     frameTexture.reset();
 }
 

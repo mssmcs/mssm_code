@@ -40,13 +40,6 @@ void waitFor(WGPUInstance instance, Request<Handle>& request, const std::string&
     }
 }
 
-// WebGPU calls this for mistakes such as a bad shader. It can't throw, because
-// it is called from inside the WebGPU library.
-void onError(WGPUDevice const*, WGPUErrorType, WGPUStringView message, void*, void*)
-{
-    std::cerr << "WebGPU error: " << toString(message) << std::endl;
-}
-
 const char* backendName(WGPUBackendType backend)
 {
     switch (backend) {
@@ -92,12 +85,67 @@ std::string toString(WGPUStringView text)
     return text.length == WGPU_STRLEN ? std::string(text.data) : std::string(text.data, text.length);
 }
 
-WebGpuContext::WebGpuContext()
-    : instance{wgpuCreateInstance(nullptr)}
+// WebGPU calls this for mistakes such as a bad shader. It can't throw, because
+// it is called from inside the WebGPU library.
+void WebGpuContext::onError(WGPUDevice const*, WGPUErrorType, WGPUStringView message, void* context, void*)
 {
+    // wgpu-native reports most calls on a lost device as mistakes, instead of with onLost
+    std::string text = toString(message);
+    bool&       lost = static_cast<WebGpuContext*>(context)->lost;
+    lost = lost || text.find("device is lost") != std::string::npos;
+    if (!lost) { // otherwise there can be many, and they all come from that
+        std::cerr << "WebGPU error: " << text << std::endl;
+    }
+}
+
+void WebGpuContext::onLost(WGPUDevice const*, WGPUDeviceLostReason, WGPUStringView, void* context, void*)
+{
+    static_cast<WebGpuContext*>(context)->lost = true;
+}
+
+WebGpuContext::WebGpuContext()
+{
+    createInstance();
+}
+
+WebGpuContext::~WebGpuContext()
+{
+    if (isLost()) {
+        static_cast<void>(device.release()); // see disconnect
+    }
+}
+
+void WebGpuContext::createInstance()
+{
+    instance.reset(wgpuCreateInstance(nullptr));
     if (!instance) {
         throw std::runtime_error("WebGPU: could not create an instance");
     }
+}
+
+void WebGpuContext::disconnect()
+{
+    if (isLost()) {
+        // Releasing a lost device ends the program, because wgpu-native waits for its work first.
+        // Some of its memory stays in use because of that.
+        static_cast<void>(device.release());
+    }
+    probe.reset();
+    queue.reset();
+    device.reset();
+    adapter.reset();
+    lost = false;
+    createInstance();
+}
+
+bool WebGpuContext::isLost()
+{
+    if (device && !lost) {
+        // The first call notices it if the driver says so, and the second one reports it. It writes nothing.
+        wgpuInstanceProcessEvents(instance.get());
+        wgpuQueueWriteBuffer(queue.get(), probe.get(), 0, nullptr, 0);
+    }
+    return lost;
 }
 
 WebGpuAdapter WebGpuContext::requestAdapter(WGPUSurface surface)
@@ -150,6 +198,10 @@ void WebGpuContext::connect(WGPUSurface surface)
 
     WGPUDeviceDescriptor descriptor{};
     descriptor.uncapturedErrorCallbackInfo.callback = onError;
+    descriptor.uncapturedErrorCallbackInfo.userdata1 = this;
+    descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
+    descriptor.deviceLostCallbackInfo.callback = onLost;
+    descriptor.deviceLostCallbackInfo.userdata1 = this;
 
     WGPURequestDeviceCallbackInfo onDevice{};
     onDevice.mode = WGPUCallbackMode_AllowProcessEvents;
@@ -166,6 +218,11 @@ void WebGpuContext::connect(WGPUSurface surface)
     device = std::move(deviceRequest.result);
 
     queue.reset(wgpuDeviceGetQueue(device.get()));
+
+    WGPUBufferDescriptor probeDesc{};
+    probeDesc.usage = WGPUBufferUsage_CopyDst;
+    probeDesc.size = 4;
+    probe.reset(wgpuDeviceCreateBuffer(device.get(), &probeDesc));
 }
 
 std::string WebGpuContext::description() const
