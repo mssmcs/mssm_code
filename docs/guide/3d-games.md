@@ -165,12 +165,12 @@ g.setShadowDistance(40);
 
 ![The same game with shadows under the player, the crates and the coins](images/shadows3d.png)
 
-The number is how far from the camera there are shadows. Smaller numbers make them sharper, so use one that is just large enough for what the player looks at.
+The number is how far from the camera there are shadows. In a large world, use a large number, such as 300. The shadows near the camera stay sharp, and only those far away get softer.
 
 - **Set the camera and the light before you draw.** If you change one of them in the middle of a frame, what you draw after that has no shadows.
 - **Some things don't make shadows:** glowing ones, see-through ones and lines.
 
-The light can also be in the middle of everything, like a lamp. Then the shadows go in every direction. To try it, replace the line with `g.setLightParams` with these:
+The light can also be in the middle of everything, like a lamp. Then the shadows go in every direction. All of them get softer with a larger number, so use one that is just large enough. To try it, replace the line with `g.setLightParams` with these:
 
 ```cpp
 Object3d lamp(Model::sphere(g, 0.3, YELLOW), {0, 4, 2});
