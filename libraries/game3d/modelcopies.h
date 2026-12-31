@@ -27,6 +27,8 @@ namespace mssm {
 //         forest.draw(g);
 //     }
 //
+// To stop things, add them to Walls.
+//
 // Use an Object3d for something that moves or plays an animation, or that has to disappear.
 //
 // After more copies are added, the next draw takes longer, because it sorts all of them by where
@@ -57,6 +59,12 @@ class ModelCopies
 
     void add(Vec3d pos, const Rotation& rotation, double scale, Color tint, const Look& look);
     void sort();
+
+    // For Walls: a box around each copy, or around a part of it
+    std::vector<Cuboid> boxes() const { return boxes(center, halfSize); }
+    std::vector<Cuboid> boxes(const Cuboid& part) const;
+    std::vector<Cuboid> boxes(Vec3d partCenter, Vec3d partHalfSize) const; // before the model's yaw turns it
+    friend class Walls;
 
 public:
     explicit ModelCopies(const Model& model);

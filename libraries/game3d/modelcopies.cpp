@@ -21,6 +21,12 @@ float placeOf(const MeshCopy& copy, int axis)
     return copy.modelMatrix[3][axis];
 }
 
+// As wide as it's deep
+bool isSquare(Vec3d halfSize)
+{
+    return std::abs(halfSize.x - halfSize.z) <= 1e-4 * std::max(halfSize.x, halfSize.z);
+}
+
 // Cuts them in half again and again, across the direction in which they're spread the most. That
 // works for any shape, and no matter how far apart they are. addArea gets a few at a time.
 template <typename TAddArea>
@@ -123,6 +129,45 @@ void ModelCopies::sort()
         });
     }
     isSorted = true;
+}
+
+std::vector<Cuboid> ModelCopies::boxes(const Cuboid& part) const
+{
+    // Where the part is before the model's yaw turns it. That can't be exact for its size, but
+    // models are almost always turned by a multiple of 90 degrees.
+    Rotation back = Rotation::yawPitchRoll(-model.yaw, 0);
+    Vec3d    half = part.size / 2;
+    if (!isSquare(half)) {
+        Vec3d x = back * Vec3d{half.x, 0, 0};
+        Vec3d z = back * Vec3d{0, 0, half.z};
+        half = {std::abs(x.x) + std::abs(z.x), half.y, std::abs(x.z) + std::abs(z.z)};
+    }
+    return boxes(back * part.center, half);
+}
+
+std::vector<Cuboid> ModelCopies::boxes(Vec3d partCenter, Vec3d partHalfSize) const
+{
+    const Vec3d& c = partCenter;
+    const Vec3d& half = partHalfSize;
+    // Boxes can't be turned. One that's as wide as it's deep stays as it is when a copy is only turned
+    // to the side, because a tree doesn't get thicker by that. Others grow to fit what's turned.
+    bool keepsSize = isSquare(half);
+
+    std::vector<Cuboid> result;
+    result.reserve(numCopies);
+    for (const auto& [look, same] : looks) {
+        for (const auto& copy : same.copies) {
+            auto& m = copy.modelMatrix;
+            auto  place = [&](int axis) { return m[0][axis] * c.x + m[1][axis] * c.y + m[2][axis] * c.z + m[3][axis]; };
+            auto  fit = [&](int axis) { return std::abs(m[0][axis]) * half.x + std::abs(m[1][axis]) * half.y + std::abs(m[2][axis]) * half.z; };
+
+            double scale = std::hypot(m[1][0], m[1][1], m[1][2]);
+            bool   isUpright = m[1][1] >= scale * (1 - 1e-6);
+            Vec3d  newHalf = keepsSize && isUpright ? half * scale : Vec3d{fit(0), fit(1), fit(2)};
+            result.push_back({{place(0), place(1), place(2)}, newHalf * 2});
+        }
+    }
+    return result;
 }
 
 void ModelCopies::draw(Canvas3d& g)

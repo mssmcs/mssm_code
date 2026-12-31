@@ -10,6 +10,8 @@
 
 namespace mssm {
 
+class ModelCopies;
+
 // Boxes that stop things, like a vector<Cuboid>, but it only looks at those nearby. With
 // thousands of them, that's much faster:
 //
@@ -42,6 +44,7 @@ class Walls
     mutable std::vector<uint32_t> order; // indices of walls. Those of a node are together.
     mutable std::vector<Node>     nodes;
 
+    void add(const std::vector<Cuboid>& more);
     void sort() const;
     void addNode(uint32_t first, uint32_t count) const;
 
@@ -53,6 +56,16 @@ class Walls
 
 public:
     void add(const Cuboid& wall);
+
+    // A box for each of the copies. They aren't connected, so copies that are added later need
+    // another add. The part is where the box is in the model, such as the trunk of a tree without
+    // its crown. A copy moves and scales it. If a copy is turned, its box stays straight.
+    //
+    //     walls.add(trees, {{0, 1, 0}, {0.5, 3, 0.5}}); // the center and size of the trunk
+    //     walls.add(stones);                            // whole stones
+    void add(const ModelCopies& copies);
+    void add(const ModelCopies& copies, const Cuboid& part);
+
     void clear(); // removes all of them
 
     size_t size() const { return walls.size(); }
