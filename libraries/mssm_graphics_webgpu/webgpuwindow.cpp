@@ -88,6 +88,11 @@ bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
     }
     else if (context.isLost()) {
         std::cerr << "WebGPU lost its connection to the graphics card" << std::endl;
+#ifdef _WIN32
+        if (surface->isStuck()) {
+            throw std::runtime_error("WebGPU: the graphics card stopped working in the middle of a frame");
+        }
+#endif
         disconnect();
         reconnect();
     }

@@ -59,9 +59,8 @@ WebGpuSurface::WebGpuSurface(WebGpuContext& context, WebGpuSurfaceHandle surface
 
 WebGpuSurface::~WebGpuSurface()
 {
-    if (frameTexture && context.isLost()) {
-        // The GPU was lost in the middle of a frame. Then wgpu-native can't let go of either of
-        // these, and would end the program.
+    if (isStuck()) {
+        // wgpu-native would end the program if it had to let go of either of these
         static_cast<void>(frameTexture.release());
         static_cast<void>(surface.release());
     }

@@ -38,6 +38,10 @@ public:
     // Shows the frame. This waits for the monitor's refresh, unless vsync is off.
     void present();
 
+    // Whether the GPU was lost in the middle of a frame. Then this surface can't let go of the window,
+    // and on Windows no other surface can draw to it.
+    bool isStuck() const { return frameTexture && context.isLost(); }
+
     // Whether present waits for the monitor's refresh, as it does at first. Without that, a frame can
     // replace the one before while the monitor shows it. Call this between frames.
     void setVsync(bool vsync);

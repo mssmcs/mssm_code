@@ -87,59 +87,76 @@ TEST_F(WebGpuWindowTest, ShowsFramesBeforeAndAfterResizing)
     std::cout << "Window: " << frame.width << " x " << frame.height << ", " << scale << " pixels per unit" << std::endl;
 }
 
-TEST_F(WebGpuWindowTest, CanConnectAgainAfterTheGpuIsLost)
+// Connects again after each way to lose the GPU, or without losing it
+class WebGpuLostWindowTest : public WebGpuWindowTest
 {
-    WebGpuContext context;
-    std::unique_ptr<WebGpuSurface> surface;
-    auto connect = [&] {
-        auto handle = createWebGpuSurface(context.getInstance(), window);
-        context.connect(handle.get());
-        surface = std::make_unique<WebGpuSurface>(context, std::move(handle));
-    };
-    auto beginFrame = [&] {
-        WGPUTextureView view = nullptr;
-        for (int tries = 0; tries < 100 && !view; tries++) {
-            glfwPollEvents();
-            view = surface->beginFrame(320, 200);
-        }
-        return view;
-    };
-    try {
-        connect();
-    }
-    catch (const std::runtime_error& e) {
-        GTEST_SKIP() << e.what();
-    }
-    WebGpuLastingBackend backend(context, surface->getFormat());
-    CanvasFrame frame;
-    frame.width = 320;
-    frame.height = 200;
+protected:
+    enum class Lost { Never, BetweenFrames, BeforeDrawing, BeforePresent };
 
-    enum class Lost { BetweenFrames, BeforeDrawing, BeforePresent, Never };
-    for (Lost when : {Lost::BetweenFrames, Lost::BeforeDrawing, Lost::BeforePresent, Lost::Never}) {
-        auto view = beginFrame();
-        ASSERT_TRUE(view);
-        backend.setTarget(view, 320, 200);
-        if (when == Lost::BeforeDrawing) {
-            wgpuDeviceDestroy(context.getDevice());
+    void connectAgainAfter(Lost when)
+    {
+        if (!window) {
+            return; // skipped
         }
-        backend.draw(frame);
-        if (when == Lost::BeforePresent) {
-            wgpuDeviceDestroy(context.getDevice());
+        WebGpuContext context;
+        std::unique_ptr<WebGpuSurface> surface;
+        auto connect = [&] {
+            auto handle = createWebGpuSurface(context.getInstance(), window);
+            context.connect(handle.get());
+            surface = std::make_unique<WebGpuSurface>(context, std::move(handle));
+        };
+        try {
+            connect();
         }
-        surface->present();
-        if (when == Lost::BetweenFrames) {
-            wgpuDeviceDestroy(context.getDevice());
+        catch (const std::runtime_error& e) {
+            GTEST_SKIP() << e.what();
         }
+        WebGpuLastingBackend backend(context, surface->getFormat());
+        auto drawFrame = [&](Lost lost) {
+            WGPUTextureView view = nullptr;
+            for (int tries = 0; tries < 100 && !view; tries++) {
+                glfwPollEvents();
+                view = surface->beginFrame(320, 200);
+            }
+            ASSERT_TRUE(view);
+            backend.setTarget(view, 320, 200);
+            if (lost == Lost::BeforeDrawing) {
+                wgpuDeviceDestroy(context.getDevice());
+            }
+            CanvasFrame frame;
+            frame.width = 320;
+            frame.height = 200;
+            backend.draw(frame);
+            if (lost == Lost::BeforePresent) {
+                wgpuDeviceDestroy(context.getDevice());
+            }
+            surface->present();
+            if (lost == Lost::BetweenFrames) {
+                wgpuDeviceDestroy(context.getDevice());
+            }
+        };
+        drawFrame(Lost::Never);
+        drawFrame(when);
+        const bool isStuck = when == Lost::BeforeDrawing || when == Lost::BeforePresent;
         EXPECT_EQ(context.isLost(), when != Lost::Never);
+        EXPECT_EQ(surface->isStuck(), isStuck);
 
-        backend.disconnect(); // also without a lost GPU, as before the computer sleeps
+        backend.disconnect();
         surface.reset();
         context.disconnect();
+        if (isStuck) { // see WebGpuSurface::isStuck
+            window = glfwCreateWindow(320, 200, "WebGPU test 2", nullptr, nullptr);
+            ASSERT_TRUE(window);
+        }
         connect();
         backend.reconnect(context, surface->getFormat());
         EXPECT_FALSE(context.isLost());
+        drawFrame(Lost::Never);
+        EXPECT_FALSE(context.isLost());
     }
-    EXPECT_TRUE(beginFrame());
-    surface->present();
-}
+};
+
+TEST_F(WebGpuLostWindowTest, ConnectsAgainWithoutLosingTheGpu) { connectAgainAfter(Lost::Never); }
+TEST_F(WebGpuLostWindowTest, ConnectsAgainAfterLosingItBetweenFrames) { connectAgainAfter(Lost::BetweenFrames); }
+TEST_F(WebGpuLostWindowTest, ConnectsAgainAfterLosingItBeforeDrawing) { connectAgainAfter(Lost::BeforeDrawing); }
+TEST_F(WebGpuLostWindowTest, ConnectsAgainAfterLosingItBeforePresent) { connectAgainAfter(Lost::BeforePresent); }
