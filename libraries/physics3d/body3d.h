@@ -21,6 +21,7 @@ class Body3d
     std::shared_ptr<PhysicsBody3d> body;
 
     friend class World3d;
+    friend class Player3d;
     explicit Body3d(std::shared_ptr<PhysicsBody3d> body);
 public:
     Body3d() = default; // empty, until a body from the world is assigned to it

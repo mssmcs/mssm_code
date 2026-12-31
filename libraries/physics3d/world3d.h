@@ -4,6 +4,7 @@
 #include "body3d.h"
 #include "modelcopies.h"
 #include "object3d.h"
+#include "player3d.h"
 #include "shapes3d.h"
 #include "vec3d.h"
 
@@ -14,8 +15,8 @@ namespace mssm {
 
 struct PhysicsWorld3d;
 
-// Moves bodies, and works out how they fall, slide, roll and push each other. Keep the bodies that
-// the add functions return, because one leaves the world when nobody has it.
+// Moves bodies, and works out how they fall, slide, roll and push each other. Keep the bodies and
+// players that the add functions return, because one leaves the world when nobody has it.
 class World3d
 {
     std::shared_ptr<PhysicsWorld3d> world; // bodies share it, so that it's fine if they outlive this
@@ -44,6 +45,10 @@ public:
     [[nodiscard]] Body3d addPlatform(const Object3d& object);
     [[nodiscard]] Body3d addPlatform(const Cuboid& box);
 
+    // Someone who walks around, as high and as wide as the object. Things that are heavier than the
+    // mass push the player away, and lighter ones bounce off.
+    [[nodiscard]] Player3d addPlayer(const Object3d& object, double mass = 70);
+
     // Things that never move. The world keeps these. A turned object is a turned wall, so this
     // makes ramps too.
     void addWall(const Object3d& object);
@@ -71,7 +76,7 @@ public:
     void update(double seconds);
 
     // The first thing that a ray hits, for picking something up with the mouse. Empty if that's
-    // nothing, or a wall.
+    // nothing, or a wall. It goes through players.
     //
     //     Body3d clicked = world.bodyAt(rayThrough(g, camera, g.mousePos()));
     Body3d bodyAt(const Ray& ray) const;

@@ -448,6 +448,21 @@ while (g.draw()) {
 
 One unit is a meter here. There's also `addSphere`, `addCylinder`, `addPlatform` for a lift, `addWall` for a wall or a ramp, and `addWalls` for `ModelCopies`. `world.bodyAt(rayThrough(g, camera, g.mousePos()))` finds what the mouse points at. A `Body3d` works like a `Body2d`. See `barrel_hill` in the examples repo.
 
+`addPlayer` adds someone who walks around there. A player stays upright, stands still on hills, climbs steps and slopes of up to 50 degrees, and pushes what isn't too heavy:
+
+```cpp
+Player3d player = world.addPlayer(hero); // as large as the object
+
+// in the loop, before world.update
+player.walk(5 * walkDirection(g, camera));
+if (g.onKeyPress(Key::Space)) {
+    player.jump(5); // only if it's standing on something
+}
+
+// and after it
+player.place(hero);
+```
+
 `Walls` are simpler for a game where things only have to stop and don't push each other.
 
 ### Animated characters
