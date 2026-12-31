@@ -9,6 +9,7 @@
 #include "surfacemaps.h"
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
@@ -113,6 +114,39 @@ Model Model::floor(Loader3d g, double width, double depth, const Paint& paint, d
 {
     checkSizes("floor", {width, depth, pictureSize});
     return Model(g, floorTriangles(width, depth, pictureSize, paint.material.color), paint);
+}
+
+Model Model::landscape(Loader3d g, double width, double depth, const HeightFunction& height, const Paint& paint, double pictureSize, int squares)
+{
+    checkSizes("landscape", {width, depth, pictureSize, static_cast<double>(squares)});
+    Triangles triangles = landscapeTriangles(width, depth, height, paint.material.color, pictureSize, squares);
+    for (const auto& vertex : triangles.vertices) {
+        if (!std::isfinite(vertex.pos.y)) {
+            throw std::invalid_argument("Model::landscape: the height at " + std::to_string(vertex.pos.x) + ", " + std::to_string(vertex.pos.z) + " isn't a number");
+        }
+    }
+    return Model(g, triangles, paint);
+}
+
+Model Model::landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Paint& paint, double pictureSize, int squares)
+{
+    checkSizes("landscape", {width, depth}); // before it divides by them
+    const GrayPicture gray = readGrayPictureFile(Paths::findAsset(picture));
+
+    // The outer pixels are at the edges, and between pixels it goes smoothly from one to the next
+    auto heightAt = [&](double x, double z) {
+        double column = std::clamp(x / width + 0.5, 0.0, 1.0) * (gray.width - 1);
+        double row = std::clamp(z / depth + 0.5, 0.0, 1.0) * (gray.height - 1);
+        int    left = static_cast<int>(column);
+        int    top = static_cast<int>(row);
+        int    right = std::min(left + 1, gray.width - 1);
+        int    bottom = std::min(top + 1, gray.height - 1);
+        auto   pixel = [&](int px, int py) { return static_cast<double>(gray.values[static_cast<size_t>(py) * gray.width + px]); };
+        double above = std::lerp(pixel(left, top), pixel(right, top), column - left);
+        double below = std::lerp(pixel(left, bottom), pixel(right, bottom), column - left);
+        return height * std::lerp(above, below, row - top);
+    };
+    return landscape(g, width, depth, heightAt, paint, pictureSize, squares);
 }
 
 Model Model::fromTriangles(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint)

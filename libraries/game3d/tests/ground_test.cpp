@@ -1,15 +1,20 @@
 #include "expectnear.h"
 #include "object3d.h"
 #include "softwarebackend.h"
+#include "stb_image_write.h"
 #include "testloader.h"
 #include "walls.h"
 
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <numbers>
+#include <stdexcept>
 
 using namespace mssm;
 using std::numbers::pi;
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -100,6 +105,46 @@ TEST_F(GroundTest, ModelCanBeTurnedToo)
     walls.addGround(Object3d(Model::fromTriangles(loader, mesh).turned(pi)));
     EXPECT_NEAR(walls.groundBelow({-1, 10, -1}).value(), 1, 1e-5);
     EXPECT_FALSE(walls.groundBelow({1, 10, 1}));
+}
+
+TEST_F(GroundTest, CanComeFromAFunction)
+{
+    auto hills = [](double x, double z) { return 5 * std::sin(x / 40) * std::cos(z / 50); };
+    Object3d ground(Model::landscape(loader, 200, 100, hills, GREEN));
+    EXPECT_NEAR(ground.size().x, 200, 1e-4);
+    EXPECT_NEAR(ground.size().z, 100, 1e-4);
+    walls.addGround(ground);
+    for (double x : {-99.0, -31.2, 0.0, 57.7}) {
+        for (double z : {-49.0, 3.3, 28.1}) {
+            EXPECT_NEAR(walls.groundBelow({x, 100, z}).value(), hills(x, z), 0.001);
+        }
+    }
+}
+
+TEST_F(GroundTest, CanComeFromAPicture)
+{
+    // The squares are 1 wide, so that they have corners at every pixel. Top: 0, 51, 255. Bottom: 0, 102, 0.
+    uint8_t pixels[] = {0, 51, 255, 0, 102, 0};
+    fs::path file = fs::path(::testing::TempDir()) / "heights.png";
+    ASSERT_TRUE(stbi_write_png(file.string().c_str(), 3, 2, 1, pixels, 3));
+    walls.addGround(Object3d(Model::landscape(loader, 20, 40, file.string(), 50, WHITE, 1, 40)));
+    fs::remove(file);
+    EXPECT_NEAR(walls.groundBelow({-10, 100, -20}).value(), 0, 1e-4);
+    EXPECT_NEAR(walls.groundBelow({0, 100, -20}).value(), 10, 1e-4);
+    EXPECT_NEAR(walls.groundBelow({10, 100, -20}).value(), 50, 1e-4);
+    EXPECT_NEAR(walls.groundBelow({0, 100, 20}).value(), 20, 1e-4);
+    EXPECT_NEAR(walls.groundBelow({0, 100, 0}).value(), 15, 1e-4); // in the middle between two pixels
+    EXPECT_NEAR(walls.groundBelow({-5, 100, 20}).value(), 10, 1e-4);
+    EXPECT_FALSE(walls.groundBelow({10.1, 100, 0}));
+}
+
+TEST_F(GroundTest, SaysWhatIsWrongWithALandscape)
+{
+    auto flat = [](double, double) { return 0.0; };
+    EXPECT_THROW(Model::landscape(loader, 0, 10, flat), std::invalid_argument);
+    EXPECT_THROW(Model::landscape(loader, 10, 10, flat, WHITE, 1, 0), std::invalid_argument);
+    EXPECT_THROW(Model::landscape(loader, 10, 10, [](double x, double) { return std::sqrt(x); }), std::invalid_argument);
+    EXPECT_THROW(Model::landscape(loader, 10, 10, "missing.png", 5), std::runtime_error);
 }
 
 TEST_F(GroundTest, StandsOnItWhileWalking)

@@ -5,6 +5,7 @@
 #include "color.h"
 #include "image.h"
 #include "loading.h"
+#include "modelshapes.h"
 #include "skeleton.h"
 #include "staticmesh.h"
 #include "vec3d.h"
@@ -115,6 +116,28 @@ public:
 
     // It can only be seen from above. A picture repeats, and each copy is pictureSize wide and deep.
     static Model floor(Loader3d g, double width, double depth, const Paint& paint = WHITE, double pictureSize = 1);
+
+    // Hills to walk on, with Walls::addGround. height says how high the ground is at x and z:
+    //
+    //     double hills(double x, double z)
+    //     {
+    //         return 5 * sin(x / 40) * cos(z / 50);
+    //     }
+    //     ...
+    //     Object3d ground(Model::landscape(g, 1000, 1000, hills, GREEN));
+    //
+    // The heights are above or below the object's position. The longer side has as many squares as
+    // squares says, and the ground is flat between their corners. The paint works as for a floor.
+    static Model landscape(Loader3d g, double width, double depth, const HeightFunction& height, const Paint& paint = WHITE,
+                           double pictureSize = 1, int squares = DefaultSquares);
+
+    // The same, but from a gray picture in the assets folder. Black is at 0, and white is as high as
+    // height says. The top of the picture is toward negative z. A PNG file with 16 bits per pixel is
+    // the smoothest, because the others only have 256 different heights.
+    //
+    //     Object3d ground(Model::landscape(g, 1000, 1000, "valley.png", 80, GREEN));
+    static Model landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Paint& paint = WHITE,
+                           double pictureSize = 1, int squares = DefaultSquares);
 
     // For a shape that you work out yourself. The corners of each triangle have to be
     // counterclockwise when you look at its front, because the back is invisible. The paint is

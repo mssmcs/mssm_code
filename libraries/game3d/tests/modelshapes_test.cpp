@@ -150,3 +150,17 @@ TEST(ModelShapesTest, CanHaveFewerSides)
     EXPECT_NEAR(volume(sphereTriangles(1, WHITE, 16)), 4 * pi / 3, 0.3);
     EXPECT_NEAR(volume(coneTriangles(1, 3, WHITE, 16)), pi, 0.1);
 }
+
+TEST(ModelShapesTest, LandscapeHasTheHeights)
+{
+    auto height = [](double x, double z) { return 0.5 * x - 0.25 * z + 3; };
+    auto hills = landscapeTriangles(40, 20, height, WHITE, 2, 10);
+    checkSurface(hills);
+    EXPECT_EQ(hills.vertices.size(), 11u * 6u); // the squares are 4 wide and deep
+    for (auto& v : hills.vertices) {
+        EXPECT_NEAR(v.pos.y, height(v.pos.x, v.pos.z), 1e-5);
+        expectNear(Vec3d{v.normal}, Vec3d{-0.5, 1, 0.25}.unit());
+    }
+    expectNear(find(hills, 0, 0), {-20, height(-20, -10), -10});
+    expectNear(find(hills, 20, 10), {20, height(20, 10), 10});
+}

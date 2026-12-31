@@ -5,6 +5,8 @@
 #include "vec3d.h"
 #include "vertex3duv.h"
 
+#include <functional>
+
 namespace mssm {
 
 // The triangles of Model's ready-made shapes, centered on {0, 0, 0}. Every triangle's corners
@@ -20,6 +22,11 @@ Triangles cylinderTriangles(double radius, double height, Color color, int sides
 Triangles coneTriangles(double radius, double height, Color color, int sides = DefaultSides);
 Triangles torusTriangles(double radius, double thickness, Color color, int sides = DefaultSides);
 Triangles floorTriangles(double width, double depth, double pictureSize, Color color);
+
+// See Model::landscape
+using HeightFunction = std::function<double(double x, double z)>;
+constexpr int DefaultSquares = 250; // along the longer side of a landscape. Each has two triangles.
+Triangles landscapeTriangles(double width, double depth, const HeightFunction& height, Color color, double pictureSize = 1, int squares = DefaultSquares);
 
 } // namespace mssm
 

@@ -66,6 +66,7 @@ What to know about it:
 | `Model::cone(g, 1, 2, RED)` | Radius and height |
 | `Model::torus(g, 2, 0.5, RED)` | Radius of the ring, and how thick it is |
 | `Model::floor(g, 20, 20, RED)` | Width and depth |
+| `Model::landscape(g, 400, 400, hills, RED)` | Width and depth. See [Hills to walk on](#hills-to-walk-on) for `hills`. |
 
 To cover a shape with a picture, use `Image(g, "brick.png")` instead of the color.
 
@@ -447,6 +448,73 @@ forest.draw(g);
 Models that are far away are drawn with fewer triangles, so details that you couldn't see anyway don't cost time. The library does that for every model, and you don't have to change anything.
 
 The picture is from that example. It also has hills, two kinds of trees, and sheep that find their way between the trunks.
+
+## Hills to walk on
+
+`Model::landscape` makes hills. You write a function that says how high the ground is at each `x` and `z`. For hills in the program with the crates, put this one above `main`:
+
+```cpp
+double hills(double x, double z)
+{
+    return 5 * sin(x / 20) * cos(z / 25);
+}
+```
+
+The 5 makes the hills go 5 up and 5 down, and larger numbers than 20 and 25 make them wider. `sin` and `cos` are in `#include <cmath>`. Now use the function in place of the flat ground:
+
+```cpp
+Object3d ground(Model::landscape(g, 400, 400, hills, Color{90, 160, 80}));
+```
+
+The player has to stand on it too. Replace the `walls` with these:
+
+```cpp
+Walls walls;
+walls.addGround(ground);
+for (const Object3d& crate : crates) {
+    walls.add(crate.box());
+}
+```
+
+The crates and coins are still at the old height, so some of them are inside a hill. Add `hills(x, -4)` to their `y`:
+
+```cpp
+crates.emplace_back(crateModel, Vec3d{x, 0.75 + hills(x, -4), -4});
+coins.emplace_back(coinModel, Vec3d{x, 2.2 + hills(x, -4), -4});
+```
+
+![The game with crates and coins on green hills](images/hills3d.png)
+
+- **Steep slopes stop the player.** It can walk up a slope of up to 50 degrees. On a steeper one it slides down.
+- **Large landscapes have large triangles.** There are 250 squares along the longer side, so in a landscape of 400 each one is 1.6 wide. For smaller ones, add the size of a picture on the ground and the number of squares at the end: `Model::landscape(g, 400, 400, hills, GREEN, 1, 500)`. Twice as many squares are four times as many triangles.
+- **Don't let things start below the ground,** because they fall. `walls.groundBelow({x, 1000, z})` says how high the ground is, also for an island that you loaded from a file. Where there's no ground it's empty: `if (auto height = walls.groundBelow({x, 1000, z})) { forest.add({x, *height + 2, z}); }`.
+
+You can also paint the hills. Make a gray picture in a paint program, put it in the assets folder, and use its name and the height of white instead of a function. Black is at 0:
+
+```cpp
+Object3d ground(Model::landscape(g, 400, 400, "valley.png", 30, Color{90, 160, 80}));
+```
+
+There is no function then, so ask `walls` how high the ground is. Replace the `walls` with these, which also put everything on the ground:
+
+```cpp
+Walls walls;
+walls.addGround(ground);
+auto groundAt = [&](double x, double z) { return walls.groundBelow({x, 1000, z}).value_or(0); };
+
+for (Object3d& crate : crates) {
+    crate.pos.y = groundAt(crate.pos.x, crate.pos.z) + 0.75;
+    walls.add(crate.box());
+}
+for (Object3d& coin : coins) {
+    coin.pos.y = groundAt(coin.pos.x, coin.pos.z) + 2.2;
+}
+player.pos.y = groundAt(0, 8) + 0.8;
+```
+
+In the loop, a player that fell off the edge has to start on the ground again: `player.pos = {0, groundAt(0, 8) + 0.8, 8};`. And take `hills(x, -4)` out again if you added it.
+
+Blur the picture for smooth hills. If your paint program can save a PNG file with 16 bits per pixel, use that. A normal picture only has 256 different heights, which makes small steps in wide hills.
 
 ## Other cameras
 

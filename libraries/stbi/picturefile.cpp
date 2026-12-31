@@ -105,4 +105,19 @@ PictureData readBrightPictureFile(const std::string& path)
     }
 }
 
+GrayPicture readGrayPictureFile(const std::string& path)
+{
+    GrayPicture picture;
+    int         channelsInFile{};
+    auto        freeValues = [](stbi_us* values) { stbi_image_free(values); };
+    std::unique_ptr<stbi_us[], decltype(freeValues)> values{stbi_load_16(path.c_str(), &picture.width, &picture.height, &channelsInFile, 1), freeValues};
+    if (!values) {
+        throw std::runtime_error("Could not load the image " + path + ": " + stbi_failure_reason());
+    }
+    const size_t numValues = static_cast<size_t>(picture.width) * picture.height;
+    picture.values.resize(numValues);
+    std::transform(values.get(), values.get() + numValues, picture.values.begin(), [](stbi_us value) { return value / 65535.0f; });
+    return picture;
+}
+
 } // namespace mssm
