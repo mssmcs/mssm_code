@@ -117,6 +117,9 @@ protected:
             for (int tries = 0; tries < 100 && !view; tries++) {
                 glfwPollEvents();
                 view = surface->beginFrame(320, 200);
+                if (!view) { // the window can still be opening
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                }
             }
             ASSERT_TRUE(view);
             backend.setTarget(view, 320, 200);
