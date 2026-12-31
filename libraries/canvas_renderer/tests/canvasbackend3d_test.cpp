@@ -2420,6 +2420,50 @@ TEST_F(CanvasBackendShadowTest, SurfacesDontShadeThemselves)
     }
 }
 
+TEST_F(CanvasBackendShadowTest, StaySharpNearTheCameraWithALargeDistance)
+{
+    canvas->setLightParams({-8000, 0, 4000}, WHITE);
+    auto drawShapes = [&] {
+        drawWall();
+        drawSquare(-4, -1, 2, 4, RED); // its shadow is from 4 to 6 right of the middle
+    };
+    for (double distance : {60, 800}) {
+        pictureWith(distance, drawShapes);
+        EXPECT_NEAR(at(54, 30).r, 25, 5) << distance;
+        EXPECT_GT(at(58, 30).r, 60) << distance;
+    }
+}
+
+// The light has three views, and shadows go on from one to the next without a gap
+TEST_F(CanvasBackendShadowTest, HaveNoGapsFromNearToFar)
+{
+    CameraParams camera;
+    camera.camera = {0, 5, 0};
+    camera.target = {0, 5, -10};
+    camera.near = 1;
+    camera.far = 1000;
+    canvas->setCameraParams(camera);
+    canvas->setLightParams({-2000, 1000, 0}, WHITE);
+    pictureWith(400, [&] {
+        // A floor, and a wall to the left whose shadow is 16 wide
+        canvas->polygon3d({{-200, 0, 10}, {200, 0, 10}, {200, 0, -600}, {-200, 0, -600}}, TRANSPARENT, WHITE);
+        canvas->polygon3d({{-8, 0, 10}, {-8, 0, -600}, {-8, 8, -600}, {-8, 8, 10}}, TRANSPARENT, WHITE);
+    });
+    double scale = 30 / std::tan(camera.fov / 2);
+    int lit = at(static_cast<int>(50 + scale * 40 / 80), static_cast<int>(30 + scale * 5 / 80)).r;
+    EXPECT_GT(lit, 60);
+    // The views end at about 33 and 114 from the camera
+    int numRows = 0;
+    for (int y = 59; y > 30; y--) {
+        double away = scale * 5 / (y + 0.5 - 30);
+        if (away < 200) {
+            EXPECT_NEAR(at(50, y).r, 25, 1) << away << " from the camera";
+            numRows++;
+        }
+    }
+    EXPECT_GT(numRows, 20);
+}
+
 TEST_F(CanvasBackendShadowTest, OnlyTheFirstCameraAndLightHaveShadows)
 {
     drawWall();

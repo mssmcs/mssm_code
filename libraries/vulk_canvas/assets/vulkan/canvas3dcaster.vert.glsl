@@ -9,7 +9,6 @@ layout(set = 1, binding = 0) uniform Settings {
     vec3 cameraPosition;
     float shadowDistance; // 0 if no shadows fall on the shapes
     vec3 lightPosition;
-    float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
     float shadowViewSize; // how many of the map's pixels each view is wide and high
     float skyLight; // how much light the sky gives, or 0 without one

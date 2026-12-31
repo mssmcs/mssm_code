@@ -97,7 +97,7 @@ private:
     bool   occlusionChanged{true};   // whether to check again if new shapes have it
     bool   hasOcclusion{false};      // whether they do
 
-    // For lights with six views. The first two are only kept to use their memory again.
+    // For the light's views. The first two are only kept to use their memory again.
     std::vector<CanvasCaster>   sortedCasters;
     std::vector<uint8_t>        viewsOfInstances;
     std::vector<const MeshBox*> casterBoxes; // of CanvasShadows::casters. Null with bones, or if it isn't known.
@@ -156,7 +156,13 @@ private:
 
     bool updateShadows();       // returns whether new shapes have shadows
     bool startShadows();        // for the current camera and light. Returns false if there can't be any.
-    void setLightViews(const Vec3d& center, double radius); // to see a ball
+    struct Ball {
+        Vec3d  center;
+        double radius;
+    };
+    Ball ballUpTo(double distance) const; // around all that the camera sees up to there
+    void setThreeLightViews(const Ball& everything); // that has shadows
+    void setSixLightViews(double far); // how far they see
     void collectCasters();      // at the end of the frame
     bool updateOcclusion();     // returns whether new solid shapes have ambient occlusion
     bool startOcclusion();      // for the current camera. Returns false if there can't be any.

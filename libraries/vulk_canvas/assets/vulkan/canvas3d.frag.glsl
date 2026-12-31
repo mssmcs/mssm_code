@@ -10,7 +10,6 @@ layout(set = 1, binding = 0) uniform Settings {
     vec3 cameraPosition;
     float shadowDistance; // 0 if no shadows fall on the shapes
     vec3 lightPosition;
-    float shadowPixelSize; // at a distance of 1 from the light
     vec3 lightColor;
     float shadowViewSize; // how many of the map's pixels each view is wide and high
     float skyLight; // how much light the sky gives, or 0 without one
@@ -74,21 +73,18 @@ int lightViewOf(vec3 fromLight) {
     return fromLight.z > 0.0 ? 4 : 5;
 }
 
-// How much of the light reaches a point, from 0 to 1. The WebGPU shader does the same.
-float lightAt(vec3 position, vec3 normal, vec3 toLight) {
-    if (settings.shadowDistance <= 0.0) {
-        return 1.0;
-    }
+// How much of the light reaches a point in one of its views, from 0 to 1
+float lightInView(int view, vec3 position, vec3 normal, vec3 toLight) {
+    mat4 lightView = settings.lightViews[view];
+    vec3 forward = vec3(lightView[0].w, lightView[1].w, lightView[2].w); // where the view looks
+
+    // How far apart the map's pixels are at the point. The view's width is in what the first row has
+    // across that direction.
+    float widthPerUnit = length(cross(vec3(lightView[0].x, lightView[1].x, lightView[2].x), forward));
+    float pixelSize = 2.0 / (widthPerUnit * settings.shadowViewSize) * (lightView * vec4(position, 1.0)).w;
+
     // The lookups are up to 3 of the map's pixels away, where the surface itself can be nearer to
     // the light. So this uses a point far enough above the surface that it can't be in its shadow.
-    int view = 0;
-    mat4 lightView = settings.lightViews[0];
-    if ((settings.flags & 32) != 0) {
-        view = lightViewOf(-toLight);
-        lightView = settings.lightViews[view];
-    }
-    float pixelSize = settings.shadowPixelSize * (lightView * vec4(position, 1.0)).w;
-    vec3 forward = vec3(lightView[0].w, lightView[1].w, lightView[2].w); // where the view looks
     float slope = length(cross(normal, forward));
     vec3 above = position + pixelSize * (3.0 * slope * normal + 0.5 * toLight);
 
@@ -109,14 +105,48 @@ float lightAt(vec3 position, vec3 normal, vec3 toLight) {
             sum += textureLod(shadowMap, vec3(uv + vec2(x, y) * pixel, place.z), 0.0);
         }
     }
+    return sum / 9.0;
+}
 
-    // Shadows fade out where they end. With six views, another view follows at the edge.
+// How far a point is from the edge of one of the light's views. It's 1 in the middle, and negative
+// outside.
+float toEdgeOfView(int view, vec3 position) {
+    vec4 inLight = settings.lightViews[view] * vec4(position, 1.0);
+    return inLight.w > 0.0 ? 1.0 - max(abs(inLight.x), abs(inLight.y)) / inLight.w : -1.0;
+}
+
+// How much of the light reaches a point, from 0 to 1. The WebGPU shader does the same.
+float lightAt(vec3 position, vec3 normal, vec3 toLight) {
+    if (settings.shadowDistance <= 0.0) {
+        return 1.0;
+    }
+    // Shadows fade out where they end
     float farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
     float strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0);
-    if ((settings.flags & 32) == 0) {
-        strength *= clamp(toEdge * 20.0, 0.0, 1.0);
+    if (strength <= 0.0) {
+        return 1.0;
     }
-    return mix(1.0, sum / 9.0, strength);
+
+    float light;
+    if ((settings.flags & 32) != 0) {
+        light = lightInView(lightViewOf(-toLight), position, normal, toLight); // another view follows at the edge
+    } else {
+        // The first view that has the point is the sharpest one. The lookups need some pixels around
+        // the point, so it can't be right at the edge.
+        int view = 0;
+        float toEdge = toEdgeOfView(0, position);
+        while (view < 2 && toEdge < 0.02) {
+            view++;
+            toEdge = toEdgeOfView(view, position);
+        }
+        light = lightInView(view, position, normal, toLight);
+        if (view == 2) {
+            strength *= clamp(toEdge * 20.0, 0.0, 1.0);
+        } else if (toEdge < 0.12) {
+            light = mix(lightInView(view + 1, position, normal, toLight), light, (toEdge - 0.02) * 10.0);
+        }
+    }
+    return mix(1.0, light, strength);
 }
 
 // What a point of a surface does with light

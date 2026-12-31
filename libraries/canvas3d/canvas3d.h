@@ -96,8 +96,9 @@ public:
     virtual void addSpotLight(Vec3d pos, Vec3d direction, double angle, Color color, double distance) = 0;
 
     // Turns on shadows, up to this far from the camera. 0 turns them off, as they are at first.
-    // They're sharper with a smaller distance. The light can be outside of the scene, like a sun, or
-    // inside, like a lamp. That takes a little longer to draw.
+    // The light can be outside of the scene, like a sun. Then the shadows near the camera are sharp
+    // even with a large distance, and those far away are softer. It can also be inside, like a lamp.
+    // Then all of them are sharper with a smaller distance.
     //
     // Solid models cast shadows. See-through ones, glowing ones and lines don't. If the camera or
     // light changes during a frame, only the shapes that are drawn with the first ones have shadows.

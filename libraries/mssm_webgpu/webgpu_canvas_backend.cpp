@@ -179,7 +179,6 @@ struct Settings {
     cameraPosition: vec3f,
     shadowDistance: f32, // 0 if no shadows fall on the shapes
     lightPosition: vec3f,
-    shadowPixelSize: f32, // at a distance of 1 from the light
     lightColor: vec3f,
     shadowViewSize: f32, // how many of the map's pixels each view is wide and high
     skyLight: f32, // how much light the sky gives, or 0 without one
@@ -309,21 +308,18 @@ fn lightViewOf(fromLight: vec3f) -> i32 {
     return select(5, 4, fromLight.z > 0.0);
 }
 
-// How much of the light reaches a point, from 0 to 1. The Vulkan shader does the same.
-fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
-    if (settings.shadowDistance <= 0.0) {
-        return 1.0;
-    }
+// How much of the light reaches a point in one of its views, from 0 to 1
+fn lightInView(view: i32, position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
+    let lightView = settings.lightViews[view];
+    let forward = vec3f(lightView[0].w, lightView[1].w, lightView[2].w); // where the view looks
+
+    // How far apart the map's pixels are at the point. The view's width is in what the first row has
+    // across that direction.
+    let widthPerUnit = length(cross(vec3f(lightView[0].x, lightView[1].x, lightView[2].x), forward));
+    let pixelSize = 2.0 / (widthPerUnit * settings.shadowViewSize) * (lightView * vec4f(position, 1.0)).w;
+
     // The lookups are up to 3 of the map's pixels away, where the surface itself can be nearer to
     // the light. So this uses a point far enough above the surface that it can't be in its shadow.
-    var view = 0;
-    var lightView = settings.lightViews[0];
-    if ((settings.flags & 32) != 0) {
-        view = lightViewOf(-toLight);
-        lightView = settings.lightViews[view];
-    }
-    let pixelSize = settings.shadowPixelSize * (lightView * vec4f(position, 1.0)).w;
-    let forward = vec3f(lightView[0].w, lightView[1].w, lightView[2].w); // where the view looks
     let slope = length(cross(normal, forward));
     let above = position + pixelSize * (3.0 * slope * normal + 0.5 * toLight);
 
@@ -344,14 +340,48 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
             sum += textureSampleCompareLevel(shadowMap, shadowSampler, uv + vec2f(f32(x), f32(y)) * pixel, place.z);
         }
     }
+    return sum / 9.0;
+}
 
-    // Shadows fade out where they end. With six views, another view follows at the edge.
+// How far a point is from the edge of one of the light's views. It's 1 in the middle, and negative
+// outside.
+fn toEdgeOfView(view: i32, position: vec3f) -> f32 {
+    let inLight = settings.lightViews[view] * vec4f(position, 1.0);
+    return select(-1.0, 1.0 - max(abs(inLight.x), abs(inLight.y)) / inLight.w, inLight.w > 0.0);
+}
+
+// How much of the light reaches a point, from 0 to 1. The Vulkan shader does the same.
+fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
+    if (settings.shadowDistance <= 0.0) {
+        return 1.0;
+    }
+    // Shadows fade out where they end
     let farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
     var strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0);
-    if ((settings.flags & 32) == 0) {
-        strength *= clamp(toEdge * 20.0, 0.0, 1.0);
+    if (strength <= 0.0) {
+        return 1.0;
     }
-    return mix(1.0, sum / 9.0, strength);
+
+    var light: f32;
+    if ((settings.flags & 32) != 0) {
+        light = lightInView(lightViewOf(-toLight), position, normal, toLight); // another view follows at the edge
+    } else {
+        // The first view that has the point is the sharpest one. The lookups need some pixels around
+        // the point, so it can't be right at the edge.
+        var view = 0;
+        var toEdge = toEdgeOfView(0, position);
+        while (view < 2 && toEdge < 0.02) {
+            view++;
+            toEdge = toEdgeOfView(view, position);
+        }
+        light = lightInView(view, position, normal, toLight);
+        if (view == 2) {
+            strength *= clamp(toEdge * 20.0, 0.0, 1.0);
+        } else if (toEdge < 0.12) {
+            light = mix(lightInView(view + 1, position, normal, toLight), light, (toEdge - 0.02) * 10.0);
+        }
+    }
+    return mix(1.0, light, strength);
 }
 
 // What a point of a surface does with light
@@ -888,7 +918,6 @@ struct alignas(256) Settings3d {
     alignas(16) float cameraPosition[3];
     float shadowDistance;
     alignas(16) float lightPosition[3];
-    float shadowPixelSize;
     alignas(16) float lightColor[3];
     float shadowViewSize;
     float skyLight;
@@ -2129,7 +2158,6 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         if (draw.hasShadows) {
             std::memcpy(s.lightViews, shadows.lightViews, shadows.numViews * sizeof(mat4x4));
             s.shadowViewSize = static_cast<float>(shadows.viewSize());
-            s.shadowPixelSize = shadows.pixelSize;
             s.shadowDistance = shadows.distance;
         }
         mat4x4_dup(s.viewProjection, draw.viewProjection);
@@ -2142,7 +2170,7 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         copy(s.lightPosition, draw.lightPosition);
         copy(s.lightColor, draw.lightColor.toRealVec3<Vec3f>());
         s.numLights = static_cast<int32_t>(frame.lights.size());
-        s.flags = draw.flags() + (draw.hasShadows && shadows.numViews > 1 ? 32 : 0);
+        s.flags = draw.flags() + (draw.hasShadows && shadows.numViews == 6 ? 32 : 0);
         s.skyLight = draw.skyLight;
         s.skyTurn = draw.skyTurn;
         s.exposure = draw.exposure;

@@ -176,8 +176,9 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
 
     std::string msg = pCallbackData->pMessage;
 
-    // The same shader is used with and without a second picture to draw to, and Vulkan allows that
-    if (msg.contains("Undefined-Value-ShaderOutputNotConsumed")) {
+    // The same shader is used with and without a second picture to draw to, and Vulkan allows that.
+    // Older versions of the layer have the message's name in its text, and newer ones don't.
+    if (msg.contains("ShaderOutputNotConsumed") || msg.contains("this write is unused")) {
         return VK_FALSE;
     }
 
