@@ -2,8 +2,6 @@
 
 #include "physics3dinternal.h"
 
-#include <Jolt/Physics/Collision/CollideShape.h>
-#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 
 #include <algorithm>
@@ -13,23 +11,7 @@ namespace mssm {
 
 namespace {
 
-// Everything that the body is against, with the direction to it
-template <typename Function>
-void forEachContact(const PhysicsBody3d& body, Function&& function)
-{
-    JPH::CollideShapeSettings settings;
-    settings.mMaxSeparationDistance = 0.02f; // Jolt leaves a gap of up to 2 cm between things
-    settings.mActiveEdgeMode = JPH::EActiveEdgeMode::CollideWithAll;
-
-    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
-    const JPH::Body&          own = body.joltBody();
-    JPH::IgnoreSingleBodyFilter others{body.id};
-    body.world->system.GetNarrowPhaseQueryNoLock().CollideShape(own.GetShape(), JPH::Vec3::sOne(), own.GetCenterOfMassTransform(), settings,
-                                                                own.GetCenterOfMassPosition(), hits, {}, {}, others);
-    for (const auto& hit : hits.mHits) {
-        function(hit.mBodyID2, fromJolt(hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero())));
-    }
-}
+constexpr float Gap = 0.02f; // Jolt leaves up to 2 cm between things
 
 } // namespace
 
@@ -166,7 +148,7 @@ void Body3d::applyImpulse(Vec3d impulse, Vec3d at)
 Sides3d Body3d::blocked() const
 {
     Sides3d sides;
-    forEachContact(get(), [&](JPH::BodyID, Vec3d toOther) {
+    get().world->forEachContact(get().id, Gap, [&](JPH::BodyID, Vec3d toOther) {
         const double steep = 0.7; // about 45 degrees
         sides.left |= toOther.x < -steep;
         sides.right |= toOther.x > steep;
@@ -185,7 +167,7 @@ bool Body3d::touches(const Body3d& other) const
         return false;
     }
     bool found = false;
-    forEachContact(get(), [&](JPH::BodyID touched, Vec3d) { found |= touched == wanted; });
+    get().world->forEachContact(get().id, Gap, [&](JPH::BodyID touched, Vec3d) { found |= touched == wanted; });
     return found;
 }
 

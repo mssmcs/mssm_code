@@ -140,6 +140,6 @@ erase_if(crates, [](const Body2d& crate) { return crate.hitSpeed() > 500; });
 
 `world.addPlatform(box)` makes a lift that only moves when you set its velocity. `world.addWalls(level)` uses the solid tiles of a `TileMap`.
 
-See `slingshot` in the examples for a complete game.
+See `slingshot` in the examples for a complete game. For physics in 3D, see [3D games](3d-games.md#things-that-fall-and-roll).
 
 Next: [Widgets](widgets.md)

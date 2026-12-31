@@ -35,10 +35,13 @@
 // because it matters for how fast something falls. Masses are in kilograms. The Jolt library does
 // the work, and it's best at things that are between 0.1 and 10 meters large.
 //
+// addPlayer adds someone who walks among all this. See player3d.h.
+//
 // Walls are easier for a game where things only have to stop and don't push each other.
 
 #include "body3d.h"
 #include "game3d.h"
+#include "player3d.h"
 #include "world3d.h"
 
 #endif // PHYSICS3D_H

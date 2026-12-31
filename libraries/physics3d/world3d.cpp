@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
@@ -66,9 +67,10 @@ JoltSetup::JoltSetup()
 
 LayerPairs::LayerPairs()
 {
-    for (JPH::ObjectLayer layer : {layers::Walls, layers::Moving}) {
+    for (JPH::ObjectLayer layer : {layers::Walls, layers::Moving, layers::Players}) {
         broad.MapObjectToBroadPhaseLayer(layer, JPH::BroadPhaseLayer(static_cast<JPH::BroadPhaseLayer::Type>(layer)));
         pairs.EnableCollision(layers::Moving, layer);
+        pairs.EnableCollision(layers::Players, layer);
     }
 }
 
@@ -127,6 +129,22 @@ void PhysicsWorld3d::OnContactAdded(const JPH::Body& a, const JPH::Body& b, cons
     }
 }
 
+JPH::ValidateResult PhysicsWorld3d::OnContactValidate(const JPH::Body& a, const JPH::Body& b, JPH::RVec3Arg, const JPH::CollideShapeResult&)
+{
+    // For Jolt, the body inside a player is like a wall. That's right for a ball, which bounces off,
+    // but a heavy barrel shouldn't stop. The player notices it and gets out of its way.
+    for (const PhysicsPlayer3d* player : players) {
+        JPH::BodyID inside = player->character->GetInnerBodyID();
+        if (inside == a.GetID() || inside == b.GetID()) {
+            const JPH::Body& other = inside == a.GetID() ? b : a;
+            if (other.IsDynamic() && other.GetMotionProperties()->GetInverseMass() * player->character->GetMass() < 1) {
+                return JPH::ValidateResult::RejectAllContactsForThisBodyPair;
+            }
+        }
+    }
+    return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+}
+
 PhysicsBody3d::PhysicsBody3d(std::shared_ptr<PhysicsWorld3d> world, JPH::BodyID id) : world{std::move(world)}, id{id}
 {
     this->world->bodies().SetUserData(id, reinterpret_cast<JPH::uint64>(this));
@@ -160,6 +178,13 @@ void checkSize(Vec3d size, const std::string& function)
 {
     if (!(std::min({size.x, size.y, size.z}) >= SmallestSize) || !std::isfinite(size.x + size.y + size.z)) {
         throw std::invalid_argument("World3d::" + function + ": every size has to be at least 0.01, which is 1 cm");
+    }
+}
+
+void checkMass(double mass, const std::string& function)
+{
+    if (!(mass > 0) || !std::isfinite(mass)) {
+        throw std::invalid_argument("World3d::" + function + ": the mass has to be larger than 0");
     }
 }
 
@@ -201,9 +226,7 @@ JPH::BodyID create(PhysicsWorld3d& world, const JPH::BodyCreationSettings& setti
 
 JPH::BodyID addMoving(PhysicsWorld3d& world, const JPH::Shape* shape, Vec3d pos, const Rotation& rotation, double mass, const std::string& function)
 {
-    if (!(mass > 0) || !std::isfinite(mass)) {
-        throw std::invalid_argument("World3d::" + function + ": the mass has to be larger than 0");
-    }
+    checkMass(mass, function);
     bool isRound = shape->GetSubType() != JPH::EShapeSubType::Box;
     auto settings = settingsFor(shape, pos, rotation, JPH::EMotionType::Dynamic);
     settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -312,6 +335,45 @@ Body3d World3d::addPlatform(const Cuboid& box)
     return Body3d{std::make_shared<PhysicsBody3d>(world, addMovingPlatform(*world, box.size, box.center, {}))};
 }
 
+Player3d World3d::addPlayer(const Object3d& object, double mass)
+{
+    Vec3d size = object.box().size;
+    checkSize(size, "addPlayer");
+    checkNumbers(object.pos, "The position of a Player3d");
+    checkMass(mass, "addPlayer");
+
+    // A capsule: a cylinder with half a ball at both ends. The gap around it is part of its size.
+    double height = size.y;
+    double radius = std::min((size.x + size.z) / 4, height / 2);
+    double gap = std::min(0.02, radius / 5);
+    double straight = height / 2 - radius; // half of the part between the balls
+    radius -= gap;
+
+    JPH::ShapeRefC shape;
+    if (straight > 0.001) {
+        shape = new JPH::CapsuleShape(static_cast<float>(straight), static_cast<float>(radius));
+    }
+    else {
+        shape = new JPH::SphereShape(static_cast<float>(radius));
+    }
+    JPH::CharacterVirtualSettings settings;
+    settings.mShape = shape;
+    settings.mInnerBodyShape = shape;
+    settings.mInnerBodyLayer = layers::Players;
+    settings.mShapeOffset = {0, static_cast<float>(-gap), 0}; // because Jolt moves it up by the gap
+    settings.mCharacterPadding = static_cast<float>(gap);
+    settings.mMass = static_cast<float>(mass);
+    settings.mMaxStrength = 300;
+    settings.mBackFaceMode = JPH::EBackFaceMode::IgnoreBackFaces; // as for the other things on the ground
+    settings.mEnhancedInternalEdgeRemoval = true;
+    settings.mSupportingVolume = JPH::Plane(JPH::Vec3::sAxisY(), static_cast<float>(straight)); // only the ball at the bottom can stand
+
+    auto player = std::make_shared<PhysicsPlayer3d>(world, settings, object.pos);
+    player->stepHeight = static_cast<float>(std::min(0.3, 0.2 * height));
+    player->halfHeight = static_cast<float>(height / 2);
+    return Player3d{player};
+}
+
 void World3d::addWall(const Object3d& object)
 {
     addToWalls(*world, {{boxShape(object.box().size, "addWall"), object.pos, object.rotation}});
@@ -398,8 +460,22 @@ void World3d::update(double seconds)
     // Long steps are less exact. This is one step for each frame at 60 frames per second, even
     // if some frames are a bit longer.
     int steps = static_cast<int>(std::ceil(seconds * 48));
+    for (PhysicsPlayer3d* player : world->players) {
+        for (int i = 0; i < steps; i++) {
+            player->update(static_cast<float>(seconds / steps));
+        }
+    }
     world->system.Update(static_cast<float>(seconds), steps, &world->memory, &world->jobs);
 }
+
+namespace {
+
+// For a ray from the player's eyes, which starts inside the player
+struct NotPlayers : JPH::ObjectLayerFilter {
+    bool ShouldCollide(JPH::ObjectLayer layer) const override { return layer != layers::Players; }
+};
+
+} // namespace
 
 Body3d World3d::bodyAt(const Ray& ray) const
 {
@@ -411,7 +487,7 @@ Body3d World3d::bodyAt(const Ray& ray) const
     }
     constexpr double   Farthest = 10000;
     JPH::RayCastResult hit;
-    if (!world->system.GetNarrowPhaseQueryNoLock().CastRay({toJolt(ray.start), toJolt(ray.direction * (Farthest / length))}, hit)) {
+    if (!world->system.GetNarrowPhaseQueryNoLock().CastRay({toJolt(ray.start), toJolt(ray.direction * (Farthest / length))}, hit, {}, NotPlayers{})) {
         return {};
     }
     PhysicsBody3d* found = PhysicsBody3d::of(*world->system.GetBodyLockInterfaceNoLock().TryGetBody(hit.mBodyID));

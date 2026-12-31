@@ -6,6 +6,7 @@ add_library(${NAME} STATIC
 physics3d.h
 world3d.h world3d.cpp
 body3d.h body3d.cpp
+player3d.h player3d.cpp
 physics3dinternal.h
 )
 

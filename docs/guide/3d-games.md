@@ -516,6 +516,56 @@ In the loop, a player that fell off the edge has to start on the ground again: `
 
 Blur the picture for smooth hills. If your paint program can save a PNG file with 16 bits per pixel, use that. A normal picture only has 256 different heights, which makes small steps in wide hills.
 
+## Things that fall and roll
+
+So far the crates only stop the player. With the `physics3d` library they can be pushed, fall over and roll down hills. In your project's `CMakeLists.txt`, change the `set(LIBRARIES ...)` line to this, and add `#include "physics3d.h"` to the program:
+
+```cmake
+set(LIBRARIES mssm_graphics_webgpu physics3d)
+```
+
+You put bodies in a world, and it works out where they go. In the program with the crates, this takes the place of the `walls`. It works on flat ground and on hills:
+
+```cpp
+World3d world; // everything in it falls down
+world.addGround(ground);
+
+vector<Body3d> bodies;
+for (const Object3d& crate : crates) {
+    bodies.push_back(world.addBox(crate, 20)); // 20 kg
+}
+Player3d walker = world.addPlayer(player);
+```
+
+In the loop, replace everything from `Vec3d walk` to the line with `player.update` with this:
+
+```cpp
+walker.walk(player.forward() * (-6 * move.y)); // up is negative on the screen
+if (g.onKeyPress(Key::Space)) {
+    walker.jump(6.5); // only if it's standing on something
+}
+
+world.update(seconds); // moves everything
+walker.place(player);
+for (size_t i = 0; i < crates.size(); i++) {
+    bodies[i].place(crates[i]);
+}
+```
+
+`place` moves an object to where its body went. It turns a crate too, but not the player, who can look anywhere. There's no `standing` anymore, so take that line out. When the player falls off the edge, use `walker.setPos` with the same place instead of the two lines there.
+
+![The player pushed one of the crates away, and its coin stayed where it was](images/physics3d.png)
+
+- **One unit is a meter here,** because it matters for how fast something falls. The library works best for things between 0.1 and 10 meters.
+- **How heavy something is matters too.** The player can push a crate of 40 kg, but not one of 200 kg. `walker.setStrength(1000)` changes that. And something heavier than the player pushes the player away.
+- **Keep the bodies.** A body leaves the world when it's erased from its vector.
+- **There's more to add:** `addSphere`, `addCylinder` for a barrel, `addPlatform` for a lift, `addWall` for a wall or a ramp, and `addWalls(forest, {{0, 1, 0}, {0.5, 3, 0.5}})` for the trunks of a whole forest.
+- **Kick or break things.** `bodies[0].applyImpulse({0, 100, 0})` kicks a crate up, and `hitSpeed()` says how hard it was hit. The [physics chapter](physics.md#other-things-a-body-can-do) has a list, and nearly all of it works in 3D too.
+
+When should you use which? `Walls` are easier for a game where things only stop the player, such as a maze. Use `physics3d` when things should push each other.
+
+In the `barrel_hill` example, barrels roll down a hill into a wall of crates, and you can walk around among them.
+
 ## Other cameras
 
 | Camera | What it's for |
