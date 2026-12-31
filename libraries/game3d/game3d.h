@@ -28,6 +28,7 @@
 #include "followcamera.h"
 #include "game2d.h"
 #include "model.h"
+#include "modelcopies.h"
 #include "object3d.h"
 #include "orbitcamera.h"
 #include "pointing.h"

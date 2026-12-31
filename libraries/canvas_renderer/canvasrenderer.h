@@ -117,6 +117,14 @@ private:
 
     // Only calculated again when it is needed after the camera or viewport changed
     mat4x4 viewProjection;
+    // For drawCopies. It's only kept to use its memory again.
+    struct AreaToDraw {
+        float  order;     // lower ones come first
+        size_t area;
+        size_t firstCopy;
+    };
+    std::vector<AreaToDraw> areasToDraw;
+
     float  pixelsPerUnit{0}; // how many pixels something 1 unit large has, 1 unit away
     bool   viewChanged{true};
 
@@ -172,11 +180,26 @@ private:
     void insertSkies();         // at the end of the frame
     void sortCastersByView();
     void addBones(CanvasInstance& instance, std::span<const BoneMatrix> bones, const std::optional<MeshBox>& box); // the box is for sortCastersByView
-    void addHiddenCaster(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const CanvasInstance& instance);
+    std::vector<CanvasInstance>& hiddenCopies(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version); // that only cast a shadow
 
     // Of the mesh's versions, the one with the fewest triangles that looks the same from here.
     // The box is around the mesh, or empty if it isn't known.
     MeshId versionToDraw(CanvasMesh& mesh, const std::optional<MeshBox>& box, const mat4x4& model);
+    std::optional<MeshId> versionToDraw(CanvasMesh& mesh, const CopiesArea& area); // nothing if its copies need different ones
+    MeshId versionToDraw(const CanvasMesh& mesh, float distance, float scale) const;
+
+    // For drawMesh and drawCopies
+    struct MeshKind {
+        bool isOpaque;
+        bool castsShadow;
+        bool isOccluded;
+    };
+    CanvasInstance instanceWith(const MeshLook& look, const SurfaceMaps& maps) const; // without its place and bones
+    // Returns which draw copies of this version can join, or nothing if everything is clipped
+    std::optional<size_t> drawFor(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const MeshKind& kind);
+    // The instance has all that they have in common
+    void addCopies(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
+                   CanvasInstance instance, const MeshKind& kind, bool isHidden);
 
     class TriangleWriter;
 
@@ -279,6 +302,7 @@ public:
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
     // if the mesh and its shadow are completely out of view.
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override;
+    void drawCopies(const StaticMesh& mesh, std::span<const MeshCopy> copies, std::span<const CopiesArea> areas, const MeshLook& look = {}) override;
 
     // Draws when finish() is called. It must not outlive the canvas.
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override;

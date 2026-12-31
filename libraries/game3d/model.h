@@ -70,6 +70,7 @@ public:
 //     }
 //
 // Make models before the loop, not in it, because making one is slow.
+// ModelCopies is a faster way to draw thousands that don't move.
 //
 // Every shape is centered on its object's position, and has to be larger than 0. Pass a color
 // or an Image as its paint, or a Material with several pictures.
@@ -98,6 +99,7 @@ class Model
     static std::shared_ptr<LoadingFile> openFile(Loader3d g, const std::string& file, std::optional<double> longestSide = {},
                                                  const std::string& animation = "");
     friend class Object3d; // plays the animations
+    friend class ModelCopies;
 public:
     static Model box(Loader3d g, Vec3d size, const Paint& paint = WHITE); // a picture is on all six sides
     static Model sphere(Loader3d g, double radius, const Paint& paint = WHITE); // a map of the world fits around it

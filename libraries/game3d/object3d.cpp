@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "matrix3d.h"
+
 namespace mssm {
 
 Object3d::Object3d(const Model& model, Vec3d pos) : model{model}, animator{model.parts->skeleton}, pos{pos}
@@ -47,15 +49,7 @@ bool Object3d::touches(const Object3d& other) const
 void Object3d::draw(Canvas3d& g) const
 {
     mat4x4 matrix;
-    rotation.toMatrix(matrix);
-    for (int column = 0; column < 3; column++) {
-        for (int row = 0; row < 3; row++) {
-            matrix[column][row] *= static_cast<float>(scale);
-        }
-    }
-    matrix[3][0] = static_cast<float>(pos.x);
-    matrix[3][1] = static_cast<float>(pos.y);
-    matrix[3][2] = static_cast<float>(pos.z);
+    placeMatrix(matrix, pos, rotation, scale);
     auto bones = animator.matrices();
     model.draw(g, matrix, {.tint = tint, .glows = glows, .glowAmount = glowAmount, .roughness = roughness, .metal = metal, .bones = bones});
 }

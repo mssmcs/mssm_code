@@ -12,6 +12,7 @@ matrix3d.h matrix3d.cpp
 skeleton.h skeleton.cpp
 animator.h animator.cpp
 object3d.h object3d.cpp
+modelcopies.h modelcopies.cpp
 shapes3d.h shapes3d.cpp
 orbitcamera.h orbitcamera.cpp
 followcamera.h followcamera.cpp

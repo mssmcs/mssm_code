@@ -40,4 +40,17 @@ void transform(Vertex3dUV& vertex, const ModelMatrix& m)
     vertex.normal = Vec3f{(crossProduct(y, z) * n.x + crossProduct(z, x) * n.y + crossProduct(x, y) * n.z) * sign};
 }
 
+void placeMatrix(mat4x4& result, Vec3d pos, const Rotation& rotation, double scale)
+{
+    rotation.toMatrix(result);
+    for (int column = 0; column < 3; column++) {
+        for (int row = 0; row < 3; row++) {
+            result[column][row] *= static_cast<float>(scale);
+        }
+    }
+    result[3][0] = static_cast<float>(pos.x);
+    result[3][1] = static_cast<float>(pos.y);
+    result[3][2] = static_cast<float>(pos.z);
+}
+
 } // namespace mssm

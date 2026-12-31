@@ -26,6 +26,7 @@ public:
     MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles) override { return meshes.createMesh(triangles); }
     MeshPtr createMesh(const TriangularMesh<Vertex3dUV>& triangles, const mssm::Image& texture, const mssm::SurfaceMaps& maps) override { return meshes.createMesh(triangles, texture, maps); }
     MeshPtr createMesh(const TriangularMesh<SkinnedVertex>& triangles, const mssm::Image& texture, const mssm::SurfaceMaps& maps) override { return meshes.createMesh(triangles, texture, maps); }
+    void finishSimplifying() { meshes.finishSimplifying(); }
     MeshPtr loadMesh(const std::string& file) override { return meshes.loadMesh(file); }
 };
 

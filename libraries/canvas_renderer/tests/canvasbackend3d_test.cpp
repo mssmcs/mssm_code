@@ -959,6 +959,56 @@ TEST_F(CanvasBackend3dTest, SimplerVersionsOfMeshesLookAlmostTheSame)
     }
 }
 
+TEST_F(CanvasBackend3dTest, CopiesWithOneCallLookLikeSeparateOnes)
+{
+    CanvasMeshLoader loader{backend()};
+    StaticMesh ball{loader, ballTriangles(3, WHITE, 16)};
+    StaticMesh ground{loader, square(-30, -30, 60, -8, WHITE)};
+    loader.finishSimplifying(); // so both pictures have the same versions
+    std::vector<MeshCopy> copies(60);
+    std::vector<CopiesArea> areas;
+    std::mt19937 random{3};
+    std::uniform_real_distribution<float> any{-1, 1};
+    for (size_t i = 0; i < copies.size(); i++) {
+        float side = i < 30 ? -20.0f : 20.0f;
+        mat4x4_translate(copies[i].modelMatrix, side + 15 * any(random), 20 * any(random), 4 * any(random));
+        copies[i].tint = Color(static_cast<int>(i * 4), 255 - static_cast<int>(i * 4), 100);
+    }
+    areas.push_back({.numCopies = 30, .center = {-20, 0, 0}, .halfSize = {18, 23, 7}, .largestScale = 1, .isOpaque = true});
+    areas.push_back({.numCopies = 30, .center = {20, 0, 0}, .halfSize = {18, 23, 7}, .largestScale = 1, .isOpaque = true});
+
+    std::vector<std::vector<Color>> pictures;
+    for (bool isTogether : {false, true}) {
+        canvas->beginFrame(100, 60);
+        setCamera();
+        canvas->setLightParams({50, 80, 200}, WHITE);
+        canvas->setShadowDistance(60);
+        canvas->drawMesh(ground, model);
+        MeshLook look{.roughness = 0.3, .metal = 0.5};
+        if (isTogether) {
+            canvas->drawCopies(ball, copies, areas, look);
+        }
+        else {
+            for (auto& copy : copies) {
+                look.tint = copy.tint;
+                canvas->drawMesh(ball, copy.modelMatrix, look);
+            }
+        }
+        finish();
+        auto& pixels = pictures.emplace_back();
+        for (int y = 0; y < 60; y++) {
+            for (int x = 0; x < 100; x++) {
+                pixels.push_back(at(x, y));
+            }
+        }
+    }
+    int numDifferent = 0;
+    for (size_t i = 0; i < pictures[0].size(); i++) {
+        numDifferent += !(pictures[0][i] == pictures[1][i]);
+    }
+    EXPECT_EQ(numDifferent, 0);
+}
+
 TEST_F(CanvasBackend3dTest, EllipsesGoOnTopOfEarlierAndUnderLater3d)
 {
     CanvasMeshLoader loader{backend()};

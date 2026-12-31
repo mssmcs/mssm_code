@@ -185,6 +185,11 @@ int main(int argc, char** argv)
         }
     };
 
+    ModelCopies boxCopies(Model::box(g, {0.8, 0.8, 0.8}));
+    for (int i = 0; i < 20000; i++) {
+        boxCopies.add({i % 100 - 50.0, i / 100 % 50 - 25.0, -10.0 * (i / 5000)});
+    }
+
     // The camera is in the middle of them, so most are out of view. Each has 4,096 triangles.
     StaticMesh ball(g, sphereTriangles(2, GREEN));
     auto drawBalls = [&] {
@@ -348,6 +353,8 @@ int main(int argc, char** argv)
         {"20,000 boxes", [&] { drawManyBoxes(box, box); }},
         {"20,000 boxes, 2 kinds mixed", [&] { drawManyBoxes(box, smallBox); }},
         {"20,000 boxes with shadows", [&] { g.setShadowDistance(150); drawManyBoxes(box, box); g.setShadowDistance(0); }},
+        {"20,000 boxes with one call", [&] { boxCopies.draw(g); }},
+        {"the same with shadows", [&] { g.setShadowDistance(150); boxCopies.draw(g); g.setShadowDistance(0); }},
         {"20,000 boxes around a light", [&] { drawAroundLight([&] { drawManyBoxes(box, box); }); }},
         {"20,000 boxes, ambient occlusion", [&] { withOcclusion([&] { drawManyBoxes(box, box); }); }},
         {"1,000 detailed balls all around", drawBalls},
@@ -403,14 +410,14 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 32 + 16 * i;
+                double y = 32 + 14 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;
                 }
-                g.text({40, y}, 18, results[i].substr(0, 34), WHITE);
-                g.text({500, y}, 18, results[i].substr(34, 12), WHITE, HAlign::right);
-                g.text({640, y}, 18, results[i].substr(46), WHITE, HAlign::right);
+                g.text({40, y}, 16, results[i].substr(0, 34), WHITE);
+                g.text({500, y}, 16, results[i].substr(34, 12), WHITE, HAlign::right);
+                g.text({640, y}, 16, results[i].substr(46), WHITE, HAlign::right);
             }
             continue;
         }
