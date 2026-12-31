@@ -300,6 +300,37 @@ TEST_F(ModelFileTest, GltfLeavesOutMapsThatDontWork)
     EXPECT_FLOAT_EQ(part.triangles.vertices.at(1).uv.x, 1);
 }
 
+TEST_F(ModelFileTest, GltfSaysWhatIsCutOut)
+{
+    writePicture("wood.png");
+    auto cutOutOf = [&](const string& alpha, bool hasPicture = true) {
+        const string picture = hasPicture ? R"("pbrMetallicRoughness": {"baseColorTexture": {"index": 0}})" : R"("name": "plain")";
+        auto file = write("a.gltf", gltf(R"([{"mesh": 0}])", "{" + picture + alpha + "}", R"(, "textures": [{"source": 0}], "images": [{"uri": "wood.png"}])"));
+        return readModelFile(file).parts.at(0).cutOut;
+    };
+    EXPECT_EQ(cutOutOf(""), 0);
+    EXPECT_EQ(cutOutOf(R"(, "alphaMode": "BLEND")"), 0);
+    EXPECT_EQ(cutOutOf(R"(, "alphaMode": "MASK")"), 0.5);
+    EXPECT_EQ(cutOutOf(R"(, "alphaMode": "MASK", "alphaCutoff": 0.25)"), 0.25);
+    EXPECT_EQ(cutOutOf(R"(, "alphaMode": "MASK")", false), 0);
+}
+
+TEST_F(ModelFileTest, CutOutsReachTheBackEnd)
+{
+    copyFonts();
+    backend.allowsCutOuts = true;
+    CanvasImageLoader images{backend};
+    CanvasRenderer    canvas{backend};
+    Image             leaf{images, 1, 1, std::vector<Color>{Color(0, 200, 0, 100)}, true};
+    Object3d          object{Model::box(loader, {1, 1, 1}, Material{.picture = leaf, .isCutOut = true})};
+    canvas.beginFrame(200, 100);
+    object.draw(canvas);
+    canvas.endFrame();
+    ASSERT_EQ(backend.frame.draws3d.size(), 1u);
+    EXPECT_TRUE(backend.frame.draws3d[0].isCutOut);
+    EXPECT_EQ(backend.frame.instances.at(0).cutOut, 0.5f);
+}
+
 TEST_F(ModelFileTest, GltfPartsShareTheirPictures)
 {
     writePicture("wood.png");

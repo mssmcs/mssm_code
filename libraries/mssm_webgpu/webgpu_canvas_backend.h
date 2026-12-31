@@ -1,12 +1,15 @@
 #ifndef WEBGPU_CANVAS_BACKEND_H
 #define WEBGPU_CANVAS_BACKEND_H
 
+#include <array>
 #include <map>
+#include <optional>
 #include <span>
 #include <vector>
 
 #include "canvasbackend.h"
 #include "webgpu_context.h"
+#include "webgpu_drawing_timer.h"
 
 namespace mssm {
 
@@ -83,6 +86,19 @@ private:
         WebGpuPipeline triangles;
         WebGpuPipeline lines;
         WebGpuPipeline skinned; // for meshes with bones
+    };
+
+    // See CanvasDraw3d::isCutOut
+    struct CutOutPipelines {
+        struct Pair {
+            WebGpuPipeline plain;
+            WebGpuPipeline skinned; // for meshes with bones
+        };
+        Pair triangles;
+        Pair bright; // for TargetKind::WithBright
+        Pair halos;
+        Pair casters;
+        Pair occluders;
     };
 
     // What the ambient occlusion of a frame is made in. See CanvasOcclusion.
@@ -163,6 +179,7 @@ private:
     FrameBuffer      instanceBuffer;
     WebGpuPipeline   haloPipeline;        // for the shapes that halos are made from
     WebGpuPipeline   skinnedHaloPipeline;
+    CutOutPipelines  cutOuts; // made when the first cut-out needs them
 
     // These are made when the first halo needs them
     WebGpuShader     haloShader;
@@ -192,6 +209,8 @@ private:
     MeshId nextMeshId{1};
     TextureId white{NoTexture}; // one white pixel, for drawing plain colors
 
+    std::optional<WebGpuDrawingTimer> timer; // see measureDrawing
+
     WGPUTextureView   target{nullptr};
     uint32_t          targetWidth{0};
     uint32_t          targetHeight{0};
@@ -215,7 +234,7 @@ private:
     WebGpuTexture createTarget(WGPUTextureFormat format);
     WebGpuPipeline createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, WGPUPipelineLayout layout,
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, TargetKind kind, bool is3d,
-                                  EffectBlend blend = EffectBlend::over, bool isHalo = false);
+                                  EffectBlend blend = EffectBlend::over, bool isHalo = false, bool isCutOut = false);
     WebGpuPipeline createPipeline2d(TargetKind kind);
     void prepareEffects();
     WebGpuPipeline createEffectPipeline(const EffectPipelines& effect, TargetKind kind);
@@ -225,13 +244,15 @@ private:
     void prepare3d();
     void createPipelines3d(TargetKind kind); // those that draw to the target, and with WithDepth also those for halos and casters
     HaloPicture createHaloPicture(uint32_t width, uint32_t height, WGPUTextureFormat format);
+    void prepareCutOuts(const CanvasFrame& frame);
     void setSmoothEdges(bool smooth);
     WebGpuPipeline createCopyPipeline(WGPUShaderModule shader, const char* fragmentFunction, const CopySettings& settings);
     WebGpuBindGroup createSkyBindGroup(WGPUTextureView sky, WGPUTextureView blurred);
     void createShadowMap(uint32_t width, uint32_t height);
-    // Only draws the depth. nearer: when to draw over what is there
+    // Only draws the depth. nearer: when to draw over what is there. A fragment function can leave out parts,
+    // and gets a texture.
     WebGpuPipeline createDepthPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, const char* vertexFunction,
-                                       WGPUCullMode hides, WGPUCompareFunction nearer);
+                                       WGPUCullMode hides, WGPUCompareFunction nearer, const char* fragmentFunction = nullptr);
 
     void createSamples();
     void createDepth();
@@ -247,6 +268,8 @@ private:
     void makeBlurredSkies(WGPUCommandEncoder encoder, Texture& texture);
     static void fillTexture(WGPUCommandEncoder encoder, WGPUTextureView to, WGPURenderPipeline pipeline, WGPUBindGroup from, bool adds = false);
 
+    void setDepthPipeline(WGPURenderPassEncoder pass, const std::array<WGPURenderPipeline, 2>& ordinary, const CutOutPipelines::Pair& cutOut,
+                          bool hasBones, TextureId cutOutTexture);
     void drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame);
     void makeOcclusion(WGPUCommandEncoder encoder, const CanvasFrame& frame);
     template <typename TDraw>
@@ -282,9 +305,12 @@ public:
     MeshId createSimplerMesh(MeshId mesh, const std::vector<uint32_t>& indices) override;
     void destroyMesh(MeshId mesh) override;
     bool hasEffects() const override { return true; }
+    bool hasCutOuts() const override { return true; }
     CanvasEffect createEffect(const std::string& code, const std::string& name, EffectBlend blend) override;
     void destroyEffect(EffectId effect) override;
     void draw(const CanvasFrame& frame) override;
+    void measureDrawing() override;
+    double getDrawingMs() const override { return timer ? timer->getMs() : 0; }
 };
 
 } // namespace mssm

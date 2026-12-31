@@ -27,6 +27,8 @@ struct ModelPart {
     std::optional<size_t> bumps;
     std::optional<size_t> roughnessAndMetal; // one picture for both
 
+    double cutOut{0}; // also as in SurfaceMaps
+
     // The material, if the file has one. See MeshLook. Its picture is multiplied by these.
     std::optional<double> roughness;
     std::optional<double> metal;

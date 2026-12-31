@@ -14,8 +14,9 @@
 
 namespace mssm {
 
-// The same mesh with fewer triangles. It uses some of the same vertices.
+// The same mesh with fewer triangles
 struct SimplerMesh {
+    std::vector<Vertex3dUV> vertices; // empty if it uses some of the full mesh's
     std::vector<uint32_t> indices;  // 3 for each triangle
     float                 error{0}; // about how far its surface is from the full mesh on average, in the mesh's units
 };
@@ -24,18 +25,27 @@ struct SimplerMesh {
 // triangles without looking different has fewer versions, or none.
 std::vector<SimplerMesh> simplify(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices);
 
+// The same for a cut-out, such as the leaves of a tree. A flat leaf can't have fewer triangles, so this
+// leaves out more and more of them, and makes the others larger. The error is chosen by how that looks,
+// because the surface doesn't stay in place. Without many leaves, this does the same as simplify.
+std::vector<SimplerMesh> simplifyLeaves(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices);
+
 // Simplifies meshes in another thread while the program goes on, because a large one takes a while
 class MeshSimplifier {
 public:
     class Job {
         std::vector<Vertex3dUV>  vertices;
         std::vector<uint32_t>    indices;
+        bool                     hasLeaves;
         std::vector<SimplerMesh> result;
         std::atomic<bool>        isTaken{false}; // by the thread that does it
         std::atomic<bool>        isDone{false};
 
     public:
-        Job(std::vector<Vertex3dUV> vertices, std::vector<uint32_t> indices) : vertices{std::move(vertices)}, indices{std::move(indices)} {}
+        // hasLeaves: whether to use simplifyLeaves
+        Job(std::vector<Vertex3dUV> vertices, std::vector<uint32_t> indices, bool hasLeaves = false)
+            : vertices{std::move(vertices)}, indices{std::move(indices)}, hasLeaves{hasLeaves}
+        {}
 
         bool isReady() const { return isDone; }
         void doNow();                               // does it in this thread, or waits if another one already does it

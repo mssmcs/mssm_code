@@ -129,6 +129,9 @@ struct CanvasInstance {
     // From 0 to 1. A negative roughness means that it has no material.
     float roughness{-1};
     float metal{0};
+
+    // For a cut-out, what is less opaque than this in the texture isn't there. See CanvasDraw3d::isCutOut.
+    float cutOut{0};
 };
 
 // The pictures of a mesh's SurfaceMaps. Any of them can be NoTexture. They repeat like the texture,
@@ -223,6 +226,10 @@ struct CanvasDraw3d {
     bool       hasHalo{false};     // whether any of its copies has one
     bool       hasOcclusion{false}; // whether it gets darker where less light gets in. See CanvasOcclusion.
 
+    // Each point is either there or not, by how opaque the texture is there, compared to the instance's
+    // cutOut. Both sides of the triangles show, and some light comes through from behind.
+    bool       isCutOut{false};
+
     // The picture of everything around the scene. See Canvas3d::setSky.
     TextureId  sky{NoTexture};
     float      skyTurn{0};   // to the left, in radians
@@ -230,7 +237,8 @@ struct CanvasDraw3d {
     bool       isSky{false}; // only shows the sky in the direction from the camera to each point
 
     // For the shaders: CanvasMaps::bits, plus 8 if there is a sky, plus 16 for isSky, plus 64 for
-    // hasOcclusion. The back ends add 32 for shadows with six views.
+    // hasOcclusion. The back ends add 32 for shadows with six views. WebGPU also adds 128 without
+    // smooth edges.
     int32_t flags() const { return maps.bits() + (sky != NoTexture ? 8 : 0) + (isSky ? 16 : 0) + (hasOcclusion ? 64 : 0); }
 
     uint32_t   firstInstance{0}; // index into CanvasFrame::instances
@@ -263,6 +271,7 @@ struct CanvasCaster {
     uint32_t firstInstance{0}; // index into CanvasFrame::instances
     uint32_t instanceCount{0};
     uint32_t view{0}; // index into CanvasShadows::lightViews
+    TextureId cutOutTexture{NoTexture}; // for a cut-out: only what is there in the texture keeps light away
 };
 
 // How many pixels wide and high each of the light's three views is in the shadow map at first, which
@@ -417,6 +426,10 @@ public:
     }
     virtual void destroyMesh(MeshId /*mesh*/) {}
 
+    // Whether it can draw what has CanvasDraw3d::isCutOut. Without it, there are none, and pictures that
+    // are see-through in places are blended.
+    virtual bool hasCutOuts() const { return false; }
+
     // For effects, which a back end doesn't need for anything else. See Effect in effect.h.
     virtual bool hasEffects() const { return false; }
 
@@ -440,6 +453,13 @@ public:
     //
     // The edges of ellipses must be smooth, even without the samples that smooth other edges.
     virtual void draw(const CanvasFrame& frame) = 0;
+
+    // Measures how long the graphics card draws each frame, without its waiting. That is only for finding
+    // out what is slow, because it can make frames take a little longer. Does nothing if it can't.
+    virtual void measureDrawing() {}
+
+    // Of the last frame that is known to be done, or 0
+    virtual double getDrawingMs() const { return 0; }
 };
 
 } // namespace mssm

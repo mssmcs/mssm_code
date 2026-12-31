@@ -19,6 +19,7 @@ void forEachSetting(SETTINGS& settings, USE use)
     use("smoothEdges", settings.smoothEdges);
     use("glow", settings.glow);
     use("ambientOcclusion", settings.ambientOcclusion);
+    use("farDetail", settings.farDetail);
     use("showFrameTimes", settings.showFrameTimes);
 }
 
@@ -30,9 +31,13 @@ constexpr Name BoolNames[] = {{"off", false}, {"on", true}};
 constexpr Name ShadowNames[] = {{"off", static_cast<int>(ShadowQuality::Off)},
                                 {"low", static_cast<int>(ShadowQuality::Low)},
                                 {"high", static_cast<int>(ShadowQuality::High)}};
+constexpr Name FarDetailNames[] = {{"low", static_cast<int>(FarDetail::Low)},
+                                   {"normal", static_cast<int>(FarDetail::Normal)},
+                                   {"high", static_cast<int>(FarDetail::High)}};
 
 std::span<const Name> namesFor(bool) { return BoolNames; }
 std::span<const Name> namesFor(ShadowQuality) { return ShadowNames; }
+std::span<const Name> namesFor(FarDetail) { return FarDetailNames; }
 
 // These change the setting only if the text makes sense for it
 template <typename SETTING>

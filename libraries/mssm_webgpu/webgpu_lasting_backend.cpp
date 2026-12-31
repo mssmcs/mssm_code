@@ -29,6 +29,14 @@ WebGpuCanvasBackend& WebGpuLastingBackend::connected()
     return *backend;
 }
 
+void WebGpuLastingBackend::measureDrawing()
+{
+    isMeasuring = true;
+    if (backend) {
+        backend->measureDrawing();
+    }
+}
+
 void WebGpuLastingBackend::disconnect()
 {
     if (backend) {
@@ -41,6 +49,9 @@ void WebGpuLastingBackend::reconnect(WebGpuContext& context, WGPUTextureFormat t
 {
     disconnect();
     auto restored = std::make_unique<WebGpuCanvasBackend>(context, targetFormat);
+    if (isMeasuring) {
+        restored->measureDrawing();
+    }
 
     for (const auto& [id, texture] : textures) {
         restored->setNextIds({.texture = id, .mesh = nextIds.mesh, .effect = nextIds.effect});

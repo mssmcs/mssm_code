@@ -18,9 +18,12 @@ Draws thousands of shapes, images, texts and meshes with `mssm_graphics_webgpu`,
 | Column | Meaning |
 |--------|---------|
 | `CPU` | How long the program itself worked on each frame. Compare this one. |
+| `card` | How long the graphics card worked on each frame. It's a `?` if the card can't measure it. |
 | `frame` | The time from one frame to the next. It can't be shorter than the monitor's, which is 16.7 ms at 60 frames per second. |
 
-If `CPU` is short but `frame` is long, the graphics card is what's slow.
+If `CPU` is short but `frame` is long, compare `card`. If that is long too, the graphics card is what's slow. Otherwise the program waited for the monitor.
+
+The trees have real leaves with WebGPU. With Vulkan, their leaves are blended and have no shadows, so don't compare those two lines between the libraries.
 
 To see what optimizing the libraries does in a Debug build, compare with `-DMSSM_OPTIMIZE_LIBRARIES=OFF`, in a different build folder.
 

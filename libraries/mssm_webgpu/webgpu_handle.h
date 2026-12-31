@@ -36,6 +36,8 @@ using WebGpuPipeline       = WebGpuHandle<WGPURenderPipeline, wgpuRenderPipeline
 using WebGpuCommandEncoder = WebGpuHandle<WGPUCommandEncoder, wgpuCommandEncoderRelease>;
 using WebGpuCommandBuffer  = WebGpuHandle<WGPUCommandBuffer, wgpuCommandBufferRelease>;
 using WebGpuRenderPass     = WebGpuHandle<WGPURenderPassEncoder, wgpuRenderPassEncoderRelease>;
+using WebGpuComputePass    = WebGpuHandle<WGPUComputePassEncoder, wgpuComputePassEncoderRelease>;
+using WebGpuQuerySet       = WebGpuHandle<WGPUQuerySet, wgpuQuerySetRelease>;
 
 } // namespace mssm
 

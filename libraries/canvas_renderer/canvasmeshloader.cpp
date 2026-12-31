@@ -74,6 +74,27 @@ std::vector<GrowingBox> findBoneBoxes(const std::vector<SkinnedVertex>& vertices
     return boxes;
 }
 
+// Without the triangles that are the back of the one before them. Files have those for both sides to
+// show, but both sides of a cut-out show anyway.
+template <typename TVertex>
+std::vector<uint32_t> withoutBacks(const std::vector<TVertex>& vertices, const std::vector<uint32_t>& indices)
+{
+    auto isSame = [&](size_t a, size_t b) {
+        const Vec3f& first = corner(vertices[indices[a]]).pos;
+        const Vec3f& second = corner(vertices[indices[b]]).pos;
+        return first.x == second.x && first.y == second.y && first.z == second.z;
+    };
+    std::vector<uint32_t> fronts;
+    fronts.reserve(indices.size());
+    for (size_t i = 0; i < indices.size(); i += 3) {
+        fronts.insert(fronts.end(), &indices[i], &indices[i] + 3);
+        if (i + 3 < indices.size() && isSame(i, i + 3) && isSame(i + 1, i + 5) && isSame(i + 2, i + 4)) {
+            i += 3;
+        }
+    }
+    return fronts;
+}
+
 } // namespace
 
 template <typename TVertex>
@@ -96,15 +117,18 @@ CanvasMesh::CanvasMesh(CanvasBackend& backend, MeshSimplifier& simplifier, const
         }
     }
     hasOpaqueColors = std::ranges::all_of(triMesh.vertices, [](auto& vertex) { return corner(vertex).color.w >= 1; });
-    mesh = backend.createMesh(triMesh.vertices, triMesh.indices);
+    canBeCutOut = backend.hasCutOuts();
+    const std::vector<uint32_t> indices = isCutOut() ? withoutBacks(triMesh.vertices, triMesh.indices) : triMesh.indices;
+    indexCount = static_cast<uint32_t>(indices.size());
+    mesh = backend.createMesh(triMesh.vertices, indices);
 
-    if (triMesh.indices.size() / 3 >= MinTrianglesToSimplify) {
+    if (indices.size() / 3 >= MinTrianglesToSimplify) {
         std::vector<Vertex3dUV> corners;
         corners.reserve(triMesh.vertices.size());
         for (auto& vertex : triMesh.vertices) {
             corners.push_back(corner(vertex));
         }
-        simplifying = std::make_shared<MeshSimplifier::Job>(std::move(corners), triMesh.indices);
+        simplifying = std::make_shared<MeshSimplifier::Job>(std::move(corners), indices, isCutOut() && boneCount == 0);
         simplifier.add(simplifying);
     }
 }
@@ -125,7 +149,8 @@ void CanvasMesh::takeSimplerVersions()
         for (auto& version : simplifying->versions()) {
             // Bones can bend it where it has fewer triangles, which isn't in the error
             float error = boneCount > 0 ? 2 * version.error : version.error;
-            simplerVersions.push_back({backend->createSimplerMesh(mesh, version.indices), error});
+            MeshId id = version.vertices.empty() ? backend->createSimplerMesh(mesh, version.indices) : backend->createMesh(version.vertices, version.indices);
+            simplerVersions.push_back({id, error});
         }
     }
     simplifying.reset();

@@ -39,9 +39,8 @@ public:
 
     const mssm::FrameTimes& getFrameTimes() const { return frameTimes; }
 
-    // How long the graphics card drew an earlier frame. It's 0 until measureDrawing is called.
-    void measureDrawing() { canvasBackend->measureDrawing(); }
-    double getDrawingMs() const { return canvasBackend->getDrawingMs(); }
+    void measureDrawing() override { canvasBackend->measureDrawing(); }
+    double getDrawingMs() const override { return canvasBackend->getDrawingMs(); }
 
     bool hasQualitySettings() const override { return true; }
 

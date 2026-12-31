@@ -44,6 +44,9 @@ public:
     // GpuWait is always 0, because WebGPU does all of its waiting in one call. It's in ScreenWait.
     const mssm::FrameTimes& getFrameTimes() const { return frameTimes; }
 
+    void measureDrawing() override { canvasBackend->measureDrawing(); }
+    double getDrawingMs() const override { return canvasBackend->getDrawingMs(); }
+
     bool hasQualitySettings() const override { return true; }
 
 protected:

@@ -49,12 +49,12 @@ struct BoxAround {
 Model::Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint)
 {
     auto made = std::make_shared<Parts>();
-    const auto& [color, picture, bumps, roughness, metal] = paint.material;
+    const auto& [color, picture, bumps, roughness, metal, isCutOut] = paint.material;
     std::unique_ptr<const StaticMesh> mesh;
-    if (bumps || roughness || metal) {
+    if (bumps || roughness || metal || isCutOut) {
         // Meshes with these always have a picture too
         mesh = std::make_unique<const StaticMesh>(g.meshes, triangles, picture ? *picture : Image(g.images, 1, 1, WHITE),
-                                                  SurfaceMaps{bumps, roughness, metal});
+                                                  SurfaceMaps{bumps, roughness, metal, isCutOut ? 0.5 : 0});
     }
     else if (picture) {
         mesh = std::make_unique<const StaticMesh>(g.meshes, triangles, *picture);
@@ -287,7 +287,7 @@ bool Model::LoadingFile::send(int64_t& bytesLeft)
 void Model::LoadingFile::addMesh(const ModelPart& part)
 {
     auto imageOf = [&](std::optional<size_t> picture) { return picture ? std::optional<Image>{images.at(*picture)} : std::nullopt; };
-    const SurfaceMaps maps{imageOf(part.bumps), imageOf(part.roughnessAndMetal), imageOf(part.roughnessAndMetal)};
+    const SurfaceMaps maps{imageOf(part.bumps), imageOf(part.roughnessAndMetal), imageOf(part.roughnessAndMetal), part.cutOut};
     std::optional<Image> picture = imageOf(part.picture);
     if (!picture && (made->skeleton || maps.bumps || maps.roughness)) {
         picture.emplace(g.images, 1, 1, WHITE); // meshes with bones or maps always have one

@@ -29,6 +29,8 @@ public:
         std::vector<uint32_t> indices;
     };
 
+    bool allowsCutOuts{false}; // it doesn't draw them, but remembers which draws are
+
     std::map<mssm::TextureId, Texture> textures;
     std::map<mssm::MeshId, Mesh> meshes;
     std::map<mssm::MeshId, std::vector<SkinnedVertex>> skinnedMeshes; // the vertices of those with bones
@@ -91,6 +93,8 @@ public:
         }
         return nextMeshId++;
     }
+
+    bool hasCutOuts() const override { return allowsCutOuts; }
 
     void destroyMesh(mssm::MeshId id) override
     {

@@ -35,6 +35,7 @@ private:
     };
     std::vector<BoneBox>         boneBoxes; // empty if it isn't known where bones move the vertices
     bool                         hasOpaqueColors;
+    bool                         canBeCutOut; // by the back end
 
     // From the one with the most triangles to the one with the fewest. They come from the
     // simplifier a little later than the mesh.
@@ -75,8 +76,9 @@ public:
     // A box around the mesh with its bones like this. It can be larger than the smallest one.
     // Empty if it isn't known.
     std::optional<MeshBox> boxWith(std::span<const BoneMatrix> bones) const;
-    // Whether nothing shows through it. That can change with its texture.
-    bool isOpaque() const { return hasOpaqueColors && (!texture || texture->img->isOpaque()); }
+    // Whether nothing shows through it, except where a cut-out has nothing. That can change with its texture.
+    bool isOpaque() const { return hasOpaqueColors && (isCutOut() || !texture || texture->img->isOpaque()); }
+    bool isCutOut() const { return canBeCutOut && hasOpaqueColors && maps.cutOut > 0 && texture; }
     uint32_t     getIndexCount() const override { return indexCount; }
     uint32_t     getBoneCount() const override { return boneCount; }
     MeshType     getMeshType() const override

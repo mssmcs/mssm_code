@@ -13,6 +13,7 @@ CPMAddPackage(
 # The rest of it isn't used
 add_library(${NAME} STATIC
 ${meshoptimizer_source_SOURCE_DIR}/src/allocator.cpp
+${meshoptimizer_source_SOURCE_DIR}/src/indexgenerator.cpp
 ${meshoptimizer_source_SOURCE_DIR}/src/simplifier.cpp
 )
 
