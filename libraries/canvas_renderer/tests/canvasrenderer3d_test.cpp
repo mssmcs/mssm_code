@@ -1393,6 +1393,41 @@ TEST(MeshSimplifierTest, SmallPiecesDisappearInTheDistance)
     }
 }
 
+TEST(MeshSimplifierTest, BranchesGetMuchSimpler)
+{
+    // 40 thin tubes that bend and point everywhere, each with a picture around it
+    TriangularMesh<Vertex3dUV> branches;
+    constexpr uint32_t Rings = 9;
+    constexpr uint32_t Corners = 8; // and the first one again, where the picture ends
+    for (int i = 0; i < 40; i++) {
+        const Vec3d out{std::cos(i), 0.5, std::sin(i)};
+        const Vec3d side{-std::sin(i), 0, std::cos(i)};
+        const Vec3d up = crossProduct(out, side).unit();
+        for (uint32_t ring = 0; ring < Rings; ring++) {
+            const Vec3d center = Vec3d{0, 0.2 * i, 0} + out * (0.5 * ring) + Vec3d{0, 0.02 * ring * ring, 0};
+            for (uint32_t corner = 0; corner <= Corners; corner++) {
+                const double angle = 2 * std::numbers::pi * corner / Corners;
+                const Vec3d  normal = side * std::cos(angle) + up * std::sin(angle);
+                const auto   index = static_cast<uint32_t>(branches.vertices.size());
+                branches.vertices.push_back(Vertex3dUV{center + normal * 0.05, normal, WHITE, Vec2f{static_cast<float>(corner) / Corners, static_cast<float>(ring)}});
+                if (ring > 0 && corner > 0) {
+                    const uint32_t below = index - Corners - 1;
+                    branches.indices.insert(branches.indices.end(), {below - 1, below, index, below - 1, index, index - 1});
+                }
+            }
+        }
+    }
+    const double size = 10; // of all of them together, about
+    auto versions = simplify(branches.vertices, branches.indices);
+    ASSERT_GE(versions.size(), 3u);
+    EXPECT_LT(versions.front().error, 0.01 * size);
+    EXPECT_LT(versions.back().indices.size(), branches.indices.size() / 10);
+    for (size_t i = 1; i < versions.size(); i++) {
+        EXPECT_LT(versions[i].indices.size(), versions[i - 1].indices.size());
+        EXPECT_GE(versions[i].error, versions[i - 1].error);
+    }
+}
+
 TEST(MeshSimplifierTest, StopsWithoutDoingTheRest)
 {
     auto ball = ballTriangles(10, WHITE);

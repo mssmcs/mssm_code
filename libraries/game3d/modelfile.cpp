@@ -2,6 +2,7 @@
 
 #include "cgltf.h"
 #include "matrix3d.h"
+#include "meshoptimizer.h"
 #include "picturefile.h"
 #include "tiny_obj_loader.h"
 
@@ -65,6 +66,22 @@ void addTriangle(TriangularMesh<TVertex>& triangles, const TVertex (&corners)[3]
         triangles.indices.push_back(static_cast<uint32_t>(triangles.vertices.size()));
         triangles.vertices.push_back(corner);
     }
+}
+
+// Triangles that touch get the same vertices where those are equal. The graphics card then works out each of
+// them only once, and the renderer can see which triangles are connected when it makes simpler versions.
+template <typename TVertex>
+void shareVertices(TriangularMesh<TVertex>& triangles)
+{
+    auto& [vertices, indices] = triangles;
+    if (indices.empty()) {
+        return;
+    }
+    std::vector<uint32_t> newIndex(vertices.size());
+    std::vector<TVertex>  shared(meshopt_generateVertexRemap(newIndex.data(), indices.data(), indices.size(), vertices.data(), vertices.size(), sizeof(TVertex)));
+    meshopt_remapVertexBuffer(shared.data(), vertices.data(), vertices.size(), sizeof(TVertex), newIndex.data());
+    meshopt_remapIndexBuffer(indices.data(), indices.data(), indices.size(), newIndex.data());
+    vertices = std::move(shared);
 }
 
 // ---------------------------------------------------------------------- OBJ
@@ -676,6 +693,10 @@ ModelFile readModelFile(const std::string& file)
     }
     else {
         throw problem(path, "its type should be .glb, .gltf or .obj");
+    }
+    for (ModelPart& part : model.parts) {
+        shareVertices(part.triangles);
+        shareVertices(part.skinned);
     }
     std::erase_if(model.parts, [](const ModelPart& part) { return part.triangles.indices.empty() && part.skinned.indices.empty(); });
     if (model.parts.empty()) {
