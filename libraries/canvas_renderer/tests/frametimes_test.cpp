@@ -40,6 +40,45 @@ TEST(FrameTimesTest, HasThePartsOfTheLastCompleteFrame)
     EXPECT_EQ(times.ms(FrameTimes::Program), 0);
 }
 
+TEST(FrameTimesTest, AverageChangesTwicePerSecond)
+{
+    FrameTimes                    times;
+    FrameTimes::Clock::time_point now;
+    auto run = [&](int numFrames, int ms) {
+        for (int i = 0; i < numFrames; i++) {
+            times.startFrame(now);
+            now += milliseconds(ms);
+        }
+        times.startFrame(now);
+    };
+    run(49, 10);
+    EXPECT_EQ(times.averageMs(), 0) << "too early";
+    run(25, 10);
+    EXPECT_NEAR(times.averageMs(), 10, 0.5); // run starts some frames twice, and those take no time
+    run(1, 30);
+    EXPECT_NEAR(times.averageMs(), 10, 0.5) << "it stays readable";
+    run(60, 20);
+    EXPECT_NEAR(times.averageMs(), 20, 1);
+}
+
+TEST(FrameTimesTest, ShowsTheAverageBelowTheBar)
+{
+    FrameTimes                    times;
+    FrameTimes::Clock::time_point now;
+    SoftwareBackend               backend;
+    CanvasRenderer                canvas(backend);
+    for (bool isKnown : {false, true}) {
+        times.startFrame(now);
+        now += milliseconds(isKnown ? 600 : 10);
+        times.startFrame(now);
+        canvas.beginFrame(500, 60);
+        canvas.rect({0, 0}, 500, 60, WHITE, WHITE);
+        drawFrameTimes(canvas, times);
+        canvas.endFrame();
+        EXPECT_EQ(backend.at(3, 26) != WHITE, isKnown) << "behind the text";
+    }
+}
+
 TEST(FrameTimesTest, DrawsEachPartInItsColor)
 {
     FrameTimes                    times;

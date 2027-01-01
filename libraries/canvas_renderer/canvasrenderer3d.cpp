@@ -954,6 +954,7 @@ void CanvasRenderer::resetModelMatrix()
 
 void CanvasRenderer::setCameraParams(const CameraParams& params)
 {
+    drawDetailMarkers();
     camera = params;
     viewChanged = true;
     sharedSettingsChanged3d();
@@ -961,6 +962,7 @@ void CanvasRenderer::setCameraParams(const CameraParams& params)
 
 void CanvasRenderer::setCameraParams(Vec3d eye, Vec3d target, Vec3d up, double near, double far)
 {
+    drawDetailMarkers();
     camera.camera = eye;
     camera.target = target;
     camera.up = up;
@@ -1096,6 +1098,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
         frame.draws3d[*index].hasHalo |= instance.halo > 0;
         frame.glow = std::max(frame.glow, instance.halo);
         addInstance(*index, instance);
+        addDetailMarker(canvasMesh, version, instance);
     }
 }
 
@@ -1195,7 +1198,7 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
     }
 }
 
-void CanvasRenderer::addCopies(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
+void CanvasRenderer::addCopies(const StaticMesh& mesh, CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
                                CanvasInstance instance, const MeshKind& kind, bool isHidden)
 {
     std::vector<CanvasInstance>* instances = &frame.instances;
@@ -1218,7 +1221,47 @@ void CanvasRenderer::addCopies(const StaticMesh& mesh, const CanvasMesh& canvasM
         mat4x4_dup(instance.model, copy.modelMatrix);
         instance.tint = copy.tint;
         instances->push_back(instance);
+        if (!isHidden) {
+            addDetailMarker(canvasMesh, version, instance);
+        }
     }
+}
+
+void CanvasRenderer::addDetailMarker(CanvasMesh& mesh, MeshId version, const CanvasInstance& instance)
+{
+    const bool isFarPicture = instance.cardRadius > 0;
+    if (showsDetail && (isFarPicture || mesh.hasSimplerVersions())) {
+        detailMarkers.add(mesh.getBox(), instance.model, isFarPicture ? DetailMarkers::FarPicture : mesh.versionNumber(version));
+    }
+}
+
+// They are 3D, so what is in front hides them. But what the program draws in 2D after the models covers them.
+void CanvasRenderer::drawDetailMarkers()
+{
+    if (detailMarkers.isEmpty()) {
+        return;
+    }
+    updateViewProjection();
+    const auto triangles = detailMarkers.takeTriangles(camera.camera, camera.target, camera.up, pixelsPerUnit);
+    const auto numBefore = frame.draws3d.back().draws2dBefore;
+    const auto oldClip = clip;
+    clip = fullCanvas();
+    if (auto* draw = startDraw3d(false)) {
+        draw->draws2dBefore = numBefore;
+        draw->firstVertex = static_cast<uint32_t>(frame.vertices3d.size());
+        draw->vertexCount = static_cast<uint32_t>(triangles.size());
+        draw->hasShadows = false;
+        draw->exposure = 0; // the colors stay as they are
+        draw->haze = 0;
+        draw->brightHalo = 0;
+        frame.vertices3d.insert(frame.vertices3d.end(), triangles.begin(), triangles.end());
+        CanvasInstance instance;
+        mat4x4_identity(instance.model);
+        instance.glows = 1;
+        addInstance(frame.draws3d.size() - 1, instance);
+        settingsChanged3d = true;
+    }
+    clip = oldClip;
 }
 
 // ---------------------------------------------------------- triangle writer

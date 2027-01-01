@@ -73,6 +73,7 @@ public:
     }
     // The version with the fewest triangles whose surface is at most this far from the full mesh
     MeshId       idWithin(float maxError) const;
+    int          versionNumber(MeshId version) const; // 0 for the full mesh, and 1 for the next simpler one
     const MeshBox& getBox() const { return box; } // bones can move vertices out of it
     // A box around the mesh with its bones like this. It can be larger than the smallest one.
     // Empty if it isn't known.

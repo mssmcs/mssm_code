@@ -169,6 +169,16 @@ MeshId CanvasMesh::idWithin(float maxError) const
     return best;
 }
 
+int CanvasMesh::versionNumber(MeshId version) const
+{
+    for (size_t i = 0; i < simplerVersions.size(); i++) {
+        if (simplerVersions[i].mesh == version) {
+            return static_cast<int>(i) + 1;
+        }
+    }
+    return 0;
+}
+
 std::optional<MeshBox> CanvasMesh::boxWith(std::span<const BoneMatrix> bones) const
 {
     if (boneCount == 0) {

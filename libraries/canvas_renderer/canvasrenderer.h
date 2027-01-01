@@ -12,6 +12,7 @@
 #include "canvas3d.h"
 #include "canvasbackend.h"
 #include "canvasmeshloader.h"
+#include "detailmarkers.h"
 #include "image.h"
 #include "staticmesh.h"
 #include "textrenderer.h"
@@ -135,6 +136,9 @@ private:
     float  pixelsPerUnit{0}; // how many pixels something 1 unit large has, 1 unit away
     bool   viewChanged{true};
 
+    bool          showsDetail{false};
+    DetailMarkers detailMarkers; // for what is drawn with the current camera
+
     CanvasRect fullCanvas() const { return {0, 0, frame.width, frame.height}; }
 
     // Call this, then addVertex three times per triangle. It joins the last draw if it can. Returns
@@ -216,8 +220,12 @@ private:
     // Returns which draw copies of this version can join, or nothing if everything is clipped
     std::optional<size_t> drawFor(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const MeshKind& kind);
     // The instance has all that they have in common
-    void addCopies(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
+    void addCopies(const StaticMesh& mesh, CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
                    CanvasInstance instance, const MeshKind& kind, bool isHidden);
+
+    // If the program shows them, and the mesh has more than one version
+    void addDetailMarker(CanvasMesh& mesh, MeshId version, const CanvasInstance& instance);
+    void drawDetailMarkers(); // call it before the camera changes
 
     class TriangleWriter;
 
@@ -246,6 +254,8 @@ public:
     void setGlowAllowed(bool allowed) { hasGlow = allowed; } // without it, nothing has a halo
     void setOcclusionAllowed(bool allowed); // without it, there is no ambient occlusion
     void setFarDetail(double amount) { farDetail = amount; } // with 0.5, models get their simpler versions twice as near
+
+    void setShowDetail(bool isShown) { showsDetail = isShown; } // with a marker above each model. See DetailMarkers.
 
     // Canvas2d interface
     bool isDrawable() override { return frame.width > 0 && frame.height > 0; }

@@ -21,6 +21,7 @@ void forEachSetting(SETTINGS& settings, USE use)
     use("ambientOcclusion", settings.ambientOcclusion);
     use("farDetail", settings.farDetail);
     use("showFrameTimes", settings.showFrameTimes);
+    use("showDetail", settings.showDetail);
 }
 
 struct Name {

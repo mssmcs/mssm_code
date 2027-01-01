@@ -56,9 +56,10 @@ It works the same with `Graphics3d`.
 | Glow | Draws a soft light around things that glow. A slow graphics card has less to do without it. |
 | Far detail | How much detail models keep far away. Low is faster, but some shapes visibly change when you come closer. |
 | Dark corners (ambient occlusion) | Makes corners and the places where things touch a little darker. This is a lot of work for a slow graphics card. |
-| Show frame times | Draws a bar that shows what takes how long. |
+| Show frame times | Draws a bar that shows what takes how long, and how many milliseconds a frame takes. |
+| Show detail levels | Puts small squares above 3D models that say how much detail they have now, and shows what the colors mean. Each part of a model has its own square. |
 
-The panel leaves out what your program can't use. Smooth edges and frame times are there with `mssm_graphics_webgpu` and `mssm_graphics_vulk`, but not with `mssm_graphics_nanovg`. Shadows are only there in 3D programs, and only do something if your program [turns them on](3d-games.md#shadows). Far detail, glow and dark corners are also only there in 3D programs, and dark corners only do something if your program [turns them on](3d-games.md#darker-corners).
+The panel leaves out what your program can't use. Smooth edges and frame times are there with `mssm_graphics_webgpu` and `mssm_graphics_vulk`, but not with `mssm_graphics_nanovg`. Shadows are only there in 3D programs, and only do something if your program [turns them on](3d-games.md#shadows). Far detail, detail levels, glow and dark corners are also only there in 3D programs, and dark corners only do something if your program [turns them on](3d-games.md#darker-corners).
 
 The choices are saved in `graphics_settings.txt`, next to your program, and used again the next time. To start over, press the Defaults button or delete that file.
 

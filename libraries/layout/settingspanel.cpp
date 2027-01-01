@@ -68,6 +68,9 @@ LayoutHelper::Wrapper SettingsPanel::makeWidgets(bool is3d)
             rows.push_back(CheckBox{"Dark corners (ambient occlusion)", &settings.ambientOcclusion});
         }
         rows.push_back(CheckBox{"Show frame times", &settings.showFrameTimes});
+        if (is3d) {
+            rows.push_back(CheckBox{"Show detail levels", &settings.showDetail});
+        }
     }
     rows.push_back(Separator{});
     rows.push_back(HStack{

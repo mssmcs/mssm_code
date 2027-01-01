@@ -160,6 +160,7 @@ void CanvasRenderer::beginFrame(int width, int height, double seconds)
 
 void CanvasRenderer::endFrame()
 {
+    drawDetailMarkers();
     sortInstances();
     collectCasters();
     removeHiddenLights();
@@ -713,6 +714,7 @@ void CanvasRenderer::resetClip()
 
 void CanvasRenderer::setViewport(int x, int y, int w, int h)
 {
+    drawDetailMarkers();
     viewport = {x, y, w, h};
     viewChanged = true;
     sharedSettingsChanged3d();
@@ -720,6 +722,7 @@ void CanvasRenderer::setViewport(int x, int y, int w, int h)
 
 void CanvasRenderer::resetViewport()
 {
+    drawDetailMarkers();
     viewport = fullCanvas();
     viewChanged = true;
     sharedSettingsChanged3d();

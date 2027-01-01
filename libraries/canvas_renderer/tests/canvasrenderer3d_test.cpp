@@ -2266,3 +2266,61 @@ TEST_F(CanvasRendererVersionsTest, FarCopiesAreDrawnAsFlatPictures)
         }
     }
 }
+
+TEST_F(CanvasRendererVersionsTest, MarkersShowTheVersionOfEachMesh)
+{
+    StaticMesh ball{loader, ballTriangles(1, WHITE)};
+    StaticMesh simple{loader, ballTriangles(1, WHITE, 6)}; // it has no other versions
+    loader.finishSimplifying();
+
+    // The colors of all markers. The black behind them isn't one.
+    auto markers = [&](auto drawAll) {
+        look();
+        drawAll();
+        finish();
+        std::vector<Color> colors;
+        for (auto& draw : backend.frame.draws3d) {
+            EXPECT_TRUE(draw.mesh != NoMesh || !draw.hasShadows);
+            for (uint32_t i = 0; draw.mesh == NoMesh && i < draw.vertexCount; i += 6) {
+                auto& c = backend.frame.vertices3d.at(draw.firstVertex + i).color;
+                Color color(static_cast<int>(std::lround(c.x * 255)), static_cast<int>(std::lround(c.y * 255)), static_cast<int>(std::lround(c.z * 255)));
+                if (color != BLACK) {
+                    colors.push_back(color);
+                }
+            }
+        }
+        return colors;
+    };
+    auto drawAt = [&](const StaticMesh& mesh, float distance) {
+        mat4x4_translate(model, 0, 0, -distance);
+        canvas->drawMesh(mesh, model);
+    };
+    const Color full = DetailMarkers::colorOf(0);
+    EXPECT_TRUE(markers([&] { drawAt(ball, 2); }).empty()) << "they are off at first";
+
+    canvas->setShowDetail(true);
+    EXPECT_EQ(markers([&] { drawAt(ball, 2); }), std::vector{full});
+    EXPECT_TRUE(markers([&] { drawAt(simple, 2); }).empty());
+    EXPECT_EQ(markers([&] { drawAt(ball, 2); drawAt(ball, 2); }), (std::vector{full, full})) << "two parts of a model";
+
+    // Farther and farther away, the numbers only get larger
+    std::vector<Color> seen;
+    for (float distance = 2; distance < 5000; distance *= 1.3f) {
+        auto colors = markers([&] { drawAt(ball, distance); });
+        ASSERT_EQ(colors.size(), 1u);
+        if (seen.empty() || seen.back() != colors[0]) {
+            seen.push_back(colors[0]);
+        }
+    }
+    ASSERT_GT(seen.size(), 2u);
+    for (size_t i = 0; i < seen.size(); i++) {
+        EXPECT_EQ(seen[i], DetailMarkers::colorOf(static_cast<int>(i)));
+    }
+
+    // With another camera later in the frame, both have theirs
+    EXPECT_EQ(markers([&] {
+        drawAt(ball, 2);
+        canvas->setCameraParams({0, 0, 1}, {0, 0, -1}, {0, 1, 0}, 0.1, 100);
+        drawAt(ball, 2);
+    }).size(), 2u);
+}

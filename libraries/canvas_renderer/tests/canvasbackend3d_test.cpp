@@ -3560,3 +3560,36 @@ TEST_F(CanvasBackendFarPictureTest, OnlyWhatIsInFrontGetsLight)
     };
     EXPECT_GT(brightness(front), 2 * brightness(back));
 }
+
+TEST_F(CanvasBackendFarPictureTest, MarkerIsAboveItAndBehindWhatIsInFront)
+{
+    StaticMesh  mesh = card(pictures([](int) { return BLUE; }));
+    StaticMesh  wall{*loader, square(-20, -20, 40, 5, RED, 1)};
+    const Color yellow = DetailMarkers::colorOf(DetailMarkers::FarPicture);
+    auto        numYellow = [&](bool isShown, bool hasWall) {
+        canvas->setShowDetail(isShown);
+        canvas->beginFrame(100, 60);
+        canvas->setHaze(3); // it doesn't change the marker's color
+        lookFrom(0);
+        drawCopy(mesh);
+        if (hasWall) {
+            canvas->drawMesh(wall, model);
+        }
+        canvas->rect({0, 0}, 49, 60, GREEN, GREEN); // what is drawn later covers its left half
+        finish();
+        int number = 0;
+        for (int y = 0; y < 30; y++) {
+            for (int x = 0; x < 100; x++) {
+                if (at(x, y) == yellow) {
+                    EXPECT_GE(x, 49);
+                    EXPECT_LT(y, 21); // the card's top is at 20
+                    number++;
+                }
+            }
+        }
+        return number;
+    };
+    EXPECT_EQ(numYellow(false, false), 0);
+    EXPECT_GT(numYellow(true, false), 5);
+    EXPECT_EQ(numYellow(true, true), 0);
+}
