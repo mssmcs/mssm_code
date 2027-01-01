@@ -1,5 +1,5 @@
 set(NAME "game3d")
-# DEPENDS_ON: canvas3d static_mesh linmath image vec window game2d cgltf stbi obj_loader paths
+# DEPENDS_ON: canvas3d static_mesh linmath image vec window game2d cgltf stbi obj_loader paths meshoptimizer
 # MSSM_LIB_DESC: Shapes, objects and cameras for 3D games. Needs a back end with 3D: Vulkan or WebGPU.
 
 add_library(${NAME} STATIC
@@ -27,7 +27,7 @@ pointing.h pointing.cpp
 )
 
 target_link_libraries(${NAME} PUBLIC canvas3d static_mesh mssm_linmath image_base mssm_vec mssm_window game2d
-                              PRIVATE cgltf stbi obj_loader mssm_paths)
+                              PRIVATE cgltf stbi obj_loader mssm_paths meshoptimizer)
 
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)

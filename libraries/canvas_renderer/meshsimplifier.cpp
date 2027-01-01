@@ -86,11 +86,11 @@ float sizeOf(const std::vector<Vertex3dUV>& vertices)
 }
 
 // The error is how far the surface can move, as a part of the mesh's size
-SimplerMesh simplifyTo(float maxError, unsigned int options, const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
+SimplerMesh simplifyTo(float maxError, unsigned int options, const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices, float normalWeight = 0.3f)
 {
     // The normals, places in the picture and colors count too, so shiny spots and pictures stay
     // about the same. These say how much.
-    constexpr std::array Weights{0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f};
+    const std::array weights{normalWeight, normalWeight, normalWeight, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f, 0.3f};
     static_assert(offsetof(Vertex3dUV, uv) == offsetof(Vertex3dUV, normal) + 3 * sizeof(float));
     static_assert(offsetof(Vertex3dUV, color) == offsetof(Vertex3dUV, normal) + 5 * sizeof(float));
 
@@ -99,8 +99,22 @@ SimplerMesh simplifyTo(float maxError, unsigned int options, const std::vector<V
     float error = 0;
     size_t num = meshopt_simplifyWithAttributes(version.indices.data(), indices.data(), indices.size(),
                                                 &vertices.front().pos.x, vertices.size(), sizeof(Vertex3dUV), &vertices.front().normal.x, sizeof(Vertex3dUV),
-                                                Weights.data(), Weights.size(), nullptr, 0, maxError, options, &error);
+                                                weights.data(), weights.size(), nullptr, 0, maxError, options, &error);
     version.indices.resize(num);
+    version.indices.shrink_to_fit();
+    version.error = error * sizeOf(vertices);
+    return version;
+}
+
+// Only the rough shape, for when it's just a few pixels large. This works even where the triangles aren't
+// connected, such as where a trunk's picture starts again, and can join things that are close to each other.
+SimplerMesh simplifyRoughlyTo(float maxError, const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
+{
+    SimplerMesh version;
+    version.indices.resize(indices.size());
+    float error = 0;
+    version.indices.resize(meshopt_simplifySloppy(version.indices.data(), indices.data(), indices.size(), &vertices.front().pos.x, vertices.size(),
+                                                  sizeof(Vertex3dUV), 0, maxError, &error));
     version.indices.shrink_to_fit();
     version.error = error * sizeOf(vertices);
     return version;
@@ -123,18 +137,23 @@ void addIfSimpler(std::vector<SimplerMesh>& versions, SimplerMesh version, size_
 std::vector<SimplerMesh> simplify(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
 {
     std::vector<SimplerMesh> versions;
-    for (float maxError : {0.005f, 0.015f, 0.05f}) {
-        // LockBorder leaves the outer edges alone, so there are no gaps between tiles of a landscape
-        addIfSimpler(versions, simplifyTo(maxError, meshopt_SimplifyLockBorder, vertices, indices), indices.size());
+    constexpr size_t         ManyPieces = 20;
+    if (Pieces(vertices, indices, false).count(indices) < ManyPieces) {
+        for (float maxError : {0.005f, 0.015f, 0.05f}) {
+            // LockBorder leaves the outer edges alone, so there are no gaps between tiles of a landscape
+            addIfSimpler(versions, simplifyTo(maxError, meshopt_SimplifyLockBorder, vertices, indices), indices.size());
+        }
+        return versions;
     }
 
-    // Something with many pieces isn't a landscape. This also leaves out pieces that are too small to
-    // see, such as the thin branches of a tree.
-    constexpr size_t ManyPieces = 20;
-    if (Pieces(vertices, indices, false).count(indices) >= ManyPieces) {
-        for (float maxError : {0.05f, 0.1f}) {
-            addIfSimpler(versions, simplifyTo(maxError, meshopt_SimplifyPrune, vertices, indices), indices.size());
-        }
+    // Something with many pieces isn't a landscape, but often a trunk with branches. Prune also leaves out
+    // pieces that are too small to see. Branches are thin and round, so they only get simpler if their
+    // normals count less.
+    for (float maxError : {0.002f, 0.005f, 0.015f}) {
+        addIfSimpler(versions, simplifyTo(maxError, meshopt_SimplifyPrune, vertices, indices, 0.1f), indices.size());
+    }
+    for (float maxError : {0.03f, 0.05f, 0.1f}) {
+        addIfSimpler(versions, simplifyRoughlyTo(maxError, vertices, indices), indices.size());
     }
     return versions;
 }
@@ -162,12 +181,13 @@ std::vector<SimplerMesh> simplifyLeaves(const std::vector<Vertex3dUV>& vertices,
     }
     auto isLeaf = [&](const Box& box) { return box.numTriangles > 0 && box.numTriangles <= MostTrianglesInLeaf && box.size() < whole.size() / 4; };
 
-    float  sizeOfAll = 0;
-    size_t numLeaves = 0;
-    for (const auto& box : boxes) {
-        if (isLeaf(box)) {
-            sizeOfAll += box.size();
-            numLeaves++;
+    float                 sizeOfAll = 0;
+    uint32_t              numLeaves = 0;
+    std::vector<uint32_t> leafNumber(boxes.size()); // those next to each other usually are on the same branch
+    for (size_t i = 0; i < boxes.size(); i++) {
+        if (isLeaf(boxes[i])) {
+            sizeOfAll += boxes[i].size();
+            leafNumber[i] = numLeaves++;
         }
     }
     if (numLeaves < ManyLeaves || sizeOfAll <= 0) {
@@ -182,9 +202,9 @@ std::vector<SimplerMesh> simplifyLeaves(const std::vector<Vertex3dUV>& vertices,
         kind.insert(kind.end(), indices.begin() + static_cast<std::ptrdiff_t>(i), indices.begin() + static_cast<std::ptrdiff_t>(i) + 3);
     }
 
-    // Which ones are left looks random, but it's always the same, and each version has some of those from
-    // the version before
-    auto isLeft = [](uint32_t piece, float part) { return static_cast<float>(piece * 2654435761u >> 8) < part * 0x1000000; };
+    // The numbers times the golden ratio are spread evenly, so every branch keeps some of its leaves. It's
+    // always the same, and each version has some of those from the version before.
+    auto isLeft = [&](uint32_t piece, float part) { return static_cast<float>(leafNumber[piece] * 2654435761u >> 8) < part * 0x1000000; };
 
     std::vector<SimplerMesh> versions;
     for (const auto& [part, error] : Steps) {

@@ -162,6 +162,20 @@ TEST_F(ModelFileTest, ObjFacesKeepTheirOwnColors)
     expectNear(Vec3d{corners[1].pos.x, corners[1].pos.y, corners[1].pos.z}, {-1, 0, 0});
 }
 
+TEST_F(ModelFileTest, TrianglesShareTheirEqualVertices)
+{
+    // Two triangles of a square, and one that is bent away from them and has another normal
+    auto file = write("a.obj", "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 1 0 1\nf 1 2 3\nf 1 3 4\nf 2 5 3\n");
+    auto parts = readModelFile(file).parts;
+    ASSERT_EQ(parts.size(), 1u);
+    auto& [vertices, indices] = parts[0].triangles;
+    EXPECT_EQ(indices.size(), 9u);
+    EXPECT_EQ(vertices.size(), 7u);
+    EXPECT_EQ(indices[3], indices[0]);
+    EXPECT_EQ(indices[4], indices[2]);
+    EXPECT_NE(indices[8], indices[2]); // at the same place
+}
+
 TEST_F(ModelFileTest, ObjFindsItsPicture)
 {
     writePicture("wood.png");
@@ -361,7 +375,7 @@ TEST_F(ModelFileTest, GltfPartsWithDifferentMaterialsStayApart)
     string file = write("a.gltf", text);
     auto parts = readModelFile(file).parts;
     ASSERT_EQ(parts.size(), 3u);
-    EXPECT_EQ(parts[0].triangles.vertices.size(), 6u); // the first and the last one
+    EXPECT_EQ(parts[0].triangles.indices.size(), 6u); // the first and the last one
     EXPECT_EQ(parts[1].roughness, 0.75);
     EXPECT_EQ(parts[2].metal, 1);
 
@@ -581,10 +595,12 @@ TEST_F(ModelFileTest, StartLoadingSendsLargeMeshesInDifferentFrames)
     write("a.mtl", "newmtl wood\nmap_Kd wood.png\nnewmtl plain\nKd 0 0 1\n");
     writePicture("wood.png");
     string triangles;
+    string corners;
     for (int i = 0; i < 30000; i++) { // 4.3 MB
-        triangles += "f 1 2 3\n";
+        corners += "v " + std::to_string(i) + " 0 0\nv 1 0 1\nv 1 1 0\n";
+        triangles += "f " + std::to_string(3 * i + 1) + " " + std::to_string(3 * i + 2) + " " + std::to_string(3 * i + 3) + "\n";
     }
-    auto loading = Model::startLoading(loader, write("a.obj", "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nusemtl wood\n" + triangles + "usemtl plain\n" + triangles));
+    auto loading = Model::startLoading(loader, write("a.obj", "mtllib a.mtl\n" + corners + "usemtl wood\n" + triangles + "usemtl plain\n" + triangles));
     while (backend.meshes.empty()) {
         loader.background()->sendSome();
     }
