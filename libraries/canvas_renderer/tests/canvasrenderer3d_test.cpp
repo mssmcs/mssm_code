@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <gtest/gtest.h>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1161,6 +1162,34 @@ TEST_F(CanvasRenderer3dTest, SkyKeepsItsImageAlive)
     EXPECT_TRUE(backend.textures.contains(id)); // this frame still draws it
     canvas->endFrame();
     EXPECT_FALSE(backend.textures.contains(id));
+}
+
+TEST_F(CanvasRenderer3dTest, HazeChangesWhatIsDrawnAfterIt)
+{
+    canvas->beginFrame(200, 100);
+    StaticMesh mesh{loader, triangle()};
+    mat4x4     model;
+    mat4x4_identity(model);
+    canvas->drawMesh(mesh, model);
+    canvas->setHaze(100, 20);
+    canvas->drawMesh(mesh, model);
+    canvas->setHaze(100);
+    canvas->drawMesh(mesh, model);
+    for (double wrong : {0.0, -5.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        canvas->setHaze(wrong, wrong);
+        canvas->drawMesh(mesh, model);
+    }
+    auto& draws = finish();
+    ASSERT_GE(draws.size(), 4u);
+    EXPECT_EQ(draws[0].haze, 0);
+    EXPECT_FLOAT_EQ(draws[1].haze, static_cast<float>(std::log(2) / 100));
+    EXPECT_FLOAT_EQ(draws[1].hazeFall, static_cast<float>(std::log(2) / 20));
+    EXPECT_EQ(draws[2].haze, draws[1].haze);
+    EXPECT_EQ(draws[2].hazeFall, 0);
+    for (size_t i = 3; i < draws.size(); i++) {
+        EXPECT_EQ(draws[i].haze, 0);
+        EXPECT_EQ(draws[i].hazeFall, 0);
+    }
 }
 
 TEST(MeshSimplifierTest, SimplerBallsStayRound)
