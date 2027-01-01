@@ -569,6 +569,23 @@ Put `walls.add(oaks, {{0, -4, 0}, {0.5, 4, 0.5}});` after the `walls`, so that t
 - **Far trees have fewer and larger leaves.** The library does that, because thousands of trees with all of their leaves would take too long to draw. The player can change how soon it starts with "Far detail" in the [settings panel](settings.md).
 - **There's always too much grass.** The example only has it around the player, and adds more while the player walks.
 
+### Wind
+
+Trees look alive when they move a little. Add this before the loop:
+
+```cpp
+g.setWind({5, 0, 2});
+oaks.sway = 1;
+```
+
+`setWind` says where the wind blows to and how fast: 3 is a light wind, and 10 a strong one. `sway` says how easily something bends. It's 0 at first, so only what you choose moves. 1 looks right for a tree, and 5 for grass. An `Object3d` has a `sway` too.
+
+Gusts travel over the land, branches go up and down, and leaves shake. The shadows move along.
+
+- **The wind can change.** Call `setWind` in the loop, and change the speed a little at a time. In the `forest` example, the wind gets stronger while the player holds T.
+- **The foot stays in place.** So do the `walls`: a trunk stops the player at the same place, in any wind.
+- **Models with animations don't bend.**
+
 ### Haze
 
 Add this before the loop:
