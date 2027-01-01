@@ -1,0 +1,10 @@
+# See ../TranslateShaders.cmake, which runs this
+
+[package]
+name = "translate"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+naga = { version = "=29.0.4", features = ["wgsl-in", "spv-out"] }

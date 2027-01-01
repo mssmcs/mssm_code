@@ -554,9 +554,13 @@ Graphics backend options:
 
 New back ends share their drawing code through `libraries/canvas_renderer`. It turns shapes, text, images and meshes into triangles, so a back end only implements the few methods in `canvasbackend.h`. Vulkan (`VulkCanvasBackend` in `libraries/vulk_canvas`) and WebGPU use it, so they draw the same. NanoVG doesn't.
 
-WebGPU's shaders are the `.wgsl` files in `libraries/gpu_canvas/shaders`. The ones in its `scene` folder make one shader for 3D together. The build puts their text into the program, so there are no files to ship. Vulkan still has shaders of its own.
+WebGPU's shaders are the `.wgsl` files in `libraries/gpu_canvas/shaders`. The ones in its `scene` folder make one shader for 3D together. The build puts them into the program, so there are no files to ship.
 
-`gpu_canvas` also has the drawing code, so that other back ends can share it. It uses a graphics card through `GpuDevice` in `gpudevice.h`, which `WebGpuLayer` in `libraries/mssm_webgpu` implements. Everything else there is about connecting to the graphics card and the window.
+Vulkan reads SPIR-V instead, so each shader is also there as a translated `.spv` file in `shaders/spirv`. After changing a `.wgsl` file, translate it again with `cmake -P libraries/gpu_canvas/TranslateShaders.cmake`. That needs [Rust](https://rustup.rs), which nobody else needs. WebGPU works without it, but the build warns that Vulkan still has the old shader, and a test fails.
+
+`gpu_canvas` also has the drawing code, so that other back ends can share it. It uses a graphics card through `GpuDevice` in `gpudevice.h`, which `WebGpuLayer` in `libraries/mssm_webgpu` and `VulkLayer` in `libraries/vulk_canvas` implement. Everything else in `mssm_webgpu` is about connecting to the graphics card and the window.
+
+For now, Vulkan programs still use `VulkCanvasBackend`, which has drawing code and shaders of its own. To try the shared ones, run `set MSSM_VULKAN=shared` before the program, from the same command prompt. With them, Vulkan also has leaves with holes, haze and blended ground.
 
 Vulkan and WebGPU use a separate graphics card if the computer has one, instead of the one built into the processor. The console says which. To choose another one, set `MSSM_GPU` to a part of its name before you run the app from the same command prompt, such as `set MSSM_GPU=AMD`.
 

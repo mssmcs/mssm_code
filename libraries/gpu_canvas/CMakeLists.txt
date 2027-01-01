@@ -2,45 +2,25 @@ set(NAME "gpu_canvas")
 # DEPENDS_ON: canvas_renderer
 
 # What the graphics back ends share besides canvas_renderer: how a frame is drawn. It uses a graphics API
-# through GpuDevice, which each back end implements. For now that is only WebGPU.
+# through GpuDevice, which each back end implements.
 #
-# All shaders are here. They are in files of their own, and the build puts their text into the library.
+# All shaders are here. They are in files of their own, and the build puts them into the library.
 
-set(_gpu_canvas_shaders
-    canvas2d
-    effect
-    copy
-    halo
-    occlusion
-)
-# These make one shader together
-set(_gpu_canvas_scene
-    settings
-    vertices
-    shadows
-    materials
-    sky
-    haze
-    ground
-    cutouts
-    pixels
-)
-list(TRANSFORM _gpu_canvas_scene PREPEND "scene/")
+include("${CMAKE_CURRENT_SOURCE_DIR}/ShaderFiles.cmake")
 
-set(_gpu_canvas_files ${_gpu_canvas_shaders} ${_gpu_canvas_scene})
-list(TRANSFORM _gpu_canvas_files PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/shaders/")
+set(_gpu_canvas_files ${GPU_CANVAS_SHADERS} ${GPU_CANVAS_SCENE} ${GPU_CANVAS_PARTS})
+list(TRANSFORM _gpu_canvas_files PREPEND "${GPU_CANVAS_SHADER_FOLDER}/")
 list(TRANSFORM _gpu_canvas_files APPEND ".wgsl")
+set(_gpu_canvas_translations ${GPU_CANVAS_SHADERS} scene)
+list(TRANSFORM _gpu_canvas_translations PREPEND "${GPU_CANVAS_SPIRV_FOLDER}/")
+list(TRANSFORM _gpu_canvas_translations APPEND ".spv")
 
 set(_gpu_canvas_code "${CMAKE_CURRENT_BINARY_DIR}/gpushaders.cpp")
 add_custom_command(
     OUTPUT "${_gpu_canvas_code}"
-    DEPENDS ${_gpu_canvas_files} "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
-    COMMAND "${CMAKE_COMMAND}"
-        "-DFOLDER=${CMAKE_CURRENT_SOURCE_DIR}/shaders"
-        "-DSHADERS=${_gpu_canvas_shaders}"
-        "-DSCENE=${_gpu_canvas_scene}"
-        "-DOUTPUT=${_gpu_canvas_code}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake"
+    DEPENDS ${_gpu_canvas_files} ${_gpu_canvas_translations} "${GPU_CANVAS_SPIRV_FOLDER}/translated.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/ShaderFiles.cmake"
+    COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${_gpu_canvas_code}" -P "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake"
     COMMENT "Put the shaders into gpu_canvas"
     VERBATIM
 )
@@ -82,3 +62,7 @@ set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(${NAME} PUBLIC
     canvas_renderer
 )
+
+if(MSSM_BUILD_TESTS)
+    add_test(NAME ShadersAreTranslated COMMAND "${CMAKE_COMMAND}" -DCHECK=ON -P "${CMAKE_CURRENT_SOURCE_DIR}/TranslateShaders.cmake")
+endif()

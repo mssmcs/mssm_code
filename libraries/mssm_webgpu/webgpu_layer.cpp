@@ -381,11 +381,11 @@ void WebGpuLayer::writeBuffer(GpuBuffer& buffer, const void* data, size_t numByt
     wgpuQueueWriteBuffer(context.getQueue(), static_cast<const Buffer&>(buffer).handle.get(), 0, data, numBytes);
 }
 
-std::unique_ptr<GpuShader> WebGpuLayer::createShader(const char* code)
+std::unique_ptr<GpuShader> WebGpuLayer::createShader(const GpuShaderCode& code)
 {
     WGPUShaderSourceWGSL source{};
     source.chain.sType = WGPUSType_ShaderSourceWGSL;
-    source.code = view(code);
+    source.code = view(code.wgsl);
     WGPUShaderModuleDescriptor descriptor{};
     descriptor.nextInChain = &source.chain;
     return std::make_unique<Shader>(WebGpuShader{wgpuDeviceCreateShaderModule(context.getDevice(), &descriptor)});

@@ -13,9 +13,10 @@
 #include "vulkbuffer.h"
 #include "vulkcommandbuffers.h"
 #include "vulkdevice.h"
+#include "vulkdrawer.h"
 
 // Draws a CanvasRenderer's frames with Vulkan. This is what mssm_graphics_vulk uses.
-class VulkCanvasBackend : public mssm::CanvasBackend
+class VulkCanvasBackend : public mssm::CanvasBackend, public VulkDrawer
 {
     struct Image;
     struct Texture;
@@ -149,11 +150,11 @@ public:
     // A window's picture is only used for one frame. It can still be on the screen when the frame
     // starts, so drawing waits for the semaphore from waitForNextFrame. isDrawn is signaled when
     // the picture can be shown.
-    void setTarget(VkImageView view, uint32_t width, uint32_t height, VkSemaphore isDrawn = VK_NULL_HANDLE);
+    void setTarget(VkImageView view, uint32_t width, uint32_t height, VkSemaphore isDrawn = VK_NULL_HANDLE) override;
 
     // Waits until the GPU is done with the frame before the last one. Returns the semaphore to
     // signal when the window's next picture is free.
-    VkSemaphore waitForNextFrame();
+    VkSemaphore waitForNextFrame() override;
 
     // With this, the card does all of its work after waiting for the window's picture
     void measureDrawing() override;
