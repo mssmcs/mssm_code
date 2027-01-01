@@ -7,26 +7,11 @@
 
 #include "canvasbackend.h"
 #include "gpudevice.h"
+#include "gpuframebuffer.h"
+#include "gputargetkind.h"
 #include "gputextures.h"
 
 namespace mssm {
-
-// What a pass draws to. The pipelines must know this. Only frames with 3D in them have depths, and only
-// those with CanvasFrame::hasBrightHalos have a second picture, because these use a lot of memory.
-enum class TargetKind { OnlyColor, WithDepth, WithBright };
-constexpr size_t NumTargetKinds = 3;
-
-// A buffer that gets new contents every frame, and grows when they don't fit
-class GpuFrameBuffer {
-private:
-    std::unique_ptr<GpuBuffer> buffer; // null until there is something in it
-    size_t                     size{0};
-
-public:
-    // Returns true if there is a new, larger buffer
-    bool write(GpuDevice& gpu, GpuBufferKind kind, const void* data, size_t numBytes);
-    const GpuBuffer& get() const { return *buffer; }
-};
 
 // Draws the 2D part of a frame: shapes, text, pictures and circles, but not effects
 class GpuCanvas2d {

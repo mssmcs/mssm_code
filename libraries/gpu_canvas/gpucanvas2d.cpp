@@ -9,31 +9,16 @@
 
 namespace mssm {
 
-bool GpuFrameBuffer::write(GpuDevice& gpu, GpuBufferKind kind, const void* data, size_t numBytes)
-{
-    if (numBytes == 0) {
-        return false;
-    }
-    const bool mustGrow = numBytes > size;
-    if (mustGrow) {
-        // Leave room to grow, so this doesn't happen every frame
-        size = std::max<size_t>(numBytes * 2, 20000);
-        buffer = gpu.createBuffer(kind, size);
-    }
-    gpu.writeBuffer(*buffer, data, numBytes);
-    return mustGrow;
-}
-
 GpuCanvas2d::GpuCanvas2d(GpuDevice& gpu, const GpuTextures& textures)
     : gpu{gpu}, textures{textures},
-      smoothSampler{gpu.createSampler({.isSmooth = true})},
-      sharpSampler{gpu.createSampler({.isSmooth = false})},
+      smoothSampler{gpu.createSampler(GpuSamplerKind::Smooth)},
+      sharpSampler{gpu.createSampler(GpuSamplerKind::Sharp)},
       shader{gpu.createShader(shaders::canvas2d)},
       canvasSize{gpu.createBuffer(GpuBufferKind::Uniforms, 2 * sizeof(float))}
 {
     using Kind = GpuBindKind::Kind;
-    const GpuBindKind frameKinds[] = {{.kind = Kind::Uniforms, .isForVertices = true},
-                                      {.kind = Kind::Storage, .isForVertices = true, .minBytes = sizeof(CanvasEllipse)}};
+    const GpuBindKind frameKinds[] = {{.kind = Kind::Uniforms, .stage = GpuStage::Vertices},
+                                      {.kind = Kind::Storage, .stage = GpuStage::Vertices, .minBytes = sizeof(CanvasEllipse)}};
     frameLayout = gpu.createBindLayout(frameKinds);
 
     std::array<GpuBindKind, 2 * MaxCanvasTextures> textureKinds{};
@@ -63,15 +48,17 @@ const GpuPipeline& GpuCanvas2d::pipelineFor(TargetKind kind)
             .vertexFunction = "vertexMain",
             .fragmentFunction = "fragmentMain",
             .layouts = {frameLayout.get(), texturesLayout.get()},
-            .vertexSize = sizeof(CanvasVertex),
-            .vertexValues = {{Type::Float2, offsetof(CanvasVertex, x)}, {Type::Float2, offsetof(CanvasVertex, u)},
-                             {Type::Color, offsetof(CanvasVertex, color)}, {Type::Uint, offsetof(CanvasVertex, kind)}},
+            .vertexBuffers = {{.vertexSize = sizeof(CanvasVertex),
+                               .values = {{Type::Float2, offsetof(CanvasVertex, x)}, {Type::Float2, offsetof(CanvasVertex, u)},
+                                          {Type::Color, offsetof(CanvasVertex, color)}, {Type::Uint, offsetof(CanvasVertex, kind)}}}},
             .colors = {{.format = GpuFormat::Window}},
-            .hasDepth = kind != TargetKind::OnlyColor,
             .numSamples = numSamples,
         };
+        if (kind != TargetKind::OnlyColor) {
+            info.depth = GpuDepthUse{}; // draws over everything before it, and doesn't hide anything after it
+        }
         if (kind == TargetKind::WithBright) {
-            info.colors.push_back({.format = GpuFormat::RGBA16F, .isWritten = false});
+            info.colors.push_back({.format = GpuFormat::RGBA16F, .written = GpuColorTarget::Written::Nothing});
         }
         pipeline = gpu.createPipeline(info);
     }
@@ -116,8 +103,8 @@ void GpuCanvas2d::draw(GpuPass& pass, const CanvasFrame& frame, const CanvasDraw
     pass.setBindings(0, *frameBindings);
     pass.setBindings(1, bindingsOf(draw.textures));
     pass.setClip(toPixels(draw.clip, frame, targetWidth, targetHeight));
-    pass.setVertices(vertices.get(), frame.vertices.size() * sizeof(CanvasVertex));
-    pass.draw(draw.firstVertex, draw.vertexCount);
+    pass.setVertices(0, vertices.get());
+    pass.draw({draw.firstVertex, draw.vertexCount});
 }
 
 void GpuCanvas2d::finishFrame()
