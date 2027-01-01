@@ -3003,3 +3003,137 @@ TEST_F(CanvasBackendCutOutTest, CopiesInOneDrawLookLikeSeparateOnes)
     };
     EXPECT_EQ(drawAll(true), drawAll(false));
 }
+
+class CanvasBackendHazeTest : public CanvasBackendSkyTest
+{
+protected:
+    static constexpr Color Haze{0, 0, 200};
+
+    void SetUp() override
+    {
+        CanvasBackendSkyTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        if (!backend().hasCutOuts()) {
+            GTEST_SKIP() << "it has no haze yet"; // both came with the same back end
+        }
+        canvas->setBackground(Haze);
+    }
+
+    // The middle of a glowing square that is this far from the camera and fills the view
+    Color middleAt(double distance, Color color = RED)
+    {
+        StaticMesh mesh{*loader, square(-400, -400, 800, 10 - distance, color)};
+        canvas->drawMesh(mesh, model, {.glows = true});
+        finish();
+        return at(50, 30);
+    }
+
+    static void expectColor(Color actual, double r, double g, double b, const std::string& what = "")
+    {
+        EXPECT_NEAR(actual.r, r, 3) << what;
+        EXPECT_NEAR(actual.g, g, 3) << what;
+        EXPECT_NEAR(actual.b, b, 3) << what;
+    }
+};
+
+TEST_F(CanvasBackendHazeTest, HalfIsLeftAtItsDistance)
+{
+    canvas->setHaze(30);
+    for (double distance : {5, 30, 60, 90}) {
+        canvas->beginFrame(100, 60);
+        const double left = std::exp2(-distance / 30);
+        expectColor(middleAt(distance), 255 * left, 0, 200 * (1 - left), std::to_string(distance));
+    }
+    canvas->beginFrame(100, 60);
+    canvas->setHaze(0);
+    EXPECT_EQ(middleAt(60), RED);
+}
+
+TEST_F(CanvasBackendHazeTest, IsThinnerHigherUp)
+{
+    // How much is left 40 away, with the camera and the shape this high
+    auto leftAt = [&](double from, double to) {
+        canvas->beginFrame(100, 60);
+        canvas->setHaze(40, 20);
+        CameraParams camera;
+        camera.camera = {0, from, 0};
+        camera.target = {0, to, -40};
+        camera.up = {0, 1, 0};
+        camera.fov = 0.01;
+        camera.near = 1;
+        camera.far = 1000;
+        canvas->setCameraParams(camera);
+        StaticMesh mesh{*loader, square(-50, to - 50, 100, -40, RED)};
+        canvas->drawMesh(mesh, model, {.glows = true});
+        finish();
+        return at(50, 30).r / 255.0;
+    };
+    EXPECT_NEAR(leftAt(0, 0), 0.5, 0.01);
+    EXPECT_NEAR(leftAt(20, 20), std::exp2(-0.5), 0.01);
+    EXPECT_NEAR(leftAt(40, 40), std::exp2(-0.25), 0.01);
+    EXPECT_NEAR(leftAt(-20, -20), 0.25, 0.01);
+    EXPECT_NEAR(leftAt(-1e5, -1e5), 0, 0.01);
+    EXPECT_NEAR(leftAt(1e5, 1e5), 1, 0.01);
+
+    // Up a hill, step by step, and it's the same way down
+    double haze = 0;
+    for (int i = 0; i < 1000; i++) {
+        haze += std::exp2(-(i + 0.5) * 30 / 1000 / 20) / 1000;
+    }
+    const double expected = std::exp2(-haze * std::hypot(30, 40) / 40);
+    EXPECT_NEAR(leftAt(0, 30), expected, 0.01);
+    EXPECT_NEAR(leftAt(30, 0), expected, 0.01);
+}
+
+TEST_F(CanvasBackendHazeTest, HasTheColorOfTheSkyBehindIt)
+{
+    canvas->setSky(*sky);
+    canvas->setHaze(1); // so nothing of the shapes is left
+    middleAt(50);
+    for (int x : {10, 30, 50, 70, 90}) {
+        const Vec3d above = towardPixel(x, 12);
+        expectNear(at(x, 12), Vec3d{above.x, above.y + 0.12, above.z}.unit(), 5, "above the horizon");
+        const Vec3d below = towardPixel(x, 35);
+        expectNear(at(x, 35), Vec3d{below.x, 0.12, below.z}.unit(), 5, "below the horizon");
+    }
+
+    // The same with an exposure, which doesn't change the background color
+    canvas->beginFrame(100, 60);
+    canvas->setExposure(0.5);
+    middleAt(50);
+    const Vec3d above = towardPixel(50, 12);
+    EXPECT_NEAR(at(50, 12).g, (127.5 + 127.5 * Vec3d{above.x, above.y + 0.12, above.z}.unit().y) / 2, 4);
+    canvas->beginFrame(100, 60);
+    canvas->clearSky();
+    expectColor(middleAt(50), Haze.r, Haze.g, Haze.b);
+}
+
+TEST_F(CanvasBackendHazeTest, WorksForEveryKindOfShape)
+{
+    canvas->setHaze(1);
+    canvas->setLightParams({0, 0, 1000}, WHITE);
+    Image leaf{*images, 1, 1, ORANGE};
+    const StaticMesh meshes[] = {StaticMesh{*loader, square(-10, -10, 20, -40, ORANGE)},
+                                 StaticMesh{*loader, square(-10, -10, 20, -40, WHITE), leaf, SurfaceMaps{.cutOut = 0.5}}};
+    for (bool smooth : {true, false}) {
+        for (double brightGlow : {0, 1}) {
+            for (auto& mesh : meshes) {
+                for (auto& look : {MeshLook{}, MeshLook{.glows = true}, MeshLook{.roughness = 0.2, .metal = 1}, MeshLook{.tint = Color(255, 255, 255, 100)}}) {
+                    canvas->setSmoothEdges(smooth);
+                    canvas->beginFrame(100, 60);
+                    canvas->setBrightGlow(brightGlow);
+                    canvas->drawMesh(mesh, model, look);
+                    canvas->line3d({-30, 5, -40}, {30, 5, -40}, YELLOW);
+                    finish();
+                    for (auto& pixel : pixels) {
+                        ASSERT_NEAR(pixel.r, Haze.r, 1);
+                        ASSERT_NEAR(pixel.g, Haze.g, 1);
+                        ASSERT_NEAR(pixel.b, Haze.b, 1);
+                    }
+                }
+            }
+        }
+    }
+}

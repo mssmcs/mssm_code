@@ -11,7 +11,9 @@ using namespace mssm;
 class SettingsTest : public ::testing::Test
 {
 protected:
-    std::string file = (std::filesystem::temp_directory_path() / "mssm_settings_test.txt").string();
+    // Tests can run at the same time, so each has a file of its own
+    std::string file = (std::filesystem::temp_directory_path()
+                        / (std::string{"mssm_settings_test_"} + ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".txt")).string();
 
     void SetUp() override { std::filesystem::remove(file); }
     void TearDown() override { std::filesystem::remove(file); }

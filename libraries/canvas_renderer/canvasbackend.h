@@ -249,6 +249,12 @@ struct CanvasDraw3d {
     // glows. See the function exposed in the shaders.
     float      exposure{0};
 
+    // How much haze there is at a height of 0. After a distance, exp(-haze * distance) of a shape's
+    // color is left. The rest is the color of the sky, or CanvasFrame::background without one. At another
+    // height, there is exp(-hazeFall * height) times as much haze. That goes for lines and what glows too.
+    float      haze{0};
+    float      hazeFall{0};
+
     // How strong the halos are around what is brighter than white, compared to CanvasFrame::glow. If
     // this isn't 0, CanvasFrame::hasBrightHalos is true. It's 0 for lines.
     float      brightHalo{0};

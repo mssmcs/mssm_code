@@ -187,6 +187,9 @@ struct Settings {
     skyTurn: f32, // to the left, in radians
     exposure: f32, // as in CanvasDraw3d
     brightHalo: f32, // also
+    haze: f32, // also
+    hazeFall: f32, // also
+    background: vec3f,
     lightViews: array<mat4x4f, 6>, // from the world to the shadow map
 }
 
@@ -586,6 +589,36 @@ fn exposed(light: vec3f) -> vec3f {
     return mix(color * (shown / brightness), vec3f(shown), white);
 }
 
+// How much of what is at this place still shows through the haze. See CanvasDraw3d::haze.
+fn throughHaze(position: vec3f) -> f32 {
+    if (settings.haze <= 0.0) {
+        return 1.0;
+    }
+    let path = position - settings.cameraPosition;
+
+    // The average along the path. The limit keeps it from getting too large for a number far below 0.
+    let start = exp(min(-settings.hazeFall * settings.cameraPosition.y, 60.0));
+    let end = exp(min(-settings.hazeFall * position.y, 60.0));
+    let change = settings.hazeFall * path.y;
+    let average = select((start - end) / change, 0.5 * (start + end), abs(change) < 0.01);
+    return exp(-settings.haze * length(path) * average);
+}
+
+// What a color looks like through the haze, which has the color of the sky behind it, a little higher
+// and blurred. Under the horizon, the sky's picture has the ground, so there it's the color above it.
+fn hazed(color: vec3f, position: vec3f) -> vec3f {
+    let through = throughHaze(position);
+    if (through >= 1.0) {
+        return color;
+    }
+    var haze = settings.background;
+    if ((settings.flags & 8) != 0) {
+        let toward = direction(position - settings.cameraPosition);
+        haze = exposed(sharpSky(direction(vec3f(toward.x, max(toward.y, 0.0) + 0.12, toward.z)), 0.15));
+    }
+    return mix(haze, color, through);
+}
+
 struct Pixel {
     light: vec3f,
     alpha: f32,
@@ -667,13 +700,13 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
     return Pixel(settings.lightColor * (ambient + direct) + skyLight + lights, color.a, true);
 }
 
-fn shown(pixel: Pixel) -> vec4f {
-    return vec4f(select(pixel.light, exposed(pixel.light), pixel.isExposed), pixel.alpha);
+fn shown(pixel: Pixel, position: vec3f) -> vec4f {
+    return vec4f(hazed(select(pixel.light, exposed(pixel.light), pixel.isExposed), position), pixel.alpha);
 }
 
 @fragment
 fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
-    return shown(trianglePixel(vertex));
+    return shown(trianglePixel(vertex), vertex.worldPosition);
 }
 
 // How much brighter than white this is, for its halo. It starts a little above white, because a white
@@ -693,6 +726,10 @@ fn aboveWhite(light: vec3f) -> vec3f {
     return color * (settings.brightHalo * amount * Most / ((amount + Most) * brightness));
 }
 
+fn brightPart(pixel: Pixel, position: vec3f) -> vec3f {
+    return select(vec3f(0.0), aboveWhite(pixel.light), pixel.isExposed) * throughHaze(position);
+}
+
 struct TwoColors {
     @location(0) color: vec4f,
     @location(1) bright: vec4f,
@@ -702,8 +739,8 @@ struct TwoColors {
 @fragment
 fn brightTriangleMain(vertex: Vertex) -> TwoColors {
     let pixel = trianglePixel(vertex);
-    let bright = select(vec3f(0.0), aboveWhite(pixel.light), pixel.isExposed);
-    return TwoColors(shown(pixel), vec4f(bright, pixel.alpha));
+    let bright = brightPart(pixel, vertex.worldPosition);
+    return TwoColors(shown(pixel, vertex.worldPosition), vec4f(bright, pixel.alpha));
 }
 
 // The side of a cut-out that is seen. On its back, the normal is mirrored at the triangle. That turns a
@@ -730,15 +767,15 @@ fn cutPixel(pixel: Pixel, vertex: Vertex) -> f32 {
 fn cutOutMain(vertex: Vertex) -> @location(0) vec4f {
     let pixel = trianglePixel(seenSide(vertex));
     let alpha = cutPixel(pixel, vertex);
-    return vec4f(shown(pixel).rgb, alpha);
+    return vec4f(shown(pixel, vertex.worldPosition).rgb, alpha);
 }
 
 @fragment
 fn brightCutOutMain(vertex: Vertex) -> TwoColors {
     let pixel = trianglePixel(seenSide(vertex));
     let alpha = cutPixel(pixel, vertex);
-    let bright = select(vec3f(0.0), aboveWhite(pixel.light), pixel.isExposed);
-    return TwoColors(vec4f(shown(pixel).rgb, alpha), vec4f(bright, 1.0));
+    let bright = brightPart(pixel, vertex.worldPosition);
+    return TwoColors(vec4f(shown(pixel, vertex.worldPosition).rgb, alpha), vec4f(bright, 1.0));
 }
 
 // Draws what the halos are made from. Dark colors have much weaker ones, because they don't look
@@ -752,7 +789,7 @@ fn haloMain(vertex: Vertex) -> @location(0) vec4f {
     }
     let brightness = max(color.r, max(color.g, color.b));
     let alpha = select(color.a, isThere, vertex.material.z > 0.0);
-    return vec4f(color.rgb * (brightness * brightness * vertex.glows.y), alpha);
+    return vec4f(color.rgb * (brightness * brightness * vertex.glows.y * throughHaze(vertex.worldPosition)), alpha);
 }
 
 // Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on
@@ -765,7 +802,7 @@ fn lineVertexMain(input: VertexInput, instance: Instance) -> Vertex {
 
 @fragment
 fn lineMain(vertex: Vertex) -> @location(0) vec4f {
-    return vertex.color;
+    return vec4f(hazed(vertex.color.rgb, vertex.worldPosition), vertex.color.a);
 }
 )";
 
@@ -1020,6 +1057,9 @@ struct alignas(256) Settings3d {
     float skyTurn;
     float exposure;
     float brightHalo;
+    float haze;
+    float hazeFall;
+    alignas(16) float background[3];
     alignas(16) mat4x4 lightViews[6];
 };
 // The same as Occlusion in the shader
@@ -2368,6 +2408,9 @@ void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
         s.skyTurn = draw.skyTurn;
         s.exposure = draw.exposure;
         s.brightHalo = draw.brightHalo;
+        s.haze = draw.haze;
+        s.hazeFall = draw.hazeFall;
+        copy(s.background, frame.background.toRealVec3<Vec3f>());
     }
 
     // The shader always has buffers for bones and lights, so without any it needs one that isn't used

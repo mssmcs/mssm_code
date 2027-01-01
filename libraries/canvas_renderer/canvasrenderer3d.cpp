@@ -647,6 +647,15 @@ void CanvasRenderer::setExposure(double amount)
     sharedSettingsChanged3d();
 }
 
+void CanvasRenderer::setHaze(double distance, double height)
+{
+    // How much of something is left, or how much haze there is, halves at each of these
+    auto halvesAt = [](double length) { return std::isfinite(length) && length > 0 ? std::min(std::numbers::ln2 / length, 1e9) : 0; };
+    haze = halvesAt(distance);
+    hazeFall = halvesAt(height);
+    sharedSettingsChanged3d();
+}
+
 void CanvasRenderer::setGlow(double amount)
 {
     glow = zeroOrMore(amount);
@@ -752,6 +761,8 @@ CanvasDraw3d* CanvasRenderer::startDraw3d(bool castsShadow, const MeshBox* box)
     draw.lightPosition = lightPosition;
     draw.lightColor = lightColor;
     draw.exposure = static_cast<float>(exposure);
+    draw.haze = static_cast<float>(haze);
+    draw.hazeFall = static_cast<float>(hazeFall);
     draw.brightHalo = hasGlow ? static_cast<float>(brightGlow) : 0.0f;
     if (sky) {
         draw.sky = sky->textureIndex();

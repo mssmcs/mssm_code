@@ -85,6 +85,8 @@ private:
     std::vector<CanvasDraw3d>      skyDraws; // go before everything else. They don't have an instance yet.
 
     double exposure{0}; // 0 is off
+    double haze{0};     // the same as in CanvasDraw3d
+    double hazeFall{0};
 
     double glow{1};        // of the program
     double brightGlow{0};  // the same for what is brighter than white. 0 is off.
@@ -302,6 +304,7 @@ public:
     void setBrightGlow(double amount) override;
     void setAmbientOcclusion(double distance, double amount = 1) override;
     void setExposure(double amount) override;
+    void setHaze(double distance, double height = 0) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
     // if the mesh and its shadow are completely out of view.

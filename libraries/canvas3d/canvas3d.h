@@ -174,6 +174,16 @@ public:
     // lines. It doesn't change 2D shapes, text or the background color.
     virtual void setExposure(double amount) = 0;
 
+    // Makes everything in 3D that is far away fade into the sky, or into the background color if there is no
+    // sky. At this distance, half of what you see is haze, and at twice the distance three quarters. 0
+    // turns it off, as it is at first. It stays until it's set again, and only changes what is drawn after this.
+    //
+    // With a second number, the haze is thinner higher up, so hills stand out of it. At that height,
+    // there is half as much as at a height of 0, at twice the height a quarter, and so on.
+    //
+    // For now this only works with WebGPU, and does nothing with Vulkan.
+    virtual void setHaze(double distance, double height = 0) = 0;
+
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
     // Looks like drawMesh for each of the copies, and is faster if there are many. They have their
@@ -272,6 +282,7 @@ public:
     void setBrightGlow(double amount) override { canvas->setBrightGlow(amount); }
     void setAmbientOcclusion(double distance, double amount = 1) override { canvas->setAmbientOcclusion(distance, amount); }
     void setExposure(double amount) override { canvas->setExposure(amount); }
+    void setHaze(double distance, double height = 0) override { canvas->setHaze(distance, height); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     void drawCopies(const StaticMesh& mesh, std::span<const MeshCopy> copies, std::span<const CopiesArea> areas, const MeshLook& look = {}) override { canvas->drawCopies(mesh, copies, areas, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }
