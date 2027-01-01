@@ -1,5 +1,6 @@
 #include "webgpu_layer.h"
 
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -16,11 +17,46 @@ public:
     explicit Object(THandle handle) : handle{std::move(handle)} {}
 };
 
-class Texture : public Object<GpuTexture, WebGpuTexture> {
+// Something to draw to or to read
+class Viewable : public GpuTexture {
+public:
+    virtual WGPUTextureView view(int size) const = 0; // size: as in GpuBindValue
+};
+
+class Texture : public Object<Viewable, WebGpuTexture> {
+private:
+    mutable std::map<int, WebGpuTextureView> views; // made when something needs them
+
 public:
     const int bytesPerPixel;
     Texture(WebGpuTexture handle, int bytesPerPixel) : Object{std::move(handle)}, bytesPerPixel{bytesPerPixel} {}
+
+    WGPUTextureView view(int size) const override
+    {
+        auto& view = views[size];
+        if (!view) {
+            WGPUTextureViewDescriptor descriptor{};
+            descriptor.dimension = WGPUTextureViewDimension_2D;
+            descriptor.baseMipLevel = size == GpuBindValue::AllSizes ? 0 : static_cast<uint32_t>(size);
+            descriptor.mipLevelCount = size == GpuBindValue::AllSizes ? WGPU_MIP_LEVEL_COUNT_UNDEFINED : 1;
+            descriptor.arrayLayerCount = 1;
+            descriptor.aspect = WGPUTextureAspect_All;
+            view.reset(wgpuTextureCreateView(handle.get(), &descriptor));
+        }
+        return view.get();
+    }
 };
+
+// A view from outside, which this doesn't release
+class Target : public Viewable {
+private:
+    const WGPUTextureView outsideView;
+
+public:
+    explicit Target(WGPUTextureView view) : outsideView{view} {}
+    WGPUTextureView view(int) const override { return outsideView; }
+};
+
 class BindLayout : public Object<GpuBindLayout, WebGpuBindLayout> {
 public:
     const std::vector<GpuBindKind> kinds;
@@ -31,21 +67,6 @@ using Buffer = Object<GpuBuffer, WebGpuBuffer>;
 using Shader = Object<GpuShader, WebGpuShader>;
 using Bindings = Object<GpuBindings, WebGpuBindGroup>;
 using Pipeline = Object<GpuPipeline, WebGpuPipeline>;
-
-// A pass from beginPass
-class OwnPass : public WebGpuPass {
-private:
-    WebGpuTextureView color;
-    WebGpuTextureView depth;
-    WebGpuRenderPass  pass;
-
-public:
-    OwnPass(WebGpuRenderPass started, WebGpuTextureView color, WebGpuTextureView depth)
-        : WebGpuPass{started.get()}, color{std::move(color)}, depth{std::move(depth)}, pass{std::move(started)}
-    {
-    }
-    ~OwnPass() override { wgpuRenderPassEncoderEnd(pass.get()); }
-};
 
 // Keeps floors sharp that are seen from a low angle. More than this hardly looks better.
 constexpr uint16_t MaxAnisotropy = 8;
@@ -97,6 +118,21 @@ WGPUBufferUsage usageOf(GpuBufferKind kind)
     throw std::logic_error("WebGPU: unknown kind of buffer");
 }
 
+WGPUTextureUsage usageOf(const GpuTextureInfo& info)
+{
+    if (info.use == GpuTextureInfo::Use::Draw) {
+        return WGPUTextureUsage_RenderAttachment;
+    }
+    WGPUTextureUsage usage = WGPUTextureUsage_TextureBinding;
+    if (info.format != GpuFormat::Depth32F) { // the program can't write depths
+        usage |= WGPUTextureUsage_CopyDst;
+    }
+    if (info.use == GpuTextureInfo::Use::ReadAndDraw) {
+        usage |= WGPUTextureUsage_RenderAttachment;
+    }
+    return usage;
+}
+
 WGPUShaderStage stageOf(GpuStage stage)
 {
     switch (stage) {
@@ -105,6 +141,22 @@ WGPUShaderStage stageOf(GpuStage stage)
     case GpuStage::Both: return WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
     }
     throw std::logic_error("WebGPU: unknown part of a shader");
+}
+
+// None for GpuBlend::None
+std::optional<WGPUBlendState> blendOf(GpuBlend blend)
+{
+    const auto add = WGPUBlendOperation_Add;
+    const WGPUBlendComponent keepsOld{add, WGPUBlendFactor_Zero, WGPUBlendFactor_One};
+    switch (blend) {
+    case GpuBlend::None: return std::nullopt;
+    case GpuBlend::Over:
+        return WGPUBlendState{{add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha}, {add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha}};
+    case GpuBlend::Light: return WGPUBlendState{{add, WGPUBlendFactor_Dst, WGPUBlendFactor_Src}, keepsOld}; // the sum of two equal products
+    case GpuBlend::Add: return WGPUBlendState{{add, WGPUBlendFactor_One, WGPUBlendFactor_One}, keepsOld};
+    case GpuBlend::AddWhereDark: return WGPUBlendState{{add, WGPUBlendFactor_OneMinusDst, WGPUBlendFactor_One}, keepsOld};
+    }
+    throw std::logic_error("WebGPU: unknown way to blend");
 }
 
 WGPUCompareFunction compareOf(GpuDepthUse::Compare compare)
@@ -128,17 +180,120 @@ WGPUColorWriteMask maskOf(GpuColorTarget::Written written)
     throw std::logic_error("WebGPU: unknown parts of a color");
 }
 
-// size: as in GpuBindValue
-WebGpuTextureView viewOf(const GpuTexture& texture, int size)
+WGPUTextureView viewOf(const GpuTexture& texture, int size)
 {
-    WGPUTextureViewDescriptor descriptor{};
-    descriptor.dimension = WGPUTextureViewDimension_2D;
-    descriptor.baseMipLevel = size == GpuBindValue::AllSizes ? 0 : static_cast<uint32_t>(size);
-    descriptor.mipLevelCount = size == GpuBindValue::AllSizes ? WGPU_MIP_LEVEL_COUNT_UNDEFINED : 1;
-    descriptor.arrayLayerCount = 1;
-    descriptor.aspect = WGPUTextureAspect_All;
-    return WebGpuTextureView{wgpuTextureCreateView(WebGpuLayer::get(texture), &descriptor)};
+    return static_cast<const Viewable&>(texture).view(size);
 }
+
+class Pass : public GpuPass {
+private:
+    WebGpuRenderPass pass;
+
+public:
+    explicit Pass(WebGpuRenderPass pass) : pass{std::move(pass)} {}
+    ~Pass() override { wgpuRenderPassEncoderEnd(pass.get()); }
+
+    void setPipeline(const GpuPipeline& pipeline) override;
+    void setBindings(uint32_t group, const GpuBindings& bindings, std::optional<size_t> offset = std::nullopt) override;
+    void setVertices(uint32_t slot, const GpuBuffer& buffer) override;
+    void setIndices(const GpuBuffer& buffer) override;
+    void setClip(const CanvasRect& pixels) override;
+    void setViewport(const CanvasRect& pixels) override;
+    void draw(const GpuRange& vertices, const GpuRange& instances = {0, 1}) override;
+    void drawIndexed(uint32_t indexCount, const GpuRange& instances) override;
+};
+
+void Pass::setPipeline(const GpuPipeline& pipeline)
+{
+    wgpuRenderPassEncoderSetPipeline(pass.get(), static_cast<const Pipeline&>(pipeline).handle.get());
+}
+
+void Pass::setBindings(uint32_t group, const GpuBindings& bindings, std::optional<size_t> offset)
+{
+    const auto dynamicOffset = static_cast<uint32_t>(offset.value_or(0));
+    wgpuRenderPassEncoderSetBindGroup(pass.get(), group, static_cast<const Bindings&>(bindings).handle.get(), offset ? 1 : 0, &dynamicOffset);
+}
+
+void Pass::setVertices(uint32_t slot, const GpuBuffer& buffer)
+{
+    wgpuRenderPassEncoderSetVertexBuffer(pass.get(), slot, static_cast<const Buffer&>(buffer).handle.get(), 0, WGPU_WHOLE_SIZE);
+}
+
+void Pass::setIndices(const GpuBuffer& buffer)
+{
+    wgpuRenderPassEncoderSetIndexBuffer(pass.get(), static_cast<const Buffer&>(buffer).handle.get(), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+}
+
+void Pass::setClip(const CanvasRect& pixels)
+{
+    wgpuRenderPassEncoderSetScissorRect(pass.get(), pixels.x, pixels.y, pixels.width, pixels.height);
+}
+
+void Pass::setViewport(const CanvasRect& pixels)
+{
+    wgpuRenderPassEncoderSetViewport(pass.get(), static_cast<float>(pixels.x), static_cast<float>(pixels.y),
+                                     static_cast<float>(pixels.width), static_cast<float>(pixels.height), 0, 1);
+}
+
+void Pass::draw(const GpuRange& vertices, const GpuRange& instances)
+{
+    wgpuRenderPassEncoderDraw(pass.get(), vertices.count, instances.count, vertices.first, instances.first);
+}
+
+void Pass::drawIndexed(uint32_t indexCount, const GpuRange& instances)
+{
+    wgpuRenderPassEncoderDrawIndexed(pass.get(), indexCount, instances.count, 0, 0, instances.first);
+}
+
+// Catches the errors of the WebGPU calls from here until finish, which would only be printed otherwise
+class WebGpuErrors
+{
+    WebGpuContext& context;
+    bool           isDone{false};
+
+    std::string pop()
+    {
+        struct Result {
+            bool        isReady{false};
+            std::string message;
+        } result;
+        WGPUPopErrorScopeCallbackInfo onResult{};
+        onResult.mode = WGPUCallbackMode_AllowProcessEvents;
+        onResult.userdata1 = &result;
+        onResult.callback = [](WGPUPopErrorScopeStatus, WGPUErrorType type, WGPUStringView message, void* userdata, void*) {
+            auto& popped = *static_cast<Result*>(userdata);
+            popped.isReady = true;
+            if (type != WGPUErrorType_NoError) {
+                popped.message = toString(message);
+            }
+        };
+        wgpuDevicePopErrorScope(context.getDevice(), onResult);
+        while (!result.isReady) {
+            wgpuInstanceProcessEvents(context.getInstance());
+        }
+        return result.message;
+    }
+
+public:
+    explicit WebGpuErrors(WebGpuContext& context) : context{context}
+    {
+        wgpuDevicePushErrorScope(context.getDevice(), WGPUErrorFilter_Validation);
+    }
+    ~WebGpuErrors() { finish(); }
+    WebGpuErrors(const WebGpuErrors&) = delete;
+    WebGpuErrors& operator=(const WebGpuErrors&) = delete;
+
+    // The message, if there was an error
+    std::optional<std::string> finish()
+    {
+        if (isDone) {
+            return std::nullopt;
+        }
+        isDone = true;
+        std::string message = pop();
+        return message.empty() ? std::nullopt : std::optional{message};
+    }
+};
 
 } // namespace
 
@@ -156,25 +311,19 @@ std::unique_ptr<GpuTexture> WebGpuLayer::createTexture(const GpuTextureInfo& inf
     }
 
     WGPUTextureDescriptor descriptor{};
-    descriptor.usage = WGPUTextureUsage_TextureBinding;
-    if (info.format != GpuFormat::Depth32F) { // depths only come from drawing
-        descriptor.usage |= WGPUTextureUsage_CopyDst;
-    }
-    if (info.canDrawTo) {
-        descriptor.usage |= WGPUTextureUsage_RenderAttachment;
-    }
+    descriptor.usage = usageOf(info);
     descriptor.dimension = WGPUTextureDimension_2D;
     descriptor.size = {static_cast<uint32_t>(info.width), static_cast<uint32_t>(info.height), 1};
     descriptor.format = formatOf(info.format, windowFormat);
     descriptor.mipLevelCount = static_cast<uint32_t>(info.numSizes);
-    descriptor.sampleCount = 1;
+    descriptor.sampleCount = static_cast<uint32_t>(info.numSamples);
     return std::make_unique<Texture>(WebGpuTexture{wgpuDeviceCreateTexture(context.getDevice(), &descriptor)}, bytesPerPixelOf(info.format));
 }
 
 void WebGpuLayer::writeTexture(GpuTexture& texture, int size, const CanvasRect& rect, const void* pixels, int bytesPerRow)
 {
     WGPUTexelCopyTextureInfo destination{};
-    destination.texture = get(texture);
+    destination.texture = static_cast<const Texture&>(texture).handle.get();
     destination.mipLevel = static_cast<uint32_t>(size);
     destination.origin = {static_cast<uint32_t>(rect.x), static_cast<uint32_t>(rect.y), 0};
     destination.aspect = WGPUTextureAspect_All;
@@ -229,7 +378,7 @@ std::unique_ptr<GpuBuffer> WebGpuLayer::createBuffer(GpuBufferKind kind, size_t 
 
 void WebGpuLayer::writeBuffer(GpuBuffer& buffer, const void* data, size_t numBytes)
 {
-    wgpuQueueWriteBuffer(context.getQueue(), get(buffer), 0, data, numBytes);
+    wgpuQueueWriteBuffer(context.getQueue(), static_cast<const Buffer&>(buffer).handle.get(), 0, data, numBytes);
 }
 
 std::unique_ptr<GpuShader> WebGpuLayer::createShader(const char* code)
@@ -279,24 +428,22 @@ std::unique_ptr<GpuBindings> WebGpuLayer::createBindings(const GpuBindLayout& la
 {
     const auto& kinds = static_cast<const BindLayout&>(layout).kinds;
     std::vector<WGPUBindGroupEntry> entries(values.size());
-    std::vector<WebGpuTextureView> views; // the group keeps them
     for (size_t i = 0; i < values.size(); i++) {
         auto& entry = entries[i];
         entry.binding = static_cast<uint32_t>(i);
         if (values[i].texture) {
-            views.push_back(viewOf(*values[i].texture, values[i].size));
-            entry.textureView = views.back().get();
+            entry.textureView = viewOf(*values[i].texture, values[i].size);
         }
         else if (values[i].sampler) {
             entry.sampler = static_cast<const Sampler&>(*values[i].sampler).handle.get();
         }
         else {
-            entry.buffer = get(*values[i].buffer);
+            entry.buffer = static_cast<const Buffer&>(*values[i].buffer).handle.get();
             entry.size = kinds[i].kind == GpuBindKind::Kind::UniformsWithOffset ? kinds[i].minBytes : WGPU_WHOLE_SIZE;
         }
     }
     WGPUBindGroupDescriptor descriptor{};
-    descriptor.layout = get(layout);
+    descriptor.layout = static_cast<const BindLayout&>(layout).handle.get();
     descriptor.entryCount = entries.size();
     descriptor.entries = entries.data();
     return std::make_unique<Bindings>(WebGpuBindGroup{wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor)});
@@ -306,7 +453,7 @@ std::unique_ptr<GpuPipeline> WebGpuLayer::createPipeline(const GpuPipelineInfo& 
 {
     std::vector<WGPUBindGroupLayout> layouts;
     for (const GpuBindLayout* layout : info.layouts) {
-        layouts.push_back(get(*layout));
+        layouts.push_back(static_cast<const BindLayout&>(*layout).handle.get());
     }
     WGPUPipelineLayoutDescriptor layoutDesc{};
     layoutDesc.bindGroupLayoutCount = layouts.size();
@@ -330,13 +477,14 @@ std::unique_ptr<GpuPipeline> WebGpuLayer::createPipeline(const GpuPipelineInfo& 
         buffers[i].attributes = attributes[i].data();
     }
 
-    WGPUBlendState over{};
-    over.color = {WGPUBlendOperation_Add, WGPUBlendFactor_SrcAlpha, WGPUBlendFactor_OneMinusSrcAlpha};
-    over.alpha = {WGPUBlendOperation_Add, WGPUBlendFactor_One, WGPUBlendFactor_OneMinusSrcAlpha};
+    std::vector<std::optional<WGPUBlendState>> blends;
+    for (auto& color : info.colors) {
+        blends.push_back(blendOf(color.blend));
+    }
     std::vector<WGPUColorTargetState> colors(info.colors.size());
     for (size_t i = 0; i < colors.size(); i++) {
         colors[i].format = formatOf(info.colors[i].format, windowFormat);
-        colors[i].blend = info.colors[i].blend == GpuBlend::Over ? &over : nullptr;
+        colors[i].blend = blends[i] ? &*blends[i] : nullptr;
         colors[i].writeMask = maskOf(info.colors[i].written);
     }
 
@@ -380,94 +528,45 @@ std::unique_ptr<GpuPipeline> WebGpuLayer::createPipeline(const GpuPipelineInfo& 
     return std::make_unique<Pipeline>(std::move(pipeline));
 }
 
+std::optional<std::string> WebGpuLayer::findMistake(const std::function<void()>& make)
+{
+    WebGpuErrors errors(context);
+    make();
+    return errors.finish();
+}
+
+std::unique_ptr<GpuTexture> WebGpuLayer::createTarget(WGPUTextureView view)
+{
+    return std::make_unique<Target>(view);
+}
+
 std::unique_ptr<GpuPass> WebGpuLayer::beginPass(const GpuPassInfo& info)
 {
-    WGPURenderPassDescriptor descriptor{};
-    WebGpuTextureView colorView;
-    WGPURenderPassColorAttachment color{};
-    if (info.color) {
-        colorView = viewOf(*info.color->texture, info.color->size);
-        color.view = colorView.get();
+    std::vector<WGPURenderPassColorAttachment> colors(info.colors.size());
+    for (size_t i = 0; i < colors.size(); i++) {
+        auto& from = info.colors[i];
+        auto& color = colors[i];
+        color.view = viewOf(*from.texture, from.size);
+        color.resolveTarget = from.mixed ? viewOf(*from.mixed, 0) : nullptr;
         color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
-        color.loadOp = WGPULoadOp_Clear;
-        color.storeOp = WGPUStoreOp_Store;
-        descriptor.colorAttachmentCount = 1;
-        descriptor.colorAttachments = &color;
+        color.loadOp = from.keepsOld ? WGPULoadOp_Load : WGPULoadOp_Clear;
+        color.storeOp = from.isNeededLater ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
+        color.clearValue = {from.startsWith.rD(), from.startsWith.gD(), from.startsWith.bD(), from.startsWith.aD()};
     }
-    WebGpuTextureView depthView;
+    WGPURenderPassDescriptor descriptor{};
+    descriptor.colorAttachmentCount = colors.size();
+    descriptor.colorAttachments = colors.data();
+
     WGPURenderPassDepthStencilAttachment depth{};
     if (info.depth) {
-        depthView = viewOf(*info.depth->texture, 0);
-        depth.view = depthView.get();
-        depth.depthLoadOp = WGPULoadOp_Clear;
-        depth.depthStoreOp = WGPUStoreOp_Store;
+        depth.view = viewOf(*info.depth->texture, 0);
+        depth.depthLoadOp = info.depth->keepsOld ? WGPULoadOp_Load : WGPULoadOp_Clear;
+        depth.depthStoreOp = info.depth->isNeededLater ? WGPUStoreOp_Store : WGPUStoreOp_Discard;
         depth.depthClearValue = info.depth->startsWith;
         descriptor.depthStencilAttachment = &depth;
     }
     WebGpuRenderPass pass{wgpuCommandEncoderBeginRenderPass(encoder, &descriptor)};
-    return std::make_unique<OwnPass>(std::move(pass), std::move(colorView), std::move(depthView));
-}
-
-WGPUTexture WebGpuLayer::get(const GpuTexture& texture)
-{
-    return static_cast<const Texture&>(texture).handle.get();
-}
-
-WGPUBuffer WebGpuLayer::get(const GpuBuffer& buffer)
-{
-    return static_cast<const Buffer&>(buffer).handle.get();
-}
-
-WGPUBindGroupLayout WebGpuLayer::get(const GpuBindLayout& layout)
-{
-    return static_cast<const BindLayout&>(layout).handle.get();
-}
-
-WGPUBindGroup WebGpuLayer::get(const GpuBindings& bindings)
-{
-    return static_cast<const Bindings&>(bindings).handle.get();
-}
-
-void WebGpuPass::setPipeline(const GpuPipeline& pipeline)
-{
-    wgpuRenderPassEncoderSetPipeline(pass, static_cast<const Pipeline&>(pipeline).handle.get());
-}
-
-void WebGpuPass::setBindings(uint32_t group, const GpuBindings& bindings, std::optional<size_t> offset)
-{
-    const auto dynamicOffset = static_cast<uint32_t>(offset.value_or(0));
-    wgpuRenderPassEncoderSetBindGroup(pass, group, WebGpuLayer::get(bindings), offset ? 1 : 0, &dynamicOffset);
-}
-
-void WebGpuPass::setVertices(uint32_t slot, const GpuBuffer& buffer)
-{
-    wgpuRenderPassEncoderSetVertexBuffer(pass, slot, WebGpuLayer::get(buffer), 0, WGPU_WHOLE_SIZE);
-}
-
-void WebGpuPass::setIndices(const GpuBuffer& buffer)
-{
-    wgpuRenderPassEncoderSetIndexBuffer(pass, WebGpuLayer::get(buffer), WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
-}
-
-void WebGpuPass::setClip(const CanvasRect& pixels)
-{
-    wgpuRenderPassEncoderSetScissorRect(pass, pixels.x, pixels.y, pixels.width, pixels.height);
-}
-
-void WebGpuPass::setViewport(const CanvasRect& pixels)
-{
-    wgpuRenderPassEncoderSetViewport(pass, static_cast<float>(pixels.x), static_cast<float>(pixels.y),
-                                     static_cast<float>(pixels.width), static_cast<float>(pixels.height), 0, 1);
-}
-
-void WebGpuPass::draw(const GpuRange& vertices, const GpuRange& instances)
-{
-    wgpuRenderPassEncoderDraw(pass, vertices.count, instances.count, vertices.first, instances.first);
-}
-
-void WebGpuPass::drawIndexed(uint32_t indexCount, const GpuRange& instances)
-{
-    wgpuRenderPassEncoderDrawIndexed(pass, indexCount, instances.count, 0, 0, instances.first);
+    return std::make_unique<Pass>(std::move(pass));
 }
 
 } // namespace mssm

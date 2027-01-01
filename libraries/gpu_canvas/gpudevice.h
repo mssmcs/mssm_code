@@ -3,9 +3,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "canvasbackend.h"
@@ -15,8 +17,7 @@
 // because that fits Vulkan, Direct3D 12 and Metal too. Everything special about an API stays in the class
 // that implements GpuDevice for it.
 //
-// It only has what has moved to this library so far: everything but effects, halos, and the pass that
-// draws to the window.
+// This only has what that code needs. It grows with it.
 
 namespace mssm {
 
@@ -48,11 +49,18 @@ enum class GpuFormat {
 
 // A new texture is 0 everywhere
 struct GpuTextureInfo {
+    enum class Use {
+        Read,        // shaders read it, and the program writes its pixels
+        ReadAndDraw, // passes can draw to it too. That's the only way for depths.
+        Draw,        // only passes use it
+    };
+
     int       width;
     int       height;
     GpuFormat format;
     int       numSizes{1};      // its own, and those of its smaller copies
-    bool      canDrawTo{false}; // besides writing its pixels. Depths can only be drawn.
+    Use       use{Use::Read};
+    int       numSamples{1};    // for each pixel. More than 1 is only for Use::Draw.
 };
 
 enum class GpuSamplerKind {
@@ -109,6 +117,11 @@ struct GpuVertexBuffer {
 enum class GpuBlend {
     None, // the new color replaces the old one
     Over, // using its alpha, which is not premultiplied
+
+    // These leave the alpha as it is
+    Light,         // the old color is multiplied by twice the new one
+    Add,
+    AddWhereDark,  // adds less where the old color is bright, so the sum is never more than 1
 };
 
 struct GpuColorTarget {
@@ -141,18 +154,24 @@ struct GpuPipelineInfo {
     bool                              alphaIsCoverage{false};    // the alpha says how many of a pixel's samples are drawn
 };
 
-// A pass that draws to textures other than the window. Each can have one of these, or both.
+// What a pass draws to. All of them must be as large, and have as many samples.
 struct GpuPassInfo {
     struct Color {
         const GpuTexture* texture;
-        int               size{0};         // as in GpuBindValue
+        int               size{0};             // as in GpuBindValue
+        const GpuTexture* mixed{nullptr};      // if the texture has several samples: gets the average of each pixel's
+        bool              keepsOld{false};     // otherwise it has one color everywhere at first
+        mssm::Color         startsWith{0, 0, 0, 0};
+        bool              isNeededLater{true}; // after the pass. That is only about the texture itself.
     };
     struct Depth {
         const GpuTexture* texture;
-        float             startsWith; // the depth that is everywhere at first
+        bool              keepsOld{false}; // otherwise it has one depth everywhere at first
+        float             startsWith{1};
+        bool              isNeededLater{true};
     };
 
-    std::optional<Color> color{}; // starts with 0 everywhere
+    std::vector<Color>   colors{};
     std::optional<Depth> depth{};
 };
 
@@ -205,7 +224,7 @@ public:
     // From its start. This is for the next frame, and doesn't change the ones before it.
     virtual void writeBuffer(GpuBuffer& buffer, const void* data, size_t numBytes) = 0;
 
-    // The code is one of those in gpushaders.h
+    // The code is one of those in gpushaders.h, or a program's own. See findMistake.
     virtual std::unique_ptr<GpuShader> createShader(const char* code) = 0;
 
     // The first one is binding 0 in the shader, and so on
@@ -213,6 +232,10 @@ public:
     virtual std::unique_ptr<GpuBindings> createBindings(const GpuBindLayout& layout, std::span<const GpuBindValue> values) = 0;
 
     virtual std::unique_ptr<GpuPipeline> createPipeline(const GpuPipelineInfo& info) = 0;
+
+    // Calls a function that makes a shader or a pipeline from a program's own code. If there is a mistake in
+    // it, this returns what the graphics API says about it. Don't use what the function made then.
+    virtual std::optional<std::string> findMistake(const std::function<void()>& make) = 0;
 
     // Only one pass can be there at a time
     virtual std::unique_ptr<GpuPass> beginPass(const GpuPassInfo& info) = 0;

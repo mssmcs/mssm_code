@@ -58,9 +58,6 @@ public:
     void isGone(TextureId texture);
 };
 
-// Fills a texture, or one of its sizes, with what a shader makes from the bindings
-void fillTexture(GpuDevice& gpu, const GpuPassInfo::Color& to, const GpuPipeline& pipeline, const GpuBindings& from);
-
 } // namespace mssm
 
 #endif // GPUTEXTURES3D_H

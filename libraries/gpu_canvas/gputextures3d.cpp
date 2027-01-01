@@ -4,6 +4,7 @@
 #include <array>
 #include <tuple>
 
+#include "gpufill.h"
 #include "gpushaders.h"
 
 namespace mssm {
@@ -109,7 +110,7 @@ void GpuTextures3d::makeBlurredSkies(TextureId id)
     sky.hasOldBlur = false;
     if (!sky.blurred) {
         sky.blurred = gpu.createTexture({.width = BlurredSkyWidth, .height = NumBlurredSkies * BlurredSkyHeight,
-                                         .format = GpuFormat::RGBA16F, .canDrawTo = true}); // a sky can be brighter than white
+                                         .format = GpuFormat::RGBA16F, .use = GpuTextureInfo::Use::ReadAndDraw}); // a sky can be brighter than white
         const GpuBindValue values[] = {{.texture = textures.at(id).texture.get()}, {.texture = sky.blurred.get()}};
         sky.skyBindings = gpu.createBindings(*skyLayout, values);
     }
@@ -128,14 +129,6 @@ void GpuTextures3d::isGone(TextureId texture)
 {
     std::erase_if(mapsBindings, [texture](auto& maps) { return maps.first.has(texture); });
     used.erase(texture);
-}
-
-void fillTexture(GpuDevice& gpu, const GpuPassInfo::Color& to, const GpuPipeline& pipeline, const GpuBindings& from)
-{
-    auto pass = gpu.beginPass({.color = to});
-    pass->setPipeline(pipeline);
-    pass->setBindings(0, from);
-    pass->draw({0, 3}); // one triangle that is larger than the texture
 }
 
 } // namespace mssm

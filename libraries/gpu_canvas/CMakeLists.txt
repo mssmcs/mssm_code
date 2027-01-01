@@ -2,8 +2,7 @@ set(NAME "gpu_canvas")
 # DEPENDS_ON: canvas_renderer
 
 # What the graphics back ends share besides canvas_renderer: how a frame is drawn. It uses a graphics API
-# through GpuDevice, which each back end implements. For now that is only WebGPU, and its
-# effects, its halos and the pass that draws to the window aren't here yet.
+# through GpuDevice, which each back end implements. For now that is only WebGPU.
 #
 # All shaders are here. They are in files of their own, and the build puts their text into the library.
 
@@ -58,6 +57,14 @@ add_library(${NAME} STATIC
     gpucanvas2d.cpp
     gpucanvas3d.h
     gpucanvas3d.cpp
+    gpucanvasbackend.h
+    gpucanvasbackend.cpp
+    gpueffects.h
+    gpueffects.cpp
+    gpufill.h
+    gpufill.cpp
+    gpuhalos.h
+    gpuhalos.cpp
     gpumeshes.h
     gpumeshes.cpp
     gpuocclusion.h
