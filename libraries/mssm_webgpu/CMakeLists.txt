@@ -1,5 +1,5 @@
 set(NAME "mssm_webgpu")
-# DEPENDS_ON: wgpu_native window canvas_renderer
+# DEPENDS_ON: wgpu_native window canvas_renderer gpu_canvas
 
 add_library(${NAME} STATIC
     webgpu_handle.h
@@ -30,6 +30,8 @@ target_link_libraries(${NAME} PUBLIC
     mssm_wgpu_native
     mssm_window
     canvas_renderer
+PRIVATE
+    gpu_canvas
 )
 
 if(APPLE)

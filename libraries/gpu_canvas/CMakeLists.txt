@@ -1,0 +1,53 @@
+set(NAME "gpu_canvas")
+
+# What the graphics back ends share besides canvas_renderer. For now, that is the shaders, and only
+# WebGPU uses them. They are in files of their own, and the build puts their text into the library.
+
+set(_gpu_canvas_shaders
+    canvas2d
+    effect
+    copy
+    halo
+    occlusion
+)
+# These make one shader together
+set(_gpu_canvas_scene
+    settings
+    vertices
+    shadows
+    materials
+    sky
+    haze
+    ground
+    cutouts
+    pixels
+)
+list(TRANSFORM _gpu_canvas_scene PREPEND "scene/")
+
+set(_gpu_canvas_files ${_gpu_canvas_shaders} ${_gpu_canvas_scene})
+list(TRANSFORM _gpu_canvas_files PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/shaders/")
+list(TRANSFORM _gpu_canvas_files APPEND ".wgsl")
+
+set(_gpu_canvas_code "${CMAKE_CURRENT_BINARY_DIR}/gpushaders.cpp")
+add_custom_command(
+    OUTPUT "${_gpu_canvas_code}"
+    DEPENDS ${_gpu_canvas_files} "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
+    COMMAND "${CMAKE_COMMAND}"
+        "-DFOLDER=${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "-DSHADERS=${_gpu_canvas_shaders}"
+        "-DSCENE=${_gpu_canvas_scene}"
+        "-DOUTPUT=${_gpu_canvas_code}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/EmbedShaders.cmake"
+    COMMENT "Put the shaders into gpu_canvas"
+    VERBATIM
+)
+
+add_library(${NAME} STATIC
+    gpushaders.h
+    "${_gpu_canvas_code}"
+    ${_gpu_canvas_files}
+)
+source_group("shaders" FILES ${_gpu_canvas_files})
+
+target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
