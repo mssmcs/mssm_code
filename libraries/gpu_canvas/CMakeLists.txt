@@ -1,7 +1,11 @@
 set(NAME "gpu_canvas")
+# DEPENDS_ON: canvas_renderer
 
-# What the graphics back ends share besides canvas_renderer. For now, that is the shaders, and only
-# WebGPU uses them. They are in files of their own, and the build puts their text into the library.
+# What the graphics back ends share besides canvas_renderer: how a frame is drawn. It uses a graphics API
+# through GpuDevice, which each back end implements. For now that is only WebGPU, and only its 2D drawing
+# is here.
+#
+# All shaders are here. They are in files of their own, and the build puts their text into the library.
 
 set(_gpu_canvas_shaders
     canvas2d
@@ -44,6 +48,11 @@ add_custom_command(
 
 add_library(${NAME} STATIC
     gpushaders.h
+    gpudevice.h
+    gputextures.h
+    gputextures.cpp
+    gpucanvas2d.h
+    gpucanvas2d.cpp
     "${_gpu_canvas_code}"
     ${_gpu_canvas_files}
 )
@@ -51,3 +60,7 @@ source_group("shaders" FILES ${_gpu_canvas_files})
 
 target_include_directories(${NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 set_target_properties(${NAME} PROPERTIES LINKER_LANGUAGE CXX)
+
+target_link_libraries(${NAME} PUBLIC
+    canvas_renderer
+)

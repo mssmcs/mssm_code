@@ -181,7 +181,7 @@ public:
 } // namespace
 
 WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureFormat targetFormat)
-    : context{context}, targetFormat{targetFormat}
+    : context{context}, targetFormat{targetFormat}, gpu{context, targetFormat}, textures{gpu}, canvas2d{gpu, textures}
 {
     WGPUDevice device = context.getDevice();
 
@@ -194,31 +194,13 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Nearest;
     samplerDesc.maxAnisotropy = 1;
     smoothSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
-    samplerDesc.magFilter = WGPUFilterMode_Nearest;
-    samplerDesc.minFilter = WGPUFilterMode_Nearest;
-    sharpSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
 
-    samplerDesc.magFilter = WGPUFilterMode_Linear;
-    samplerDesc.minFilter = WGPUFilterMode_Linear;
     samplerDesc.addressModeU = WGPUAddressMode_Repeat;
     samplerDesc.addressModeV = WGPUAddressMode_Repeat;
     samplerDesc.mipmapFilter = WGPUMipmapFilterMode_Linear;
     samplerDesc.lodMaxClamp = 32; // the others only use the texture's own size
     samplerDesc.maxAnisotropy = MaxAnisotropy;
     repeatingSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
-
-    WGPUBindGroupLayoutEntry frameEntries[2]{};
-    frameEntries[0].binding = 0;
-    frameEntries[0].visibility = WGPUShaderStage_Vertex;
-    frameEntries[0].buffer.type = WGPUBufferBindingType_Uniform;
-    frameEntries[1].binding = 1;
-    frameEntries[1].visibility = WGPUShaderStage_Vertex;
-    frameEntries[1].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
-    frameEntries[1].buffer.minBindingSize = sizeof(CanvasEllipse);
-    WGPUBindGroupLayoutDescriptor layoutDesc{};
-    layoutDesc.entryCount = 2;
-    layoutDesc.entries = frameEntries;
-    frameLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
     WGPUBindGroupLayoutEntry textureEntries[2]{};
     textureEntries[0].binding = 0;
@@ -228,37 +210,12 @@ WebGpuCanvasBackend::WebGpuCanvasBackend(WebGpuContext& context, WGPUTextureForm
     textureEntries[1].binding = 1;
     textureEntries[1].visibility = WGPUShaderStage_Fragment;
     textureEntries[1].sampler.type = WGPUSamplerBindingType_Filtering;
+    WGPUBindGroupLayoutDescriptor layoutDesc{};
     layoutDesc.entryCount = 2;
     layoutDesc.entries = textureEntries;
     textureLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
-    WGPUBindGroupLayoutEntry entries2d[2 * MaxCanvasTextures]{};
-    for (uint32_t i = 0; i < MaxCanvasTextures; i++) {
-        entries2d[i] = textureEntries[0];
-        entries2d[i].binding = i;
-        entries2d[MaxCanvasTextures + i] = textureEntries[1];
-        entries2d[MaxCanvasTextures + i].binding = MaxCanvasTextures + i;
-    }
-    layoutDesc.entryCount = 2 * MaxCanvasTextures;
-    layoutDesc.entries = entries2d;
-    texturesLayout2d.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
-
-    const WGPUBindGroupLayout layouts[] = {frameLayout.get(), texturesLayout2d.get()};
-    WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
-    pipelineLayoutDesc.bindGroupLayoutCount = 2;
-    pipelineLayoutDesc.bindGroupLayouts = layouts;
-    layout2d.reset(wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc));
-
-    shader2d = createShader(shaders::canvas2d);
-    pipeline2d = createPipeline2d(TargetKind::OnlyColor);
-
-    WGPUBufferDescriptor sizeDesc{};
-    sizeDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-    sizeDesc.size = 2 * sizeof(float);
-    canvasSize.reset(wgpuDeviceCreateBuffer(device, &sizeDesc));
-
-    white = createTexture(1, 1, TextureFormat::RGBA, TextureFilter::Sharp);
-    updateTexture(white, {0, 0, 1, 1}, &WHITE, sizeof(Color));
+    addTexture3d(textures.getWhite());
 }
 
 WebGpuShader WebGpuCanvasBackend::createShader(const char* code)
@@ -336,34 +293,6 @@ WebGpuPipeline WebGpuCanvasBackend::createPipeline(std::span<const WGPUVertexBuf
     return pipeline;
 }
 
-WebGpuPipeline WebGpuCanvasBackend::createPipeline2d(TargetKind kind)
-{
-    static_assert(sizeof(Color) == 4, "the shader reads a color as 4 bytes");
-
-    WGPUVertexAttribute attributes[4]{};
-    attributes[0].format = WGPUVertexFormat_Float32x2;
-    attributes[0].offset = offsetof(CanvasVertex, x);
-    attributes[0].shaderLocation = 0;
-    attributes[1].format = WGPUVertexFormat_Float32x2;
-    attributes[1].offset = offsetof(CanvasVertex, u);
-    attributes[1].shaderLocation = 1;
-    attributes[2].format = WGPUVertexFormat_Unorm8x4;
-    attributes[2].offset = offsetof(CanvasVertex, color);
-    attributes[2].shaderLocation = 2;
-    attributes[3].format = WGPUVertexFormat_Uint32;
-    attributes[3].offset = offsetof(CanvasVertex, kind);
-    attributes[3].shaderLocation = 3;
-
-    WGPUVertexBufferLayout vertices{};
-    vertices.stepMode = WGPUVertexStepMode_Vertex;
-    vertices.arrayStride = sizeof(CanvasVertex);
-    vertices.attributeCount = 4;
-    vertices.attributes = attributes;
-
-    return createPipeline({&vertices, 1}, shader2d.get(), layout2d.get(), "vertexMain", "fragmentMain",
-                          WGPUPrimitiveTopology_TriangleList, kind, false);
-}
-
 void WebGpuCanvasBackend::prepare3d()
 {
     if (pipelines3d.triangles) {
@@ -429,7 +358,7 @@ void WebGpuCanvasBackend::prepare3d()
 
     layoutDesc.entryCount = 2;
     skyLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
-    WebGpuTextureView whiteView{wgpuTextureCreateView(textures.at(white).texture.get(), nullptr)};
+    WebGpuTextureView whiteView = viewOf(NoTexture);
     noSky = createSkyBindGroup(whiteView.get(), whiteView.get()); // the shader doesn't read it
     occlusionPictures.opennessView = std::move(whiteView);        // nor this, until there is some
 
@@ -535,7 +464,6 @@ void WebGpuCanvasBackend::createPipelines3d(TargetKind kind)
     const auto& skinnedBuffers = layouts.skinned;
     const char* triangleFunction = kind == TargetKind::WithBright ? "brightTriangleMain" : "triangleMain";
     auto& pipelines = kind == TargetKind::WithBright ? brightPipelines3d : pipelines3d;
-    pipelines.shapes2d = createPipeline2d(kind);
     pipelines.lines = createPipeline(buffers, shader3d.get(), layout3d.get(), "lineVertexMain", "lineMain", WGPUPrimitiveTopology_LineList, kind, true);
     pipelines.triangles = createPipeline(buffers, shader3d.get(), layout3d.get(), "vertexMain", triangleFunction, WGPUPrimitiveTopology_TriangleList, kind, true);
     pipelines.skinned = createPipeline(skinnedBuffers, shader3d.get(), layout3d.get(), "skinnedVertexMain", triangleFunction, WGPUPrimitiveTopology_TriangleList, kind, true);
@@ -607,7 +535,7 @@ void WebGpuCanvasBackend::setSmoothEdges(bool smooth)
     depth.reset();
     halos = {};
     addHalosPipeline.reset();
-    pipeline2d = createPipeline2d(TargetKind::OnlyColor);
+    canvas2d.setNumSamples(static_cast<int>(numSamples));
     for (auto& [id, effect] : effects) {
         for (auto& pipeline : effect.pipelines) {
             pipeline.reset();
@@ -716,7 +644,7 @@ WebGpuPipeline WebGpuCanvasBackend::createCopyPipeline(WGPUShaderModule shader, 
 
 void WebGpuCanvasBackend::setNextIds(const NextIds& ids)
 {
-    nextTextureId = ids.texture;
+    textures.setNextId(ids.texture);
     nextMeshId = ids.mesh;
     nextEffectId = ids.effect;
 }
@@ -742,108 +670,46 @@ WebGpuBindGroup WebGpuCanvasBackend::createTextureBindGroup(WGPUTextureView view
     return WebGpuBindGroup{wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor)};
 }
 
+WebGpuTextureView WebGpuCanvasBackend::viewOf(TextureId texture) const
+{
+    return WebGpuTextureView{wgpuTextureCreateView(WebGpuLayer::get(*textures.at(texture == NoTexture ? textures.getWhite() : texture).texture), nullptr)};
+}
+
+void WebGpuCanvasBackend::addTexture3d(TextureId id)
+{
+    Texture3d texture;
+    if (textures.at(id).format != TextureFormat::Alpha) {
+        texture.repeatingBindGroup = createTextureBindGroup(viewOf(id).get(), repeatingSampler.get());
+    }
+    textures3d.emplace(id, std::move(texture));
+}
+
 TextureId WebGpuCanvasBackend::createTexture(int width, int height, TextureFormat format, TextureFilter filter)
 {
-    WGPULimits limits{};
-    wgpuDeviceGetLimits(context.getDevice(), &limits);
-    int maxSize = static_cast<int>(limits.maxTextureDimension2D);
-    if (width > maxSize || height > maxSize) {
-        throw std::runtime_error("WebGPU: an image can be at most " + std::to_string(maxSize) + " pixels wide and high");
-    }
-
-    WGPUTextureDescriptor descriptor{};
-    descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-    descriptor.dimension = WGPUTextureDimension_2D;
-    descriptor.size = {static_cast<uint32_t>(width), static_cast<uint32_t>(height), 1};
-    switch (format) {
-    case TextureFormat::Alpha: descriptor.format = WGPUTextureFormat_R8Unorm; break;
-    case TextureFormat::RGBA: descriptor.format = WGPUTextureFormat_RGBA8Unorm; break;
-    case TextureFormat::Bright: descriptor.format = WGPUTextureFormat_RGB9E5Ufloat; break;
-    }
-    descriptor.mipLevelCount = 1;
-    descriptor.sampleCount = 1;
-    if (format == TextureFormat::RGBA) {
-        descriptor.usage |= WGPUTextureUsage_RenderAttachment; // for the smaller copies
-    }
-    if (format != TextureFormat::Alpha) {
-        descriptor.mipLevelCount = numTextureSizes(descriptor.size.width, descriptor.size.height);
-    }
-
-    Texture texture;
-    texture.format = format;
-    texture.numSizes = descriptor.mipLevelCount;
-    texture.texture.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
-    WebGpuTextureView textureView{wgpuTextureCreateView(texture.texture.get(), nullptr)};
-
-    texture.isSharp = filter == TextureFilter::Sharp;
-    if (format != TextureFormat::Alpha) {
-        texture.repeatingBindGroup = createTextureBindGroup(textureView.get(), repeatingSampler.get());
-    }
-
-    textures.emplace(nextTextureId, std::move(texture));
-    return nextTextureId++;
+    const TextureId id = textures.create(width, height, format, filter);
+    addTexture3d(id);
+    return id;
 }
 
 void WebGpuCanvasBackend::updateTexture(TextureId id, const CanvasRect& rect, const void* pixels, int bytesPerRow)
 {
-    textures.at(id).hasOldCopies = textures.at(id).format == TextureFormat::RGBA;
+    textures3d.at(id).hasOldCopies = textures.at(id).format == TextureFormat::RGBA;
     updateSmallerCopy(id, 0, rect, pixels, bytesPerRow);
 }
 
 void WebGpuCanvasBackend::updateSmallerCopy(TextureId id, int copy, const CanvasRect& rect, const void* pixels, int bytesPerRow)
 {
-    auto& texture = textures.at(id);
-    texture.hasOldBlur = true;
-    int bytesPerPixel = texture.format == TextureFormat::Alpha ? 1 : 4;
-
-    WGPUTexelCopyTextureInfo destination{};
-    destination.texture = texture.texture.get();
-    destination.mipLevel = static_cast<uint32_t>(copy);
-    destination.origin = {static_cast<uint32_t>(rect.x), static_cast<uint32_t>(rect.y), 0};
-    destination.aspect = WGPUTextureAspect_All;
-
-    WGPUTexelCopyBufferLayout layout{};
-    layout.bytesPerRow = bytesPerRow;
-    layout.rowsPerImage = rect.height;
-
-    // The last row ends where its pixels do, not at bytesPerRow
-    size_t numBytes = static_cast<size_t>(bytesPerRow) * (rect.height - 1) + rect.width * bytesPerPixel;
-    WGPUExtent3D size{static_cast<uint32_t>(rect.width), static_cast<uint32_t>(rect.height), 1};
-    wgpuQueueWriteTexture(context.getQueue(), &destination, pixels, numBytes, &layout, &size);
+    textures3d.at(id).hasOldBlur = true;
+    textures.update(id, copy, rect, pixels, bytesPerRow);
 }
 
 void WebGpuCanvasBackend::destroyTexture(TextureId texture)
 {
     std::erase_if(mapsBindGroups, [texture](auto& group) { return group.first.has(texture); });
-    auto hasTexture = [texture](auto& group) { return std::ranges::find(group.first, texture) != group.first.end(); };
-    std::erase_if(bindGroups2d, hasTexture);
-    std::erase_if(effectBindGroups, hasTexture);
-    textures.erase(texture);
-}
-
-WGPUBindGroup WebGpuCanvasBackend::bindGroupOf(const CanvasTextures& ids)
-{
-    auto& group = bindGroups2d[ids];
-    group.isInUse = true;
-    if (!group.bindGroup) {
-        WebGpuTextureView views[MaxCanvasTextures];
-        WGPUBindGroupEntry entries[2 * MaxCanvasTextures]{};
-        for (uint32_t i = 0; i < MaxCanvasTextures; i++) {
-            auto found = textures.find(ids[i]);
-            auto& texture = found == textures.end() ? textures.at(white) : found->second; // the shader doesn't read the white ones
-            views[i].reset(wgpuTextureCreateView(texture.texture.get(), nullptr));
-            entries[i].binding = i;
-            entries[i].textureView = views[i].get();
-            entries[MaxCanvasTextures + i].binding = MaxCanvasTextures + i;
-            entries[MaxCanvasTextures + i].sampler = texture.isSharp ? sharpSampler.get() : smoothSampler.get();
-        }
-        WGPUBindGroupDescriptor descriptor{};
-        descriptor.layout = texturesLayout2d.get();
-        descriptor.entryCount = 2 * MaxCanvasTextures;
-        descriptor.entries = entries;
-        group.bindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
-    }
-    return group.bindGroup.get();
+    std::erase_if(effectBindGroups, [texture](auto& group) { return std::ranges::find(group.first, texture) != group.first.end(); });
+    canvas2d.textureIsGone(texture);
+    textures3d.erase(texture);
+    textures.destroy(texture);
 }
 
 WGPUBindGroup WebGpuCanvasBackend::bindGroupOf(const CanvasMaps& maps)
@@ -854,8 +720,7 @@ WGPUBindGroup WebGpuCanvasBackend::bindGroupOf(const CanvasMaps& maps)
         std::array<WebGpuTextureView, ids.size()> views;
         std::array<WGPUBindGroupEntry, ids.size()> entries{};
         for (uint32_t i = 0; i < ids.size(); i++) {
-            auto& texture = textures.at(ids[i] == NoTexture ? white : ids[i]); // the shader doesn't read the white ones
-            views[i].reset(wgpuTextureCreateView(texture.texture.get(), nullptr));
+            views[i] = viewOf(ids[i]); // the shader doesn't read the white ones
             entries[i].binding = i;
             entries[i].textureView = views[i].get();
         }
@@ -916,7 +781,7 @@ void WebGpuCanvasBackend::prepareEffects()
     layoutDesc.entries = &numbersEntry;
     effectNumbersLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
-    const WGPUBindGroupLayout layouts[] = {effectImagesLayout.get(), effectNumbersLayout.get(), frameLayout.get()};
+    const WGPUBindGroupLayout layouts[] = {effectImagesLayout.get(), effectNumbersLayout.get(), WebGpuLayer::get(canvas2d.getFrameLayout())};
     WGPUPipelineLayoutDescriptor pipelineLayoutDesc{};
     pipelineLayoutDesc.bindGroupLayoutCount = 3;
     pipelineLayoutDesc.bindGroupLayouts = layouts;
@@ -998,8 +863,7 @@ WGPUBindGroup WebGpuCanvasBackend::effectBindGroupOf(const CanvasTextures& ids)
         WGPUBindGroupEntry entries[1 + MaxEffectImages]{};
         entries[0].sampler = smoothSampler.get();
         for (uint32_t i = 0; i < MaxEffectImages; i++) {
-            auto& texture = textures.at(ids[i] == NoTexture ? white : ids[i]); // the shader doesn't have the white ones
-            views[i].reset(wgpuTextureCreateView(texture.texture.get(), nullptr));
+            views[i] = viewOf(ids[i]); // the shader doesn't have the white ones
             entries[i + 1].binding = i + 1;
             entries[i + 1].textureView = views[i].get();
         }
@@ -1039,9 +903,9 @@ void WebGpuCanvasBackend::drawEffect(WGPURenderPassEncoder pass, const CanvasFra
     wgpuRenderPassEncoderSetPipeline(pass, pipeline.get());
     wgpuRenderPassEncoderSetBindGroup(pass, 0, effectBindGroupOf(draw.textures), 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(pass, 1, effectNumbersBindGroup.get(), 1, &numbersOffset);
-    wgpuRenderPassEncoderSetBindGroup(pass, 2, frameBindGroup.get(), 0, nullptr);
+    wgpuRenderPassEncoderSetBindGroup(pass, 2, WebGpuLayer::get(canvas2d.getFrameBindings()), 0, nullptr);
     wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
-    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.buffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
+    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, WebGpuLayer::get(canvas2d.getVertices()), 0, frame.vertices.size() * sizeof(CanvasVertex));
     wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
 }
 
@@ -1291,7 +1155,7 @@ bool WebGpuCanvasBackend::prepareOcclusion(const CanvasOcclusion& occlusion)
     create(pictures.rough, pictures.roughView, OcclusionFormat);
     create(pictures.openness, pictures.opennessView, OcclusionFormat);
 
-    WebGpuTextureView whiteView{wgpuTextureCreateView(textures.at(white).texture.get(), nullptr)};
+    WebGpuTextureView whiteView = viewOf(NoTexture);
     auto createGroup = [&](WGPUTextureView from) {
         WGPUBindGroupEntry entries[3]{};
         entries[0].binding = 0;
@@ -1328,27 +1192,6 @@ bool WebGpuCanvasBackend::upload(FrameBuffer& buffer, WGPUBufferUsage usage, con
     }
     wgpuQueueWriteBuffer(context.getQueue(), buffer.buffer.get(), 0, data, numBytes);
     return mustGrow;
-}
-
-void WebGpuCanvasBackend::uploadEllipses(const CanvasFrame& frame)
-{
-    const CanvasEllipse unused{};
-    auto ellipses = frame.ellipses.empty() ? std::span{&unused, 1} : std::span{frame.ellipses};
-    if (!upload(ellipseBuffer, WGPUBufferUsage_Storage, ellipses.data(), ellipses.size_bytes())) {
-        return;
-    }
-    WGPUBindGroupEntry entries[2]{};
-    entries[0].binding = 0;
-    entries[0].buffer = canvasSize.get();
-    entries[0].size = 2 * sizeof(float);
-    entries[1].binding = 1;
-    entries[1].buffer = ellipseBuffer.buffer.get();
-    entries[1].size = WGPU_WHOLE_SIZE;
-    WGPUBindGroupDescriptor descriptor{};
-    descriptor.layout = frameLayout.get();
-    descriptor.entryCount = 2;
-    descriptor.entries = entries;
-    frameBindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
 }
 
 void WebGpuCanvasBackend::upload3d(const CanvasFrame& frame)
@@ -1442,20 +1285,14 @@ void WebGpuCanvasBackend::draw2d(WGPURenderPassEncoder pass, const CanvasFrame& 
         drawEffect(pass, frame, draw, kind);
         return;
     }
-    auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
-    wgpuRenderPassEncoderSetPipeline(pass, kind == TargetKind::OnlyColor ? pipeline2d.get()
-                                           : kind == TargetKind::WithBright ? brightPipelines3d.shapes2d.get() : pipelines3d.shapes2d.get());
-    wgpuRenderPassEncoderSetBindGroup(pass, 0, frameBindGroup.get(), 0, nullptr);
-    wgpuRenderPassEncoderSetBindGroup(pass, 1, bindGroupOf(draw.textures), 0, nullptr);
-    wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
-    wgpuRenderPassEncoderSetVertexBuffer(pass, 0, vertexBuffer.buffer.get(), 0, frame.vertices.size() * sizeof(CanvasVertex));
-    wgpuRenderPassEncoderDraw(pass, draw.vertexCount, 1, draw.firstVertex, 0);
+    WebGpuPass gpuPass(pass);
+    canvas2d.draw(gpuPass, frame, draw, kind, targetWidth, targetHeight);
 }
 
 void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& frame, size_t index, bool isHalo)
 {
     auto& draw = frame.draws3d[index];
-    auto& texture = textures.at(draw.texture == NoTexture ? white : draw.texture);
+    auto& texture = textures3d.at(draw.texture == NoTexture ? textures.getWhite() : draw.texture);
     auto clip = toPixels(draw.clip, frame, targetWidth, targetHeight);
     auto settingsOffset = static_cast<uint32_t>(index * sizeof(Settings3d));
 
@@ -1471,7 +1308,7 @@ void WebGpuCanvasBackend::draw3d(WGPURenderPassEncoder pass, const CanvasFrame& 
     wgpuRenderPassEncoderSetBindGroup(pass, 0, settingsBindGroup.get(), 1, &settingsOffset);
     wgpuRenderPassEncoderSetBindGroup(pass, 1, texture.repeatingBindGroup.get(), 0, nullptr);
     wgpuRenderPassEncoderSetBindGroup(pass, 2, bindGroupOf(draw.maps), 0, nullptr);
-    wgpuRenderPassEncoderSetBindGroup(pass, 3, draw.sky == NoTexture ? noSky.get() : textures.at(draw.sky).skyBindGroup.get(), 0, nullptr);
+    wgpuRenderPassEncoderSetBindGroup(pass, 3, draw.sky == NoTexture ? noSky.get() : textures3d.at(draw.sky).skyBindGroup.get(), 0, nullptr);
     wgpuRenderPassEncoderSetScissorRect(pass, clip.x, clip.y, clip.width, clip.height);
 
     drawCopies(pass, frame, mesh, draw);
@@ -1501,7 +1338,7 @@ void WebGpuCanvasBackend::setDepthPipeline(WGPURenderPassEncoder pass, const std
         return;
     }
     wgpuRenderPassEncoderSetPipeline(pass, hasBones ? cutOut.skinned.get() : cutOut.plain.get());
-    wgpuRenderPassEncoderSetBindGroup(pass, 1, textures.at(cutOutTexture).repeatingBindGroup.get(), 0, nullptr);
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, textures3d.at(cutOutTexture).repeatingBindGroup.get(), 0, nullptr);
 }
 
 void WebGpuCanvasBackend::drawShadowMap(WGPUCommandEncoder encoder, const CanvasFrame& frame)
@@ -1571,7 +1408,7 @@ void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, const Ca
     for (auto& draw : frame.draws3d) {
         auto make = [&](TextureId id) {
             if (id != NoTexture) {
-                makeSmallerCopies(encoder, textures.at(id));
+                makeSmallerCopies(encoder, id);
             }
         };
         make(draw.texture);
@@ -1580,13 +1417,14 @@ void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, const Ca
     }
     for (auto& caster : frame.shadows.casters) { // some of them don't show
         if (caster.cutOutTexture != NoTexture) {
-            makeSmallerCopies(encoder, textures.at(caster.cutOutTexture));
+            makeSmallerCopies(encoder, caster.cutOutTexture);
         }
     }
 }
 
-void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, Texture& texture)
+void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, TextureId id)
 {
+    auto& texture = textures3d.at(id);
     if (!texture.hasOldCopies) {
         return;
     }
@@ -1600,11 +1438,11 @@ void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, Texture&
         descriptor.mipLevelCount = 1;
         descriptor.arrayLayerCount = 1;
         descriptor.aspect = WGPUTextureAspect_All;
-        return WebGpuTextureView{wgpuTextureCreateView(texture.texture.get(), &descriptor)};
+        return WebGpuTextureView{wgpuTextureCreateView(WebGpuLayer::get(*textures.at(id).texture), &descriptor)};
     };
     // Each copy is made from the one before
     WebGpuTextureView from = viewSize(0);
-    for (uint32_t size = 1; size < texture.numSizes; size++) {
+    for (uint32_t size = 1; size < static_cast<uint32_t>(textures.at(id).numSizes); size++) {
         WebGpuTextureView to = viewSize(size);
         WebGpuBindGroup bindGroup = createTextureBindGroup(from.get(), smoothSampler.get());
         fillTexture(encoder, to.get(), copyPipeline.get(), bindGroup.get());
@@ -1633,14 +1471,15 @@ void WebGpuCanvasBackend::makeBlurredSkies(WGPUCommandEncoder encoder, const Can
 {
     for (auto& draw : frame.draws3d) {
         if (draw.sky != NoTexture) {
-            makeBlurredSkies(encoder, textures.at(draw.sky));
+            makeBlurredSkies(encoder, draw.sky);
         }
     }
 }
 
 // After the smaller copies, because these are made from them
-void WebGpuCanvasBackend::makeBlurredSkies(WGPUCommandEncoder encoder, Texture& texture)
+void WebGpuCanvasBackend::makeBlurredSkies(WGPUCommandEncoder encoder, TextureId id)
 {
+    auto& texture = textures3d.at(id);
     if (!texture.hasOldBlur) {
         return;
     }
@@ -1655,8 +1494,7 @@ void WebGpuCanvasBackend::makeBlurredSkies(WGPUCommandEncoder encoder, Texture& 
         descriptor.sampleCount = 1;
         texture.blurred.reset(wgpuDeviceCreateTexture(context.getDevice(), &descriptor));
         texture.blurredView.reset(wgpuTextureCreateView(texture.blurred.get(), nullptr));
-        WebGpuTextureView sky{wgpuTextureCreateView(texture.texture.get(), nullptr)};
-        texture.skyBindGroup = createSkyBindGroup(sky.get(), texture.blurredView.get());
+        texture.skyBindGroup = createSkyBindGroup(viewOf(id).get(), texture.blurredView.get());
     }
     fillTexture(encoder, texture.blurredView.get(), blurPipeline.get(), texture.repeatingBindGroup.get());
 }
@@ -1739,12 +1577,8 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
     if (frame.smoothEdges) {
         createSamples();
     }
-    upload(vertexBuffer, WGPUBufferUsage_Vertex, frame.vertices.data(), frame.vertices.size() * sizeof(CanvasVertex));
-    uploadEllipses(frame);
+    canvas2d.upload(frame);
     uploadEffectNumbers(frame);
-
-    const float size[] = {static_cast<float>(frame.width), static_cast<float>(frame.height)};
-    wgpuQueueWriteBuffer(context.getQueue(), canvasSize.get(), 0, size, sizeof(size));
 
     bool has3d = !frame.draws3d.empty();
     if (has3d) {
@@ -1844,10 +1678,8 @@ void WebGpuCanvasBackend::draw(const CanvasFrame& frame)
         timer->wasSubmitted();
     }
 
-    // Most programs draw the same textures in every frame. Others could need new groups all the time.
-    auto wasUnused = [](auto& group) { return !std::exchange(group.second.isInUse, false); };
-    std::erase_if(bindGroups2d, wasUnused);
-    std::erase_if(effectBindGroups, wasUnused);
+    canvas2d.finishFrame();
+    std::erase_if(effectBindGroups, [](auto& group) { return !std::exchange(group.second.isInUse, false); });
 }
 
 } // namespace mssm

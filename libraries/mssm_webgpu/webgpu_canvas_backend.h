@@ -8,8 +8,11 @@
 #include <vector>
 
 #include "canvasbackend.h"
+#include "gpucanvas2d.h"
+#include "gputextures.h"
 #include "webgpu_context.h"
 #include "webgpu_drawing_timer.h"
+#include "webgpu_layer.h"
 
 namespace mssm {
 
@@ -17,12 +20,9 @@ namespace mssm {
 // Edges are smoothed by taking 4 samples per pixel (MSAA), unless the frame turns that off.
 class WebGpuCanvasBackend : public CanvasBackend {
 private:
-    struct Texture {
-        WebGpuTexture   texture;
-        WebGpuBindGroup repeatingBindGroup; // for meshes. Only RGBA textures have it.
-        TextureFormat   format;
-        bool            isSharp{false};
-        uint32_t        numSizes{1};        // its own, and those of its smaller copies
+    // What 3D needs for a texture, besides what is in GpuTextures
+    struct Texture3d {
+        WebGpuBindGroup repeatingBindGroup; // for meshes. TextureFormat::Alpha doesn't have it.
         bool            hasOldCopies{true}; // whether it changed since its smaller copies were made
 
         // Only for the picture of a sky, from when it's first drawn
@@ -39,19 +39,15 @@ private:
         bool         hasBones;
     };
 
-    struct BindGroup2d {
+    struct EffectBindGroup {
         WebGpuBindGroup bindGroup;
         bool            isInUse{false}; // whether this frame has drawn it
     };
 
-    // What the pipelines draw to. They must know this. Only frames with 3D in them have depths, and
-    // only those with CanvasFrame::hasBrightHalos have the second picture, because these use a lot of memory.
-    enum class TargetKind { OnlyColor, WithDepth, WithBright };
-
     struct EffectPipelines {
         WebGpuShader   shader;
         EffectBlend    blend;
-        WebGpuPipeline pipelines[3]; // for each TargetKind. Made when a frame needs them, and again when the number of samples changes.
+        WebGpuPipeline pipelines[NumTargetKinds]; // for each TargetKind. Made when a frame needs them, and again when the number of samples changes.
     };
 
     // A buffer that gets new contents every frame, and grows when they don't fit
@@ -82,7 +78,6 @@ private:
 
     // For frames with 3D
     struct Pipelines3d {
-        WebGpuPipeline shapes2d;
         WebGpuPipeline triangles;
         WebGpuPipeline lines;
         WebGpuPipeline skinned; // for meshes with bones
@@ -127,24 +122,18 @@ private:
     WebGpuContext&    context;
     WGPUTextureFormat targetFormat;
 
-    WebGpuSampler    smoothSampler;
-    WebGpuSampler    sharpSampler;
-    WebGpuSampler    repeatingSampler;
-    WebGpuBindLayout frameLayout;      // 2D group 0: canvas size and ellipses, the same for the whole frame
-    WebGpuBindLayout texturesLayout2d; // 2D group 1: CanvasTextures and their samplers
-    WebGpuBindLayout textureLayout;    // one texture and its sampler
-    WebGpuPipelineLayout layout2d;
-    WebGpuShader     shader2d;
-    WebGpuPipeline   pipeline2d;
-    WebGpuBuffer     canvasSize;
-    WebGpuBindGroup  frameBindGroup;
+    // What is in gpu_canvas already. The rest of this class still uses WebGPU itself.
+    WebGpuLayer       gpu;
+    GpuTextures       textures;
+    GpuCanvas2d       canvas2d;
 
-    FrameBuffer      vertexBuffer;
-    FrameBuffer      ellipseBuffer;
+    WebGpuSampler    smoothSampler;
+    WebGpuSampler    repeatingSampler;
+    WebGpuBindLayout textureLayout;    // one texture and its sampler
 
     // These are made with the first effect
     WebGpuBindLayout effectImagesLayout;  // effect group 0: the smooth sampler and the images
-    WebGpuBindLayout effectNumbersLayout; // effect group 1. Group 2 is frameLayout.
+    WebGpuBindLayout effectNumbersLayout; // effect group 1. Group 2 is the one that canvas2d has for the frame.
     WebGpuPipelineLayout effectLayout;
     WebGpuBindGroup  effectNumbersBindGroup;
     FrameBuffer      effectNumbersBuffer;
@@ -198,16 +187,13 @@ private:
     WebGpuPipeline   smoothPipeline;
     OcclusionPictures occlusionPictures;
 
-    std::map<TextureId, Texture> textures;
-    TextureId nextTextureId{1};
+    std::map<TextureId, Texture3d> textures3d;
     std::map<CanvasMaps, WebGpuBindGroup> mapsBindGroups; // made when they are first drawn
-    std::map<CanvasTextures, BindGroup2d> bindGroups2d;   // the same, but only of the last frame
-    std::map<CanvasTextures, BindGroup2d> effectBindGroups; // also only of the last frame
+    std::map<CanvasTextures, EffectBindGroup> effectBindGroups; // the same, but only of the last frame
     std::map<EffectId, EffectPipelines> effects;
     EffectId nextEffectId{1};
     std::map<MeshId, Mesh> meshes;
     MeshId nextMeshId{1};
-    TextureId white{NoTexture}; // one white pixel, for drawing plain colors
 
     std::optional<WebGpuDrawingTimer> timer; // see measureDrawing
 
@@ -225,8 +211,9 @@ private:
     uint32_t          depthHeight{0};
 
     WebGpuShader createShader(const char* code);
+    WebGpuTextureView viewOf(TextureId texture) const; // of the white one for NoTexture
+    void addTexture3d(TextureId texture);
     WebGpuBindGroup createTextureBindGroup(WGPUTextureView view, WGPUSampler sampler);
-    WGPUBindGroup bindGroupOf(const CanvasTextures& ids);
     WGPUBindGroup bindGroupOf(const CanvasMaps& maps);
     WebGpuBuffer createBuffer(WGPUBufferUsage usage, const void* data, uint64_t numBytes);
     template <typename TVertex>
@@ -235,7 +222,6 @@ private:
     WebGpuPipeline createPipeline(std::span<const WGPUVertexBufferLayout> buffers, WGPUShaderModule shader, WGPUPipelineLayout layout,
                                   const char* vertexFunction, const char* fragmentFunction, WGPUPrimitiveTopology topology, TargetKind kind, bool is3d,
                                   EffectBlend blend = EffectBlend::over, bool isHalo = false, bool isCutOut = false);
-    WebGpuPipeline createPipeline2d(TargetKind kind);
     void prepareEffects();
     WebGpuPipeline createEffectPipeline(const EffectPipelines& effect, TargetKind kind);
     WGPUBindGroup effectBindGroupOf(const CanvasTextures& ids);
@@ -260,12 +246,11 @@ private:
     bool prepareOcclusion(const CanvasOcclusion& occlusion);
     // Returns true if there is a new, larger buffer
     bool upload(FrameBuffer& buffer, WGPUBufferUsage usage, const void* data, uint64_t numBytes);
-    void uploadEllipses(const CanvasFrame& frame);
     void upload3d(const CanvasFrame& frame);
     void makeSmallerCopies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of textures that changed
-    void makeSmallerCopies(WGPUCommandEncoder encoder, Texture& texture);
+    void makeSmallerCopies(WGPUCommandEncoder encoder, TextureId id);
     void makeBlurredSkies(WGPUCommandEncoder encoder, const CanvasFrame& frame); // of skies that changed
-    void makeBlurredSkies(WGPUCommandEncoder encoder, Texture& texture);
+    void makeBlurredSkies(WGPUCommandEncoder encoder, TextureId id);
     static void fillTexture(WGPUCommandEncoder encoder, WGPUTextureView to, WGPURenderPipeline pipeline, WGPUBindGroup from, bool adds = false);
 
     void setDepthPipeline(WGPURenderPassEncoder pass, const std::array<WGPURenderPipeline, 2>& ordinary, const CutOutPipelines::Pair& cutOut,
@@ -290,7 +275,7 @@ public:
         MeshId    mesh;
         EffectId  effect;
     };
-    NextIds nextIds() const { return {nextTextureId, nextMeshId, nextEffectId}; }
+    NextIds nextIds() const { return {textures.getNextId(), nextMeshId, nextEffectId}; }
     void setNextIds(const NextIds& ids);
 
     // Where to draw the next frame. The size is in pixels.

@@ -556,6 +556,8 @@ New back ends share their drawing code through `libraries/canvas_renderer`. It t
 
 WebGPU's shaders are the `.wgsl` files in `libraries/gpu_canvas/shaders`. The ones in its `scene` folder make one shader for 3D together. The build puts their text into the program, so there are no files to ship. Vulkan still has shaders of its own.
 
+`gpu_canvas` is also where the drawing code for WebGPU is moving, so that other back ends can share it. It uses a graphics card through `GpuDevice` in `gpudevice.h`, which `WebGpuLayer` in `libraries/mssm_webgpu` implements. So far that is the 2D drawing without effects.
+
 Vulkan and WebGPU use a separate graphics card if the computer has one, instead of the one built into the processor. The console says which. To choose another one, set `MSSM_GPU` to a part of its name before you run the app from the same command prompt, such as `set MSSM_GPU=AMD`.
 
 A WebGPU program goes on after the computer slept, or after the graphics driver restarted. It connects to the graphics card again and gives it all images, meshes and effects a second time, so the program also keeps a copy of them in normal memory.

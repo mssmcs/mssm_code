@@ -11,6 +11,8 @@ add_library(${NAME} STATIC
     webgpu_glfw_surface.cpp
     webgpu_drawing_timer.h
     webgpu_drawing_timer.cpp
+    webgpu_layer.h
+    webgpu_layer.cpp
     webgpu_canvas_backend.h
     webgpu_canvas_backend.cpp
     webgpu_lasting_backend.h
@@ -30,7 +32,6 @@ target_link_libraries(${NAME} PUBLIC
     mssm_wgpu_native
     mssm_window
     canvas_renderer
-PRIVATE
     gpu_canvas
 )
 
