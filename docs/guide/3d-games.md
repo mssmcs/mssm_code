@@ -516,7 +516,7 @@ Blur the picture for smooth hills. If your paint program can save a PNG file wit
 
 ## A lifelike forest
 
-Three things make a place outside look much more real: pictures of grass and dirt on the ground, trees with real leaves, and haze that makes far hills fade into the sky. They need `mssm_graphics_webgpu`.
+Three things make a place outside look much more real: pictures of grass and dirt on the ground, trees with real leaves, and haze that makes far hills fade into the sky. They work with `mssm_graphics_webgpu` and `mssm_graphics_vulk`.
 
 ![A path between trees, grass and sheep, with hills that fade into the sky](images/forest3d.png)
 

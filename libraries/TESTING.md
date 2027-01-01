@@ -154,7 +154,6 @@ Exact exe paths depend on kit; use the link line from the build log if the kit f
 - Source: [`mssm_graphics/tests/graphics_window_test.cpp`](mssm_graphics/tests/graphics_window_test.cpp), which each graphics back end builds with its own `graphics.h`
 - Targets: `nanovg_window_tests`, `vulkan_window_tests`, `webgpu_window_tests`. Add `mssm_graphics_nanovg`, `mssm_graphics_vulk` or `mssm_graphics_webgpu` to `MSSM_EXTRA_LIBRARIES` to build them.
 - They open real windows and look at the pixels on the screen, so that they notice images that don't show up. They only work on Linux with X11. The GitHub checks run them on an invisible screen (`xvfb-run -a ctest`), and without a screen they are skipped.
-- The Vulkan tests need `glslangValidator` to compile the shaders.
 
 ## Automatic checks
 
@@ -174,4 +173,4 @@ Exact exe paths depend on kit; use the link line from the build log if the kit f
 
 ## Drawing tests for back ends
 
-`canvas_renderer/tests/canvasbackend2d_test.cpp` and `canvasbackend3d_test.cpp` draw to a picture without a window and check its pixels. Every back end that implements `CanvasBackend` can run them. To add one, implement `createOffscreenCanvas` (see `canvasbackendtest.h`) in its test program and call `mssm_add_canvas_backend_tests`, as in `mssm_webgpu/tests`. The Vulkan one, `vulkan_canvas_tests`, is built with `mssm_graphics_vulk` in `MSSM_EXTRA_LIBRARIES`. It needs `glslangValidator` too, but no window, so it also works on Windows.
+`canvas_renderer/tests/canvasbackend2d_test.cpp` and `canvasbackend3d_test.cpp` draw to a picture without a window and check its pixels. Every back end that implements `CanvasBackend` can run them. To add one, implement `createOffscreenCanvas` (see `canvasbackendtest.h`) in its test program and call `mssm_add_canvas_backend_tests`, as in `mssm_webgpu/tests`. The Vulkan one, `vulkan_canvas_tests`, is built with `mssm_graphics_vulk` in `MSSM_EXTRA_LIBRARIES`. It needs no window, so it also works on Windows.

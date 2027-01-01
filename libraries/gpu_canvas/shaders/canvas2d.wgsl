@@ -111,7 +111,7 @@ fn ellipseColor(fromCenter: vec2f, radius: vec2f, border: vec4f, fill: vec4f, un
     return vec4f((border.rgb * borderAlpha + fill.rgb * fillAlpha) / alpha, alpha);
 }
 
-// See CanvasKind in canvasbackend.h. The Vulkan shader does the same, so a program looks the same with both.
+// See CanvasKind in canvasbackend.h.
 @fragment
 fn fragmentMain(vertex: Vertex) -> @location(0) vec4f {
     let unitsPerPixel = fwidth(vertex.uv.y); // the changes are only known before the code depends on the pixel

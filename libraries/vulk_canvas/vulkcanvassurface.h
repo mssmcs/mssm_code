@@ -5,12 +5,12 @@
 #include <memory>
 #include <vector>
 
+#include "vulkcanvasbackend.h"
 #include "vulkdevice.h"
-#include "vulkdrawer.h"
 #include "vulkimageview.h"
 #include "vulkswapchain.h"
 
-// The part of a window that a back end draws to. For each frame: call beginFrame, draw
+// The part of a window that VulkCanvasBackend draws to. For each frame: call beginFrame, draw
 // with the back end, then call present.
 class VulkCanvasSurface
 {
@@ -38,7 +38,7 @@ public:
 
     // Sets the back end's target. The size is in pixels. Returns false if there is nothing to
     // draw to this time, for example because the window is minimized.
-    bool beginFrame(VulkDrawer& backend, uint32_t newWidth, uint32_t newHeight);
+    bool beginFrame(VulkCanvasBackend& backend, uint32_t newWidth, uint32_t newHeight);
 
     // Shows the frame
     void present();

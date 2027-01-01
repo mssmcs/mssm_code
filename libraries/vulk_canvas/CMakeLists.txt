@@ -2,18 +2,13 @@ set(NAME "vulk_canvas")
 # DEPENDS_ON: vulkan canvas_renderer gpu_canvas
 
 # Draws CanvasRenderer's frames with Vulkan. mssm_graphics_vulk uses it.
-#
-# There are two back ends for now. VulkCanvasBackend has shaders and drawing code of its own.
-# VulkGpuCanvasBackend will replace it, and uses those in gpu_canvas, like WebGPU.
+# The drawing code and the shaders are in gpu_canvas, which WebGPU uses too.
 
 add_library(${NAME} STATIC
     vulkcanvasbackend.cpp
     vulkcanvasbackend.h
     vulkcanvassurface.cpp
     vulkcanvassurface.h
-    vulkdrawer.h
-    vulkgpucanvasbackend.cpp
-    vulkgpucanvasbackend.h
     vulklayer.cpp
     vulklayer.h
 )

@@ -54,7 +54,7 @@ fn toEdgeOfView(view: i32, position: vec3f) -> f32 {
     return select(-1.0, 1.0 - max(abs(inLight.x), abs(inLight.y)) / inLight.w, inLight.w > 0.0);
 }
 
-// How much of the light reaches a point, from 0 to 1. The Vulkan shader does the same.
+// How much of the light reaches a point, from 0 to 1.
 fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
     if (settings.shadowDistance <= 0.0) {
         return 1.0;

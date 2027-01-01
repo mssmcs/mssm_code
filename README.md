@@ -187,11 +187,11 @@ On Windows, each package target can produce `ZIP` and `NSIS` outputs.
 
 ## Assets that come with a library
 
-An app gets the files in its own `assets` folder, and the files in the `assets` folder of every library it uses. That's where the fonts (`libraries/fonts/assets/fonts`) and the Vulkan shaders (`libraries/vulk_canvas/assets/vulkan`) come from.
+An app gets the files in its own `assets` folder, and the files in the `assets` folder of every library it uses. That's where the fonts (`libraries/fonts/assets/fonts`) come from.
 
-- **To use your own version of a file**, put it in the app's `assets` folder with the same path and name, such as `assets/vulkan/canvas3d.frag.glsl`. The app still gets the other files from the library. CMake's output says which files are used instead of a library's.
+- **To use your own version of a file**, put it in the app's `assets` folder with the same path and name, such as `assets/fonts/Roboto-Regular.ttf`. The app still gets the other files from the library. CMake's output says which files are used instead of a library's.
 - **To give a library assets**, put them in `libraries/<lib>/assets`, and run CMake again if that folder is new. If two libraries have a file with the same path and name, an app gets the one from the library that comes first, so use a subfolder.
-- Files ending in `.glsl` in `assets/vulkan` are compiled for apps that use Vulkan.
+- Files ending in `.glsl` in `assets/vulkan` are compiled for apps that use Vulkan, if you write shaders of your own with the `vulkan` library. That needs the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home).
 
 Copies of library files in an app don't get the library's later changes, so only keep the ones that you changed.
 
@@ -556,13 +556,11 @@ Graphics backend options:
 
 New back ends share their drawing code through `libraries/canvas_renderer`. It turns shapes, text, images and meshes into triangles, so a back end only implements the few methods in `canvasbackend.h`. Vulkan (`VulkCanvasBackend` in `libraries/vulk_canvas`) and WebGPU use it, so they draw the same. NanoVG doesn't.
 
-WebGPU's shaders are the `.wgsl` files in `libraries/gpu_canvas/shaders`. The ones in its `scene` folder make one shader for 3D together. The build puts them into the program, so there are no files to ship.
+Their shaders are the `.wgsl` files in `libraries/gpu_canvas/shaders`. The ones in its `scene` folder make one shader for 3D together. The build puts them into the program, so there are no files to ship.
 
 Vulkan reads SPIR-V instead, so each shader is also there as a translated `.spv` file in `shaders/spirv`. After changing a `.wgsl` file, translate it again with `cmake -P libraries/gpu_canvas/TranslateShaders.cmake`. That needs [Rust](https://rustup.rs), which nobody else needs. WebGPU works without it, but the build warns that Vulkan still has the old shader, and a test fails.
 
-`gpu_canvas` also has the drawing code, so that other back ends can share it. It uses a graphics card through `GpuDevice` in `gpudevice.h`, which `WebGpuLayer` in `libraries/mssm_webgpu` and `VulkLayer` in `libraries/vulk_canvas` implement. Everything else in `mssm_webgpu` is about connecting to the graphics card and the window.
-
-For now, Vulkan programs still use `VulkCanvasBackend`, which has drawing code and shaders of its own. To try the shared ones, run `set MSSM_VULKAN=shared` before the program, from the same command prompt. With them, Vulkan also has leaves with holes, haze and blended ground.
+`gpu_canvas` also has the drawing code, so that other back ends can share it. It uses a graphics card through `GpuDevice` in `gpudevice.h`, which `WebGpuLayer` in `libraries/mssm_webgpu` and `VulkLayer` in `libraries/vulk_canvas` implement. Everything else in those two is about connecting to the graphics card and the window.
 
 Vulkan and WebGPU use a separate graphics card if the computer has one, instead of the one built into the processor. The console says which. To choose another one, set `MSSM_GPU` to a part of its name before you run the app from the same command prompt, such as `set MSSM_GPU=AMD`.
 

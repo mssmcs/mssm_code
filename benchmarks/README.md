@@ -23,8 +23,6 @@ Draws thousands of shapes, images, texts and meshes with `mssm_graphics_webgpu`,
 
 If `CPU` is short but `frame` is long, compare `card`. If that is long too, the graphics card is what's slow. Otherwise the program waited for the monitor.
 
-The trees have real leaves with WebGPU. With Vulkan, their leaves are blended and have no shadows, so don't compare those two lines between the libraries.
-
 To see what optimizing the libraries does in a Debug build, compare with `-DMSSM_OPTIMIZE_LIBRARIES=OFF`, in a different build folder.
 
 Hold the space bar when it's done to see a picture with one of each kind of thing.
