@@ -9,7 +9,8 @@
 // WebGPU uses too. This is what mssm_graphics_vulk uses.
 class VulkCanvasBackend : public mssm::GpuCanvasBackend
 {
-    VulkLayer& layer; // GpuCanvasBackend keeps it
+    VulkDevice& device;
+    VulkLayer&  layer; // GpuCanvasBackend keeps it
 
     VkImageView target{};
     uint32_t    targetWidth{0};
@@ -31,6 +32,7 @@ public:
     // the window's next picture is free.
     VkSemaphore waitForNextFrame() { return layer.waitForNextFrame(); }
 
+    // Does nothing once the graphics card is lost. See VulkDevice::isLost.
     void draw(const mssm::CanvasFrame& frame) override;
     void measureDrawing() override { layer.measureDrawing(); }
     double getDrawingMs() const override { return layer.getDrawingMs(); }

@@ -34,6 +34,7 @@ private:
     VkDevice logicalDevice{};
     int graphicsQueueIndex;
     VkPhysicalDeviceProperties deviceProperties;
+    bool lost{false};
 
 public:
     VolkDeviceTable fn;
@@ -60,6 +61,15 @@ public:
     void waitForIdle() { fn.vkDeviceWaitIdle(logicalDevice);}
 
     const char* getName() const { return deviceProperties.deviceName; } // the graphics card
+
+    // Whether the graphics card stopped working for this program, such as when the driver restarted. That's
+    // for good: only a new VulkDevice works again. Nothing should be given to this one any more, but
+    // everything that was made with it must still be destroyed.
+    bool isLost() const { return lost; }
+
+    // For the result of a call that can notice that the graphics card was lost. Then this returns false.
+    // It throws for any other error.
+    bool checkLost(const char* func, VkResult result);
 
     VkDeviceSize minUBOffsetAlign() { return deviceProperties.limits.minUniformBufferOffsetAlignment; }
 

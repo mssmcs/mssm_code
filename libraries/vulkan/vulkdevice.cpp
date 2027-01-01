@@ -26,7 +26,6 @@ VulkDevice::VulkDevice(VkInstance instance, VkSurfaceKHR surface, const std::vec
 
     try {
         vkGetPhysicalDeviceProperties(physicalDevice, &deviceProperties);
-        std::cerr << "Vulkan is using " << getName() << std::endl;
 
         QueueIndices indices = findQueueFamilies(physicalDevice, surface);
 
@@ -238,6 +237,17 @@ bool VulkDevice::isDeviceSuitable(VkPhysicalDevice device, VkSurfaceKHR surface,
 
 
   //  return true; // for now just accept anything
+}
+
+bool VulkDevice::checkLost(const char* func, VkResult result)
+{
+    // A window's surface can be lost along with the graphics card, and it needs a new one in the same way
+    if (result == VK_ERROR_DEVICE_LOST || result == VK_ERROR_SURFACE_LOST_KHR) {
+        lost = true;
+        return false;
+    }
+    debugVkCall(func, result);
+    return true;
 }
 
 void debugVkCall(const char *func, VkResult result)

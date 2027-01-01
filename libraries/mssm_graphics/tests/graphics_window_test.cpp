@@ -15,6 +15,7 @@
 #include "graphics.h"
 #ifdef TEST_VULKAN
 #include "graphics3d.h"
+#include "vulkcanvaswindow.h"
 #endif
 
 #define GLFW_EXPOSE_NATIVE_X11
@@ -508,6 +509,68 @@ TEST_F(GraphicsWindowTest, MeshesCanBeMadeDuringTheFrameAndOutliveTheWindow)
         kept.emplace(makeSquare(g, Image(g, 4, 4, RED)));
     }
     kept.reset();
+}
+
+// The graphics card can't really be lost here, so one of its functions says that it was
+TEST_F(GraphicsWindowTest, GoesOnAfterTheGraphicsCardIsLost)
+{
+    using Functions = VolkDeviceTable;
+    struct Way {
+        const char* name;
+        void (*lose)(Functions& functions);
+        bool setsVsync{false}; // this makes a new swap chain
+    };
+    const Way ways[] = {
+        {"while waiting", [](Functions& f) { f.vkWaitForFences = [](auto...) { return VK_ERROR_DEVICE_LOST; }; }},
+        {"getting a picture", [](Functions& f) { f.vkAcquireNextImageKHR = [](auto...) { return VK_ERROR_DEVICE_LOST; }; }},
+        {"losing the surface", [](Functions& f) { f.vkAcquireNextImageKHR = [](auto...) { return VK_ERROR_SURFACE_LOST_KHR; }; }},
+        {"drawing", [](Functions& f) { f.vkQueueSubmit = [](auto...) { return VK_ERROR_DEVICE_LOST; }; }},
+        {"showing", [](Functions& f) { f.vkQueuePresentKHR = [](auto...) { return VK_ERROR_DEVICE_LOST; }; }},
+        {"configuring", [](Functions& f) { f.vkCreateSwapchainKHR = [](auto...) { return VK_ERROR_DEVICE_LOST; }; }, true},
+    };
+
+    Graphics3d g("test", 200, 200);
+    auto&      window = dynamic_cast<VulkCanvasWindow&>(*g.getWindow());
+    g.setCameraParams({0, 0, 1.5}, {0, 0, 0}, {0, 1, 0}, 0.1, 10);
+    mat4x4 identity;
+    mat4x4_identity(identity);
+    MeshLook look;
+    look.glows = true;
+    const Image      image(g, 40, 40, BLUE);
+    const StaticMesh mesh = makeSquare(g, Image(g, 4, 4, GREEN));
+    auto             drawFrame = [&](const Image& picture) {
+        g.draw();
+        g.drawMesh(mesh, identity, look);
+        g.image({0, 0}, picture);
+    };
+
+    for (const Way& way : ways) {
+        SCOPED_TRACE(way.name);
+        drawFrame(image);
+        drawFrame(image);
+        way.lose(window.getDevice().fn);
+        if (way.setsVsync) {
+            g.settings().vsync = false;
+        }
+        testing::internal::CaptureStderr();
+        std::optional<Image> made;
+        for (int i = 0; i < 4; i++) {
+            drawFrame(image);
+            if (!made) {
+                made.emplace(g, 40, 40, RED); // maybe while it's lost
+            }
+        }
+        const std::string printed = testing::internal::GetCapturedStderr();
+        EXPECT_TRUE(printed.contains("Vulkan is connected again")) << printed;
+        EXPECT_FALSE(window.getDevice().isLost());
+
+        g.draw();
+        EXPECT_TRUE(shows(g, 20, 20, BLUE));
+        EXPECT_TRUE(shows(g, 100, 100, GREEN));
+        drawFrame(*made);
+        g.draw();
+        EXPECT_TRUE(shows(g, 20, 20, RED));
+    }
 }
 
 #endif

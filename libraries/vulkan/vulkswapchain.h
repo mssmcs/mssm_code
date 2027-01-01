@@ -11,6 +11,7 @@ class VulkSwapChain : public VulkHandle<VkSwapchainKHR>
 {
     struct SwapChainSupportDetails {
         bool hasExtension{false};
+        bool isLost{false}; // the graphics card, and then the rest is empty
         VkSurfaceCapabilitiesKHR capabilities{};
         std::vector<VkSurfaceFormatKHR> formats;
         std::vector<VkPresentModeKHR> presentModes;
@@ -24,10 +25,10 @@ class VulkSwapChain : public VulkHandle<VkSwapchainKHR>
 private:
     //GLFWwindow* window;
     std::vector<VkImage> swapChainImages;
-    VkFormat imageFormat;
-    VkExtent2D imageExtent;
+    VkFormat imageFormat{VK_FORMAT_UNDEFINED};
+    VkExtent2D imageExtent{};
 public:
-    // Note: if window is minimized, swapchain is not created (count() will be 0)
+    // Note: if window is minimized or the graphics card is lost, swapchain is not created (count() will be 0)
     VulkSwapChain(VulkDevice& device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent, bool vsync = true);
     std::vector<VulkImageView> createImageViews() { return createImageViews(device(), swapChainImages, imageFormat); }
     VkFormat getImageFormat() const { return imageFormat; }
@@ -37,7 +38,7 @@ public:
 private:
     static VkSwapchainKHR createSwapchain(VulkDevice& device, VkSurfaceKHR surface, VkExtent2D actualWindowExtent, bool vsync, VkSwapchainKHR oldSwapChain, VkFormat& imageFormatOut, VkExtent2D& imageExtentOut);
     static std::vector<VkImage> getSwapChainImages(VulkDevice &device, VkSwapchainKHR swapChain);
-    static SwapChainSupportDetails querySwapChainSupport(VkPhysicalDevice device, VkSurfaceKHR surface);
+    static SwapChainSupportDetails querySwapChainSupport(VulkDevice& device, VkSurfaceKHR surface);
     static std::vector<VulkImageView> createImageViews(VulkDevice& device, const std::vector<VkImage>& images, VkFormat format);
 };
 

@@ -47,32 +47,20 @@ void WebGpuWindow::disconnect()
     context.disconnect();
 }
 
-// The graphics card can take some time to wake up. At first, there may be only a slower one.
 void WebGpuWindow::reconnect()
 {
-    using namespace std::chrono_literals;
-
-    const auto start = std::chrono::steady_clock::now();
-    while (true) {
-        const auto waited = std::chrono::steady_clock::now() - start;
-        try {
-            connect();
-            if (context.description() == gpuName || waited > 5s) {
-                canvasBackend->reconnect(context, surface->getFormat());
-                if (!context.isLost()) {
-                    break;
-                }
-                throw std::runtime_error("WebGPU: the graphics card stopped working");
-            }
+    auto tryToConnect = [this](bool isLate) {
+        connect();
+        if (context.description() != gpuName && !isLate) {
+            return false;
         }
-        catch (const std::runtime_error&) {
-            if (waited > 30s) {
-                throw;
-            }
+        canvasBackend->reconnect(context, surface->getFormat());
+        if (context.isLost()) {
+            throw std::runtime_error("WebGPU: the graphics card stopped working");
         }
-        disconnect();
-        std::this_thread::sleep_for(250ms);
-    }
+        return true;
+    };
+    connectAgain(tryToConnect, [this] { disconnect(); });
     gpuName = context.description();
     std::cerr << "WebGPU is connected again, to " << gpuName << std::endl;
 }
