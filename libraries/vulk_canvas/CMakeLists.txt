@@ -9,6 +9,7 @@ add_library(${NAME} STATIC
     vulkcanvasbackend.h
     vulkcanvassurface.cpp
     vulkcanvassurface.h
+    vulklastingbackend.h
     vulklayer.cpp
     vulklayer.h
 )

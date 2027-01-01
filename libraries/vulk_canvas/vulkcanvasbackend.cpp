@@ -5,7 +5,7 @@
 using namespace mssm;
 
 VulkCanvasBackend::VulkCanvasBackend(VulkDevice& device, VkFormat targetFormat, VkImageLayout targetLayout)
-    : GpuCanvasBackend{std::make_unique<VulkLayer>(device, targetFormat, targetLayout)}, layer{static_cast<VulkLayer&>(getDevice())}
+    : GpuCanvasBackend{std::make_unique<VulkLayer>(device, targetFormat, targetLayout)}, device{device}, layer{static_cast<VulkLayer&>(getDevice())}
 {
 }
 
@@ -28,6 +28,10 @@ void VulkCanvasBackend::draw(const CanvasFrame& frame)
     // Otherwise a program that keeps changing one would use more and more memory.
     const bool hasTarget = target && targetWidth > 0 && targetHeight > 0;
 
+    layer.waitForNextFrame();
+    if (device.isLost()) {
+        return;
+    }
     layer.startFrame();
     if (hasTarget) {
         drawFrame(frame, *layer.createTarget(target, targetWidth, targetHeight), targetWidth, targetHeight);

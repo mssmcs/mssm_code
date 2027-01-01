@@ -16,7 +16,6 @@ add_library(${NAME} STATIC
     webgpu_canvas_backend.h
     webgpu_canvas_backend.cpp
     webgpu_lasting_backend.h
-    webgpu_lasting_backend.cpp
     sleep_notice.h
     sleep_notice.cpp
 )

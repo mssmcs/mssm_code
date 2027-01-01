@@ -45,6 +45,8 @@ add_library(${NAME} STATIC
     gpufill.cpp
     gpuhalos.h
     gpuhalos.cpp
+    gpulastingbackend.h
+    gpulastingbackend.cpp
     gpumeshes.h
     gpumeshes.cpp
     gpuocclusion.h

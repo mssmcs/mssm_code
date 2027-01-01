@@ -1085,7 +1085,9 @@ VkSemaphore VulkLayer::waitForNextFrame()
 {
     auto& flight = *flights[nextFlight];
     const VkFence isDone = flight.isDone;
-    check(device.fn.vkWaitForFences(device, 1, &isDone, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+    if (!device.isLost()) { // otherwise this could wait for a frame that the GPU never got
+        device.checkLost("vkWaitForFences", device.fn.vkWaitForFences(device, 1, &isDone, VK_TRUE, UINT64_MAX));
+    }
     return flight.targetIsFree;
 }
 
@@ -1143,7 +1145,7 @@ void VulkLayer::finishFrame(VkSemaphore isDrawn)
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &isDrawn;
     }
-    check(device.fn.vkQueueSubmit(device.getGraphicsQueue(), 1, &submit, isDone), "vkQueueSubmit");
+    device.checkLost("vkQueueSubmit", device.fn.vkQueueSubmit(device.getGraphicsQueue(), 1, &submit, isDone));
 
     nextFlight = (nextFlight + 1) % NumFlights;
 }
@@ -1173,8 +1175,8 @@ void VulkLayer::readDrawingTime(Flight& flight)
     }
     flight.hasTimes = false;
     uint64_t ticks[2]{};
-    check(device.fn.vkGetQueryPoolResults(device, flight.times, 0, 2, sizeof(ticks), ticks, sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT), "vkGetQueryPoolResults");
-    if (ticks[1] > ticks[0]) { // the clock can start over
+    const VkResult result = device.fn.vkGetQueryPoolResults(device, flight.times, 0, 2, sizeof(ticks), ticks, sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT);
+    if (device.checkLost("vkGetQueryPoolResults", result) && ticks[1] > ticks[0]) { // the clock can start over
         drawingMs = static_cast<double>(ticks[1] - ticks[0]) * nsPerTick / 1e6;
     }
 }

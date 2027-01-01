@@ -28,7 +28,7 @@ void VulkCanvasSurface::configure(uint32_t newWidth, uint32_t newHeight)
     height = newHeight;
     isOutdated = false;
     if (!swapChain->hasSwapChain()) {
-        return; // minimized
+        return; // minimized, or the graphics card is lost
     }
 
     for (auto& view : swapChain->createImageViews()) {
@@ -49,7 +49,7 @@ void VulkCanvasSurface::setVsync(bool vsync)
 bool VulkCanvasSurface::beginFrame(VulkCanvasBackend& backend, uint32_t newWidth, uint32_t newHeight)
 {
     backend.setTarget(VK_NULL_HANDLE, 0, 0);
-    if (newWidth == 0 || newHeight == 0) {
+    if (newWidth == 0 || newHeight == 0 || device.isLost()) {
         return false;
     }
     if (isOutdated || newWidth != width || newHeight != height || !swapChain->hasSwapChain()) {
@@ -61,16 +61,23 @@ bool VulkCanvasSurface::beginFrame(VulkCanvasBackend& backend, uint32_t newWidth
         if (!swapChain->hasSwapChain()) {
             return false;
         }
-        VkResult result = device.fn.vkAcquireNextImageKHR(device, *swapChain, UINT64_MAX, backend.waitForNextFrame(), isFree, &current);
+        const VkSemaphore isFreeToDraw = backend.waitForNextFrame();
+        if (device.isLost()) {
+            return false;
+        }
+        VkResult result = device.fn.vkAcquireNextImageKHR(device, *swapChain, UINT64_MAX, isFreeToDraw, isFree, &current);
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
-            waitUntilFree();
+            if (!waitUntilFree()) {
+                return false;
+            }
             isOutdated = result == VK_SUBOPTIMAL_KHR; // still works for this frame
             auto extent = swapChain->getImageExtent();
             backend.setTarget(pictures[current].view, extent.width, extent.height, pictures[current].isDrawn);
             return true;
         }
         if (result != VK_ERROR_OUT_OF_DATE_KHR) {
-            debugVkCall("vkAcquireNextImageKHR", result); // throws
+            device.checkLost("vkAcquireNextImageKHR", result); // throws if it's something else
+            return false;
         }
         configure(newWidth, newHeight);
     }
@@ -81,15 +88,21 @@ bool VulkCanvasSurface::beginFrame(VulkCanvasBackend& backend, uint32_t newWidth
 // could wait for that by itself, but some Windows drivers show the pictures through DXGI, and then
 // frames come at uneven times. wgpu waits here for the same reason:
 // https://github.com/gfx-rs/wgpu/issues/8310
-void VulkCanvasSurface::waitUntilFree()
+bool VulkCanvasSurface::waitUntilFree()
 {
     const VkFence fence = isFree;
-    debugVkCall("vkWaitForFences", device.fn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX));
+    if (!device.checkLost("vkWaitForFences", device.fn.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX))) {
+        return false;
+    }
     debugVkCall("vkResetFences", device.fn.vkResetFences(device, 1, &fence));
+    return true;
 }
 
 void VulkCanvasSurface::present()
 {
+    if (device.isLost()) {
+        return;
+    }
     const VkSemaphore isDrawn = pictures[current].isDrawn;
     const VkSwapchainKHR handle = *swapChain;
     VkPresentInfoKHR info{};
@@ -104,6 +117,6 @@ void VulkCanvasSurface::present()
         isOutdated = true; // the next frame makes a new swap chain
     }
     else {
-        debugVkCall("vkQueuePresentKHR", result); // throws if it failed
+        device.checkLost("vkQueuePresentKHR", result);
     }
 }

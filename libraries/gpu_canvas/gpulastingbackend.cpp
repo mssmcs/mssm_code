@@ -1,8 +1,10 @@
-#include "webgpu_lasting_backend.h"
+#include "gpulastingbackend.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 namespace mssm {
@@ -16,20 +18,20 @@ int bytesPerPixel(TextureFormat format)
 
 } // namespace
 
-WebGpuLastingBackend::WebGpuLastingBackend(WebGpuContext& context, WGPUTextureFormat targetFormat)
-    : backend{std::make_unique<WebGpuCanvasBackend>(context, targetFormat)}
+GpuLastingBackend::GpuLastingBackend(std::unique_ptr<GpuCanvasBackend> backend)
+    : backend{std::move(backend)}, canHaveEffects{this->backend->hasEffects()}
 {
 }
 
-WebGpuCanvasBackend& WebGpuLastingBackend::connected()
+GpuCanvasBackend& GpuLastingBackend::connected() const
 {
     if (!backend) {
-        throw std::runtime_error("WebGPU: there is no connection to the GPU");
+        throw std::runtime_error("There is no connection to the GPU");
     }
     return *backend;
 }
 
-void WebGpuLastingBackend::measureDrawing()
+void GpuLastingBackend::measureDrawing()
 {
     isMeasuring = true;
     if (backend) {
@@ -37,7 +39,7 @@ void WebGpuLastingBackend::measureDrawing()
     }
 }
 
-void WebGpuLastingBackend::disconnect()
+void GpuLastingBackend::disconnect()
 {
     if (backend) {
         nextIds = backend->nextIds();
@@ -45,10 +47,9 @@ void WebGpuLastingBackend::disconnect()
     }
 }
 
-void WebGpuLastingBackend::reconnect(WebGpuContext& context, WGPUTextureFormat targetFormat)
+void GpuLastingBackend::reconnect(std::unique_ptr<GpuCanvasBackend> restored)
 {
     disconnect();
-    auto restored = std::make_unique<WebGpuCanvasBackend>(context, targetFormat);
     if (isMeasuring) {
         restored->measureDrawing();
     }
@@ -95,19 +96,19 @@ void WebGpuLastingBackend::reconnect(WebGpuContext& context, WGPUTextureFormat t
     backend = std::move(restored);
 }
 
-TextureId WebGpuLastingBackend::createTexture(int width, int height, TextureFormat format, TextureFilter filter)
+TextureId GpuLastingBackend::createTexture(int width, int height, TextureFormat format, TextureFilter filter)
 {
     TextureId id = connected().createTexture(width, height, format, filter);
     textures.emplace(id, Texture{width, height, format, filter, {}});
     return id;
 }
 
-void WebGpuLastingBackend::updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow)
+void GpuLastingBackend::updateTexture(TextureId texture, const CanvasRect& rect, const void* pixels, int bytesPerRow)
 {
     updateSmallerCopy(texture, 0, rect, pixels, bytesPerRow);
 }
 
-void WebGpuLastingBackend::updateSmallerCopy(TextureId id, int copy, const CanvasRect& rect, const void* pixels, int bytesPerRow)
+void GpuLastingBackend::updateSmallerCopy(TextureId id, int copy, const CanvasRect& rect, const void* pixels, int bytesPerRow)
 {
     if (copy == 0) {
         connected().updateTexture(id, rect, pixels, bytesPerRow);
@@ -132,7 +133,7 @@ void WebGpuLastingBackend::updateSmallerCopy(TextureId id, int copy, const Canva
     }
 }
 
-void WebGpuLastingBackend::destroyTexture(TextureId texture)
+void GpuLastingBackend::destroyTexture(TextureId texture)
 {
     textures.erase(texture);
     if (backend) {
@@ -140,21 +141,21 @@ void WebGpuLastingBackend::destroyTexture(TextureId texture)
     }
 }
 
-MeshId WebGpuLastingBackend::createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
+MeshId GpuLastingBackend::createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
 {
     MeshId id = connected().createMesh(vertices, indices);
     meshes.emplace(id, Mesh{std::make_shared<const std::vector<Vertex3dUV>>(vertices), nullptr, indices});
     return id;
 }
 
-MeshId WebGpuLastingBackend::createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices)
+MeshId GpuLastingBackend::createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices)
 {
     MeshId id = connected().createMesh(vertices, indices);
     meshes.emplace(id, Mesh{nullptr, std::make_shared<const std::vector<SkinnedVertex>>(vertices), indices});
     return id;
 }
 
-MeshId WebGpuLastingBackend::createSimplerMesh(MeshId mesh, const std::vector<uint32_t>& indices)
+MeshId GpuLastingBackend::createSimplerMesh(MeshId mesh, const std::vector<uint32_t>& indices)
 {
     MeshId      id = connected().createSimplerMesh(mesh, indices);
     const auto& original = meshes.at(mesh);
@@ -162,7 +163,7 @@ MeshId WebGpuLastingBackend::createSimplerMesh(MeshId mesh, const std::vector<ui
     return id;
 }
 
-void WebGpuLastingBackend::destroyMesh(MeshId mesh)
+void GpuLastingBackend::destroyMesh(MeshId mesh)
 {
     meshes.erase(mesh);
     if (backend) {
@@ -170,18 +171,40 @@ void WebGpuLastingBackend::destroyMesh(MeshId mesh)
     }
 }
 
-CanvasEffect WebGpuLastingBackend::createEffect(const std::string& code, const std::string& name, EffectBlend blend)
+CanvasEffect GpuLastingBackend::createEffect(const std::string& code, const std::string& name, EffectBlend blend)
 {
     CanvasEffect effect = connected().createEffect(code, name, blend);
     effects.emplace(effect.id, Effect{code, name, blend});
     return effect;
 }
 
-void WebGpuLastingBackend::destroyEffect(EffectId effect)
+void GpuLastingBackend::destroyEffect(EffectId effect)
 {
     effects.erase(effect);
     if (backend) {
         backend->destroyEffect(effect);
+    }
+}
+
+void connectAgain(const std::function<bool(bool isLate)>& connect, const std::function<void()>& disconnect)
+{
+    using namespace std::chrono_literals;
+
+    const auto start = std::chrono::steady_clock::now();
+    while (true) {
+        const auto waited = std::chrono::steady_clock::now() - start;
+        try {
+            if (connect(waited > 5s)) {
+                return;
+            }
+        }
+        catch (const std::runtime_error&) {
+            if (waited > 30s) {
+                throw;
+            }
+        }
+        disconnect();
+        std::this_thread::sleep_for(250ms);
     }
 }
 

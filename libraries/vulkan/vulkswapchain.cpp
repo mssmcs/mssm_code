@@ -13,7 +13,7 @@ VulkSwapChain::VulkSwapChain(VulkDevice &device, VkSurfaceKHR surface, VkExtent2
         swapChainImages = getSwapChainImages(device, handle);
     }
     else {
-        // if window is minimized, swapchain is not created
+        // if window is minimized or the graphics card is lost, swapchain is not created
     }
 }
 
@@ -28,6 +28,9 @@ VkSwapchainKHR VulkSwapChain::createSwapchain(VulkDevice &device,
 {
     auto supportDetails = querySwapChainSupport(device, surface);
 
+    if (supportDetails.isLost) {
+        return {};
+    }
     if (!supportDetails.supportsSwapchain()) {
         throw std::runtime_error("surface doesn't support swapchain!");
     }
@@ -81,8 +84,8 @@ VkSwapchainKHR VulkSwapChain::createSwapchain(VulkDevice &device,
 
     VkSwapchainKHR newSwapChain;
 
-    if (device.fn.vkCreateSwapchainKHR(device, &createInfo, nullptr, &newSwapChain) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create swap chain!");
+    if (!device.checkLost("vkCreateSwapchainKHR", device.fn.vkCreateSwapchainKHR(device, &createInfo, nullptr, &newSwapChain))) {
+        return {};
     }
 
     if (oldSwapChain) {
@@ -97,7 +100,7 @@ std::vector<VkImage> VulkSwapChain::getSwapChainImages(VulkDevice& device, VkSwa
     return getVulkArray<VulkDevice&, VkSwapchainKHR, VkImage>(device, swapChain, device.fn.vkGetSwapchainImagesKHR);
 }
 
-VulkSwapChain::SwapChainSupportDetails VulkSwapChain::querySwapChainSupport(VkPhysicalDevice device, VkSurfaceKHR surface)
+VulkSwapChain::SwapChainSupportDetails VulkSwapChain::querySwapChainSupport(VulkDevice& device, VkSurfaceKHR surface)
 {
     VulkSwapChain::SwapChainSupportDetails details;
 
@@ -107,7 +110,10 @@ VulkSwapChain::SwapChainSupportDetails VulkSwapChain::querySwapChainSupport(VkPh
         return details;
     }
 
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &details.capabilities);
+    details.isLost = !device.checkLost("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, surface, &details.capabilities));
+    if (details.isLost) {
+        return details;
+    }
 
     details.formats = getVulkArray<VkPhysicalDevice, VkSurfaceKHR, VkSurfaceFormatKHR>(device, surface, vkGetPhysicalDeviceSurfaceFormatsKHR);
     details.presentModes = getVulkArray<VkPhysicalDevice, VkSurfaceKHR, VkPresentModeKHR>(device, surface, vkGetPhysicalDeviceSurfacePresentModesKHR);

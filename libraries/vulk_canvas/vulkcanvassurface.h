@@ -37,7 +37,8 @@ public:
     ~VulkCanvasSurface();
 
     // Sets the back end's target. The size is in pixels. Returns false if there is nothing to
-    // draw to this time, for example because the window is minimized.
+    // draw to this time, for example because the window is minimized or the
+    // graphics card is lost.
     bool beginFrame(VulkCanvasBackend& backend, uint32_t newWidth, uint32_t newHeight);
 
     // Shows the frame
@@ -51,7 +52,7 @@ public:
 
 private:
     void configure(uint32_t newWidth, uint32_t newHeight);
-    void waitUntilFree();
+    bool waitUntilFree(); // false if the graphics card is lost
 };
 
 #endif // VULKCANVASSURFACE_H
