@@ -42,7 +42,7 @@ These are in the [examples](https://github.com/mssmcs/mssm_examples). [Start a p
 | `planet_tour` | A loading screen for large files |
 | `night_street` | Several lights at night, a wet road and a polished car |
 | `metal_balls` | A sky that metal and polished things reflect |
-| `forest` | 40,000 trees on hills, drawn with one call for each kind |
+| `forest` | A lifelike forest: trees with leaves, grass, haze, and paths over the hills |
 | `barrel_hill` | 3D physics: barrels that roll down a hill and knock over a wall, and a player who walks there |
 
 ## Finding out more
