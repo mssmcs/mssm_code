@@ -121,7 +121,7 @@ while (g.draw()) {
 
 Both files came with your project. Leave out the width and height to draw a picture in its own size.
 
-`g.music("song.mp3")` plays music that repeats, and `g.stopMusic()` stops it.
+`g.music("song.mp3")` plays music that repeats, and `g.stopMusic()` stops it. `g.music("song.mp3", 0.5, false)` plays it once, at half the volume. To start the next song then, check `g.isMusicPlaying()` in the loop.
 
 ## Random numbers
 
