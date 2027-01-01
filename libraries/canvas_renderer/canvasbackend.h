@@ -135,6 +135,9 @@ struct CanvasInstance {
     // For a cut-out, what is less opaque than this in the texture isn't there. See CanvasDraw3d::isCutOut.
     float cutOut{0};
 
+    // How far its vertices are on their way to the mesh's next shape, from 0 to 1. See CanvasBackend::setNextShape.
+    float toNextShape{0};
+
     // How the wind moves it. Its foot is at this y in the mesh's coordinates, and it's this high above that.
     float swayBottom{0};
     float swayHeight{0};
@@ -466,6 +469,9 @@ public:
     {
         throw std::logic_error("This graphics back end can't draw simpler meshes");
     }
+    // Gives a mesh a second place for each of its vertices. CanvasInstance::toNextShape moves them there in a
+    // straight line. Only the pos of these vertices counts. Without this, they stay where they are.
+    virtual void setNextShape(MeshId /*mesh*/, const std::vector<Vertex3dUV>& /*vertices*/) {}
     virtual void destroyMesh(MeshId /*mesh*/) {}
 
     // Whether it can draw what has CanvasDraw3d::isCutOut. Without it, there are none, and pictures that

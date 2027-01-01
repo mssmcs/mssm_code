@@ -66,6 +66,7 @@ public:
     MeshId createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices) override;
     MeshId createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices) override;
     MeshId createSimplerMesh(MeshId mesh, const std::vector<uint32_t>& indices) override;
+    void setNextShape(MeshId mesh, const std::vector<Vertex3dUV>& vertices) override;
     void destroyMesh(MeshId mesh) override;
     bool hasEffects() const override { return true; }
     bool hasCutOuts() const override { return true; }

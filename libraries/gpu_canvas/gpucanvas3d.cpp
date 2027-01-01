@@ -42,7 +42,8 @@ void copy(float (&to)[3], const Vec3f& from)
     to[2] = from.z;
 }
 
-// How the vertices of 3D shapes are laid out, and the instances, which come second
+// How the vertices of 3D shapes are laid out, the instances, which come second, and the vertices again in their next
+// shape. A mesh without one uses its own vertices there.
 std::vector<GpuVertexBuffer> vertexBuffers(bool hasBones)
 {
     using Type = GpuVertexValue::Type;
@@ -66,11 +67,13 @@ std::vector<GpuVertexBuffer> vertexBuffers(bool hasBones)
     instances.values.push_back({Type::Uint, offsetof(CanvasInstance, firstBone)});
     static_assert(offsetof(CanvasInstance, metal) == offsetof(CanvasInstance, roughness) + sizeof(float));
     static_assert(offsetof(CanvasInstance, cutOut) == offsetof(CanvasInstance, metal) + sizeof(float));
-    instances.values.push_back({Type::Float3, offsetof(CanvasInstance, roughness)});
+    static_assert(offsetof(CanvasInstance, toNextShape) == offsetof(CanvasInstance, cutOut) + sizeof(float));
+    instances.values.push_back({Type::Float4, offsetof(CanvasInstance, roughness)});
     static_assert(offsetof(CanvasInstance, sway) == offsetof(CanvasInstance, swayBottom) + 2 * sizeof(float));
     static_assert(offsetof(CanvasInstance, cardRadius) == offsetof(CanvasInstance, swayBottom) + 3 * sizeof(float));
     instances.values.push_back({Type::Float4, offsetof(CanvasInstance, swayBottom)});
-    return {vertices, instances};
+    const GpuVertexBuffer next{.vertexSize = vertices.vertexSize, .values = {{Type::Float3, offsetof(Vertex3dUV, pos)}}, .firstLocation = 15};
+    return {vertices, instances, next};
 }
 
 } // namespace
@@ -274,10 +277,12 @@ void GpuCanvas3d::drawCopies(GpuPass& pass, const GpuMeshes::Mesh* mesh, const T
     const GpuRange copies{draw.firstInstance, draw.instanceCount};
     if (!mesh) {
         pass.setVertices(0, vertices.get());
+        pass.setVertices(2, vertices.get());
         pass.draw({draw.firstVertex, draw.vertexCount}, copies);
     }
     else {
         pass.setVertices(0, *mesh->vertices);
+        pass.setVertices(2, mesh->nextShape ? *mesh->nextShape : *mesh->vertices);
         pass.setIndices(*mesh->indices);
         pass.drawIndexed(mesh->indexCount, copies);
     }

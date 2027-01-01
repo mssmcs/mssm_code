@@ -48,6 +48,11 @@ TEST(WebGpuLastingBackend, RestoresEverythingAfterTheGpuIsLost)
     MeshId original = backend.createMesh(corners, {0, 1, 2, 0, 2, 3});
     MeshId simpler = backend.createSimplerMesh(original, {0, 1, 2});
     backend.destroyMesh(original); // the simpler one stays
+    auto moved = corners;
+    for (auto& corner : moved) {
+        corner.pos.x -= 0.5f;
+    }
+    backend.setNextShape(simpler, moved);
 
     const std::string code = "fn effect(uv: vec2f) -> vec4f { return vec4f(uv, 0.0, 1.0); }";
     EffectId goneEffect = backend.createEffect(code, "gone", EffectBlend::over).id;
@@ -75,10 +80,12 @@ TEST(WebGpuLastingBackend, RestoresEverythingAfterTheGpuIsLost)
     mat4x4_identity(instance.model);
     instance.glows = 1;
     frame.instances.push_back(instance);
+    instance.toNextShape = 1;
+    frame.instances.push_back(instance);
     CanvasDraw3d draw3d;
     draw3d.mesh = simpler;
     draw3d.clip = draw.clip;
-    draw3d.instanceCount = 1;
+    draw3d.instanceCount = 2;
     mat4x4_identity(draw3d.viewProjection);
     frame.draws3d.push_back(draw3d);
 
@@ -93,6 +100,7 @@ TEST(WebGpuLastingBackend, RestoresEverythingAfterTheGpuIsLost)
     EXPECT_EQ(before[15 * 40 + 15], YELLOW);
     EXPECT_NE(before[10 * 40 + 30], BLACK); // the effect
     EXPECT_EQ(before[35 * 40 + 35], PURPLE);
+    EXPECT_EQ(before[37 * 40 + 18], PURPLE); // the second one, in the next shape
     EXPECT_EQ(before[35 * 40 + 5], BLACK);
 
     wgpuDeviceDestroy(context.getDevice());

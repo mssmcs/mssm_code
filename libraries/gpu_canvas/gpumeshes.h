@@ -18,6 +18,7 @@ public:
         std::unique_ptr<GpuBuffer> indices;
         uint32_t                   indexCount;
         bool                       hasBones;
+        std::unique_ptr<GpuBuffer> nextShape{}; // null if it has none
     };
 
 private:
@@ -38,6 +39,7 @@ public:
     MeshId create(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices);
     MeshId create(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices);
     MeshId createSimpler(MeshId mesh, const std::vector<uint32_t>& indices);
+    void setNextShape(MeshId mesh, const std::vector<Vertex3dUV>& vertices);
     void destroy(MeshId mesh) { meshes.erase(mesh); }
 
     const Mesh* find(MeshId mesh) const { return mesh == NoMesh ? nullptr : &meshes.at(mesh); } // null for NoMesh

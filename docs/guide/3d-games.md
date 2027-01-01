@@ -566,7 +566,7 @@ while (oaks.size() < 1000) {
 Put `walls.add(oaks, {{0, -4, 0}, {0.5, 4, 0.5}});` after the `walls`, so that the trunks stop the player, and `oaks.draw(g);` in the loop.
 
 - **Your own shapes can have leaves too.** Use a picture with see-through parts, and say that it's cut out: `Material{.picture = Image(g, "grass_blades.png"), .isCutOut = true}`. The `forest` example makes its grass that way.
-- **Far trees have fewer and larger leaves.** The library does that, because thousands of trees with all of their leaves would take too long to draw. In `ModelCopies`, the farthest ones are only flat pictures, which the library takes when it loads the model file. The player can change how soon it starts with "Far detail" in the [settings panel](settings.md).
+- **Far trees have fewer and larger leaves.** The library does that, because thousands of trees with all of their leaves would take too long to draw. The leaves shrink and grow slowly while you walk, so you don't see a jump. In `ModelCopies`, the farthest ones are only flat pictures, which the library takes when it loads the model file. The player can change how soon it starts with "Far detail" in the [settings panel](settings.md).
 - **There's always too much grass.** The example only has it around the player, and adds more while the player walks.
 
 ### Wind

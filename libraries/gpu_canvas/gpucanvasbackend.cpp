@@ -59,6 +59,11 @@ MeshId GpuCanvasBackend::createSimplerMesh(MeshId original, const std::vector<ui
     return meshes.createSimpler(original, indices);
 }
 
+void GpuCanvasBackend::setNextShape(MeshId mesh, const std::vector<Vertex3dUV>& vertices)
+{
+    meshes.setNextShape(mesh, vertices);
+}
+
 void GpuCanvasBackend::destroyMesh(MeshId mesh)
 {
     meshes.destroy(mesh);

@@ -5,6 +5,7 @@ struct VertexInput {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
+    @location(15) nextPosition: vec3f, // see CanvasInstance::toNextShape
 }
 
 // The same as CanvasInstance in canvasbackend.h
@@ -16,7 +17,7 @@ struct Instance {
     @location(10) tint: vec4f,
     @location(11) glows: vec2f, // glows and halo
     @location(12) firstBone: u32, // of a mesh with bones
-    @location(13) material: vec3f, // roughness, metal and cutOut
+    @location(13) material: vec4f, // roughness, metal, cutOut and toNextShape
     @location(14) sway: vec4f, // bottom, height and how easily it bends. The last is cardRadius.
 }
 
@@ -40,7 +41,7 @@ fn transform(input: VertexInput, instance: Instance, model: mat4x4f) -> Vertex {
     }
 
     let color = select(input.color, vec4f(1.0, 1.0, 1.0, input.color.a), (settings.flags & 256) != 0);
-    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, uvOf(input, instance), color * instance.tint, instance.glows, instance.material, input.color.rgb, cardRadius(instance));
+    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, uvOf(input, instance), color * instance.tint, instance.glows, instance.material.xyz, input.color.rgb, cardRadius(instance));
 }
 
 @vertex

@@ -287,7 +287,13 @@ MeshId CanvasRenderer::versionToDraw(CanvasMesh& mesh, const std::optional<MeshB
         return mesh.id();
     }
     updateViewProjection();
-    const Vec3f& c = box->center;
+    auto [distance, scale] = nearestPoint(*box, model);
+    return versionToDraw(mesh, distance, scale);
+}
+
+CanvasRenderer::Nearest CanvasRenderer::nearestPoint(const MeshBox& box, const mat4x4& model) const
+{
+    const Vec3f& c = box.center;
     float offset = 0; // from the camera to the center, squared
     float scale = 0;  // the largest, also squared
     const float eye[] = {static_cast<float>(camera.camera.x), static_cast<float>(camera.camera.y), static_cast<float>(camera.camera.z)};
@@ -297,10 +303,9 @@ MeshId CanvasRenderer::versionToDraw(CanvasMesh& mesh, const std::optional<MeshB
         scale = std::max(scale, model[i][0] * model[i][0] + model[i][1] * model[i][1] + model[i][2] * model[i][2]);
     }
     scale = std::sqrt(scale);
-    const Vec3f& half = box->halfSize;
+    const Vec3f& half = box.halfSize;
     float radius = std::sqrt(half.x * half.x + half.y * half.y + half.z * half.z) * scale;
-    float nearest = std::sqrt(offset) - radius;
-    return versionToDraw(mesh, nearest, scale);
+    return {std::sqrt(offset) - radius, scale};
 }
 
 CanvasRenderer::Range CanvasRenderer::distancesTo(const CopiesArea& area) const
@@ -335,14 +340,26 @@ std::optional<MeshId> CanvasRenderer::versionToDraw(CanvasMesh& mesh, const Copi
 // The distance is to the nearest point
 MeshId CanvasRenderer::versionToDraw(const CanvasMesh& mesh, float distance, float scale) const
 {
+    return mesh.idWithin(maxErrorAt(distance, scale));
+}
+
+float CanvasRenderer::maxErrorAt(float distance, float scale) const
+{
     const float maxPixels = static_cast<float>(0.5 / farDetail); // that its surface can move
-    return distance > 0 && scale > 0 ? mesh.idWithin(maxPixels * distance / (pixelsPerUnit * scale)) : mesh.id();
+    return distance > 0 && scale > 0 ? maxPixels * distance / (pixelsPerUnit * scale) : 0.0f;
+}
+
+float CanvasRenderer::toNextShape(const CanvasMesh& mesh, MeshId version, const mat4x4& model)
+{
+    updateViewProjection();
+    auto [distance, scale] = nearestPoint(mesh.getBox(), model);
+    return mesh.toNextShape(version, maxErrorAt(distance, scale));
 }
 
 bool CanvasRenderer::isFarPicture(const FarPicture& picture, float distance, float scale) const
 {
     // The pictures are 128 pixels wide, so they would look sharp for longer, but not like something solid
-    constexpr double MostPixels = 64;
+    constexpr double MostPixels = 96;
     return picture.radius > 0 && distance * MostPixels > 2 * picture.radius * scale * pixelsPerUnit * farDetail;
 }
 
@@ -1081,6 +1098,9 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     auto& shadows = frame.shadows;
     std::optional<MeshBox> box = canvasMesh.boxWith(look.bones);
     MeshId version = versionToDraw(canvasMesh, box, model); // its shadow has the same one
+    if (canvasMesh.changesSmoothly()) {
+        instance.toNextShape = toNextShape(canvasMesh, version, model);
+    }
     if (box) {
         box = swayingBox(*box, frame.wind, instance);
     }
@@ -1166,7 +1186,8 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
             kind.isOccluded = kind.isOpaque && !look.glows && updateOcclusion();
         }
         const bool canBeFar = look.farPicture.radius > 0;
-        auto sameVersion = canBeFar ? std::nullopt : versionToDraw(canvasMesh, area);
+        // A smooth change ends where that copy gets its next version, which isn't the same for the whole area
+        auto sameVersion = canBeFar || canvasMesh.changesSmoothly() ? std::nullopt : versionToDraw(canvasMesh, area);
         if (sameVersion) {
             addCopies(mesh, canvasMesh, *sameVersion, inArea, instance, kind, isHidden);
             continue;
@@ -1220,6 +1241,9 @@ void CanvasRenderer::addCopies(const StaticMesh& mesh, CanvasMesh& canvasMesh, M
     for (const auto& copy : copies) {
         mat4x4_dup(instance.model, copy.modelMatrix);
         instance.tint = copy.tint;
+        if (canvasMesh.changesSmoothly()) {
+            instance.toNextShape = toNextShape(canvasMesh, version, copy.modelMatrix);
+        }
         instances->push_back(instance);
         if (!isHidden) {
             addDetailMarker(canvasMesh, version, instance);

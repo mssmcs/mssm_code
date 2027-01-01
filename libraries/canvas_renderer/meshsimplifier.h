@@ -19,6 +19,10 @@ struct SimplerMesh {
     std::vector<Vertex3dUV> vertices; // empty if it uses some of the full mesh's
     std::vector<uint32_t> indices;  // 3 for each triangle
     float                 error{0}; // about how far its surface is from the full mesh on average, in the mesh's units
+
+    // For a smooth change to this one: where each vertex of the version before it goes until it looks the same
+    // as this. That's the full mesh for the first one. Empty if it can't be smooth.
+    std::vector<Vertex3dUV> versionBefore;
 };
 
 // From the one with the most triangles to the one with the fewest. A mesh that can't lose many
@@ -27,7 +31,8 @@ std::vector<SimplerMesh> simplify(const std::vector<Vertex3dUV>& vertices, const
 
 // The same for a cut-out, such as the leaves of a tree. A flat leaf can't have fewer triangles, so this
 // leaves out more and more of them, and makes the others larger. The error is chosen by how that looks,
-// because the surface doesn't stay in place. Without many leaves, this does the same as simplify.
+// because the surface doesn't stay in place. The changes are smooth: leaves shrink until they are gone, while
+// the others grow. Without many leaves, this does the same as simplify.
 std::vector<SimplerMesh> simplifyLeaves(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices);
 
 // Simplifies meshes in another thread while the program goes on, because a large one takes a while

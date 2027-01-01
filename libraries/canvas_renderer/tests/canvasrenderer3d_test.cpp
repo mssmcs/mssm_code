@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -1358,6 +1359,47 @@ TEST(MeshSimplifierTest, TreesGetFewerButLargerLeaves)
     }
 }
 
+// Each version turns into the next one without a jump, because what isn't in the next one has no size at the end
+TEST(MeshSimplifierTest, LeavesChangeSmoothly)
+{
+    auto tree = treeTriangles(2000);
+    auto versions = simplifyLeaves(tree.vertices, tree.indices);
+    ASSERT_EQ(versions.size(), 4u);
+    const std::vector<Vertex3dUV>* before = &tree.vertices;
+    for (auto& version : versions) {
+        ASSERT_EQ(version.versionBefore.size(), before->size());
+        std::set<std::array<float, 3>> places;
+        for (auto& vertex : version.vertices) {
+            places.insert({vertex.pos.x, vertex.pos.y, vertex.pos.z});
+        }
+        size_t numLeaves = 0, numLeft = 0;
+        for (size_t i = 0; i < before->size(); i += 4) { // every leaf has four
+            const auto* corners = &version.versionBefore[i];
+            if (i == 0) {
+                for (size_t j = 0; j < 4; j++) {
+                    EXPECT_EQ((Vec3d{corners[j].pos} - Vec3d{(*before)[i + j].pos}).magnitude(), 0); // the trunk stays
+                }
+                continue;
+            }
+            numLeaves++;
+            const bool isLeft = (Vec3d{corners[2].pos} - Vec3d{corners[0].pos}).magnitude() > 0.1;
+            numLeft += isLeft ? 1 : 0;
+            for (size_t j = 0; j < 4; j++) {
+                if (isLeft) {
+                    EXPECT_TRUE(places.contains({corners[j].pos.x, corners[j].pos.y, corners[j].pos.z}));
+                }
+                else {
+                    EXPECT_LT((Vec3d{corners[j].pos} - Vec3d{corners[0].pos}).magnitude(), 1e-4);
+                }
+                EXPECT_LT((Vec3d{corners[j].pos} - Vec3d{(*before)[i + j].pos}).magnitude(), 1.5); // it doesn't fly around
+            }
+        }
+        EXPECT_EQ(4 + numLeft * 4, version.vertices.size());
+        EXPECT_LT(numLeft, numLeaves);
+        before = &version.vertices;
+    }
+}
+
 TEST(MeshSimplifierTest, CutOutsWithoutManyLeavesAreLikeOthers)
 {
     auto ball = ballTriangles(10, WHITE);
@@ -2221,6 +2263,57 @@ TEST_F(CanvasRendererShadowTest, OnlyTheFirstCameraAndLightHaveThem)
     EXPECT_EQ(castersIn(2).size(), 2u);
 }
 
+TEST_F(CanvasRendererVersionsTest, LeavesAreOnTheirWayToTheNextVersion)
+{
+    backend.allowsCutOuts = true;
+    CanvasImageLoader images{backend};
+    Image             leaf{images, 1, 1, WHITE, true};
+    StaticMesh        leaves{loader, treeTriangles(2000), leaf, SurfaceMaps{.cutOut = 0.5}};
+    StaticMesh        ball{loader, ballTriangles(1, WHITE)};
+    loader.finishSimplifying();
+    canvas->setFarDetail(8); // so the first change is not right in front of the tree
+    for (bool isCopy : {false, true}) {
+        MeshId previous = 0;
+        float  before = 0;
+        int    numChanges = 0;
+        for (float distance = 8; distance < 1000; distance *= 1.01f) {
+            look();
+            mat4x4_translate(model, 0, 0, -distance);
+            if (isCopy) {
+                MeshCopy copy;
+                mat4x4_dup(copy.modelMatrix, model);
+                const CopiesArea area{.numCopies = 1, .center = {0, 3.5f, -distance}, .halfSize = {2.2f, 3.6f, 2.2f}, .largestScale = 1};
+                canvas->drawCopies(leaves, std::span{&copy, 1}, std::span{&area, 1}, {});
+            }
+            else {
+                canvas->drawMesh(leaves, model);
+            }
+            auto& draws = finish();
+            ASSERT_EQ(draws.size(), 1u);
+            const float now = backend.frame.instances.at(draws[0].firstInstance).toNextShape;
+            if (previous != 0 && draws[0].mesh != previous) {
+                EXPECT_GT(before, 0.9f) << distance;
+                EXPECT_LT(now, 0.1f) << distance;
+                numChanges++;
+            }
+            else {
+                EXPECT_GE(now, before) << distance;
+            }
+            previous = draws[0].mesh;
+            before = now;
+        }
+        EXPECT_EQ(numChanges, 4);
+        EXPECT_EQ(before, 0); // the last one has no next one
+    }
+    for (float distance : {3.0f, 30.0f, 300.0f}) {
+        look();
+        mat4x4_translate(model, 0, 0, -distance);
+        canvas->drawMesh(ball, model);
+        auto& draws = finish();
+        EXPECT_EQ(backend.frame.instances.at(draws[0].firstInstance).toNextShape, 0);
+    }
+}
+
 TEST_F(CanvasRendererVersionsTest, FarCopiesAreDrawnAsFlatPictures)
 {
     StaticMesh tree{loader, ballTriangles(1, WHITE, 8)};
@@ -2255,8 +2348,8 @@ TEST_F(CanvasRendererVersionsTest, FarCopiesAreDrawnAsFlatPictures)
             for (auto& draw : backend.frame.draws3d) {
                 for (uint32_t i = 0; i < draw.instanceCount; i++) {
                     auto& instance = backend.frame.instances.at(draw.firstInstance + i);
-                    // It's 10 wide, and 100 pixels wide at a distance of 10. The picture starts at 64 pixels.
-                    const bool isFar = -instance.model[3][2] * 64 > 10 * 100 * instance.model[0][0] * detail;
+                    // It's 10 wide, and 100 pixels wide at a distance of 10. The picture starts at 96 pixels.
+                    const bool isFar = -instance.model[3][2] * 96 > 10 * 100 * instance.model[0][0] * detail;
                     EXPECT_EQ(draw.mesh, ids[isFar ? 1 : 0]) << instance.model[3][2];
                     EXPECT_EQ(instance.cardRadius, isFar ? 5.0f : 0.0f);
                     numDrawn++;

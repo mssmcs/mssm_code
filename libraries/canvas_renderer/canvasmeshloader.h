@@ -43,6 +43,7 @@ private:
     struct Version {
         MeshId mesh;
         float  error; // see SimplerMesh
+        bool   isSmooth; // whether the version before it can change to this one smoothly
     };
     std::vector<Version>                 simplerVersions;
     std::shared_ptr<MeshSimplifier::Job> simplifying; // null when they're here, or if there aren't any
@@ -73,6 +74,9 @@ public:
     }
     // The version with the fewest triangles whose surface is at most this far from the full mesh
     MeshId       idWithin(float maxError) const;
+    // How far that version is on its way to the next one, from 0 to 1, if the surface can move this far
+    float        toNextShape(MeshId version, float maxError) const;
+    bool         changesSmoothly() const { return !simplerVersions.empty() && simplerVersions.front().isSmooth; }
     int          versionNumber(MeshId version) const; // 0 for the full mesh, and 1 for the next simpler one
     const MeshBox& getBox() const { return box; } // bones can move vertices out of it
     // A box around the mesh with its bones like this. It can be larger than the smallest one.

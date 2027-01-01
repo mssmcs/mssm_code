@@ -763,7 +763,7 @@ TEST_F(ModelFileTest, FarCopiesOfATreeAreFlatPictures)
 
     CanvasRenderer canvas{backend};
     auto numCards = [&](auto draw) {
-        canvas.beginFrame(200, 100);
+        canvas.beginFrame(400, 200);
         canvas.setCameraParams({0, 0, 0}, {0, 0, -1}, {0, 1, 0}, 1, 10000);
         draw();
         canvas.endFrame();

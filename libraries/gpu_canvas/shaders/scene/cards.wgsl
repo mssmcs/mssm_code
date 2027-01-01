@@ -36,7 +36,8 @@ fn placeInWorld(model: mat4x4f, input: VertexInput, instance: Instance) -> vec3f
     if (instance.sway.w > 0.0) {
         return swayed(cardCorner(input.position, input.uv, instance).place, instance);
     }
-    return swayed((model * vec4f(input.position, 1.0)).xyz, instance);
+    let position = mix(input.position, input.nextPosition, instance.material.w);
+    return swayed((model * vec4f(position, 1.0)).xyz, instance);
 }
 
 fn uvOf(input: VertexInput, instance: Instance) -> vec2f {

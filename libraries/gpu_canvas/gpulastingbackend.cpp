@@ -85,6 +85,9 @@ void GpuLastingBackend::reconnect(std::unique_ptr<GpuCanvasBackend> restored)
         else {
             restored->createMesh(*mesh.skinnedVertices, mesh.indices);
         }
+        if (!mesh.nextShape.empty()) {
+            restored->setNextShape(id, mesh.nextShape);
+        }
     }
 
     for (const auto& [id, effect] : effects) {
@@ -144,14 +147,14 @@ void GpuLastingBackend::destroyTexture(TextureId texture)
 MeshId GpuLastingBackend::createMesh(const std::vector<Vertex3dUV>& vertices, const std::vector<uint32_t>& indices)
 {
     MeshId id = connected().createMesh(vertices, indices);
-    meshes.emplace(id, Mesh{std::make_shared<const std::vector<Vertex3dUV>>(vertices), nullptr, indices});
+    meshes.emplace(id, Mesh{std::make_shared<const std::vector<Vertex3dUV>>(vertices), nullptr, indices, {}});
     return id;
 }
 
 MeshId GpuLastingBackend::createMesh(const std::vector<SkinnedVertex>& vertices, const std::vector<uint32_t>& indices)
 {
     MeshId id = connected().createMesh(vertices, indices);
-    meshes.emplace(id, Mesh{nullptr, std::make_shared<const std::vector<SkinnedVertex>>(vertices), indices});
+    meshes.emplace(id, Mesh{nullptr, std::make_shared<const std::vector<SkinnedVertex>>(vertices), indices, {}});
     return id;
 }
 
@@ -159,8 +162,14 @@ MeshId GpuLastingBackend::createSimplerMesh(MeshId mesh, const std::vector<uint3
 {
     MeshId      id = connected().createSimplerMesh(mesh, indices);
     const auto& original = meshes.at(mesh);
-    meshes.emplace(id, Mesh{original.vertices, original.skinnedVertices, indices});
+    meshes.emplace(id, Mesh{original.vertices, original.skinnedVertices, indices, {}});
     return id;
+}
+
+void GpuLastingBackend::setNextShape(MeshId mesh, const std::vector<Vertex3dUV>& vertices)
+{
+    connected().setNextShape(mesh, vertices);
+    meshes.at(mesh).nextShape = vertices;
 }
 
 void GpuLastingBackend::destroyMesh(MeshId mesh)

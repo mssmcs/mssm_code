@@ -16,6 +16,11 @@ fn paintAt(vertex: Vertex) -> vec4f {
     return vertex.color * textureSample(image, textureSampler, vertex.uv);
 }
 
+// Some of the light on the back of a leaf comes through
+fn throughLeaf(surface: Surface, toLight: vec3f) -> vec3f {
+    return 0.35 * max(-dot(surface.normal, toLight), 0.0) * surface.color;
+}
+
 struct Pixel {
     light: vec3f,
     alpha: f32,
@@ -52,8 +57,11 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
 
     var surface: Surface;
     surface.position = vertex.worldPosition;
+    var fromMiddle = vec3f(0.0); // only for a card
     if (vertex.cardRadius > 0.0) {
         surface.position += (2.0 * inFront - 1.0) * vertex.cardRadius * flatNormal;
+        let toRight = direction(cross(vec3f(0.0, 1.0, 0.0), flatNormal));
+        fromMiddle = (2.0 * fract(vertex.uv.x * 4.0) - 1.0) * toRight + (2.0 * inFront - 1.0) * flatNormal; // 4 as in cards.wgsl
     }
     surface.normal = normal;
     surface.toCamera = toCamera;
@@ -68,12 +76,14 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
 
     let toLight = direction(settings.lightPosition - surface.position);
     var direct = reflected(surface, toLight);
-    if (any(direct > vec3f(0.0))) {
+    if (vertex.cardRadius > 0.0) {
+        direct = max(direct, throughLeaf(surface, toLight)) * lightAtCard(surface.position, fromMiddle, vertex.cardRadius, flatNormal, toLight);
+    }
+    else if (any(direct > vec3f(0.0))) {
         direct *= lightAt(surface.position, flatNormal, toLight);
     }
     else if (vertex.material.z > 0.0) {
-        // Some of the light on the back of a leaf comes through
-        direct = 0.35 * max(-dot(normal, toLight), 0.0) * surface.color * lightAt(surface.position, -flatNormal, toLight);
+        direct = throughLeaf(surface, toLight) * lightAt(surface.position, -flatNormal, toLight);
     }
     var ambient = 0.1 * surface.color;
     var skyLight = vec3f(0.0); // the program's light doesn't change this

@@ -198,6 +198,11 @@ private:
     MeshId versionToDraw(CanvasMesh& mesh, const std::optional<MeshBox>& box, const mat4x4& model);
     std::optional<MeshId> versionToDraw(CanvasMesh& mesh, const CopiesArea& area); // nothing if its copies need different ones
     MeshId versionToDraw(const CanvasMesh& mesh, float distance, float scale) const;
+    // How far a mesh's surface can move without looking different, in the mesh's own units
+    float maxErrorAt(float distance, float scale) const;
+    struct Nearest { float distance, scale; };
+    Nearest nearestPoint(const MeshBox& box, const mat4x4& model) const; // to the camera, and the largest scale
+    float toNextShape(const CanvasMesh& mesh, MeshId version, const mat4x4& model); // for CanvasInstance
 
     // Whether copies are so far away that a flat picture is drawn instead. distance is to them, and scale is the one of
     // their matrices.

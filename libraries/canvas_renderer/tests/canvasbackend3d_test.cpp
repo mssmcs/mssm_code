@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "canvasbackendtest.h"
+#include "softwarebackend.h"
 #include "testshapes.h"
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
@@ -74,6 +75,65 @@ protected:
         writer->finish();
     }
 };
+
+TEST_F(CanvasBackend3dTest, MeshesAndTheirShadowsMoveToTheNextShape)
+{
+    // A canvas without a GPU makes the frame. Only the square has a next shape, 12 to the right.
+    SoftwareBackend  software;
+    CanvasMeshLoader loader{software};
+    const auto       wall = square(-50, -50, 100, 0, WHITE);
+    const auto       small = square(-5, -5, 10, 4, RED);
+    StaticMesh       wallMesh{loader, wall};
+    StaticMesh       smallMesh{loader, small};
+    canvas = std::make_unique<CanvasRenderer>(software);
+    canvas->beginFrame(100, 60);
+    setCamera();
+    canvas->setLightParams({-40, 0, 20}, WHITE);
+    canvas->setShadowDistance(60);
+    canvas->drawMesh(wallMesh, model);
+    canvas->drawMesh(smallMesh, model);
+    canvas->endFrame();
+    CanvasFrame frame = software.frame;
+    ASSERT_EQ(frame.draws3d.size(), 2u);
+    ASSERT_FALSE(frame.shadows.casters.empty());
+
+    const MeshId wallId = backend().createMesh(wall.vertices, wall.indices);
+    const MeshId smallId = backend().createMesh(small.vertices, small.indices);
+    auto         next = small.vertices;
+    for (auto& vertex : next) {
+        vertex.pos.x += 12;
+    }
+    backend().setNextShape(smallId, next);
+    const MeshId firstOfSoftware = frame.draws3d[0].mesh;
+    for (auto& drawn : frame.draws3d) {
+        drawn.mesh = drawn.mesh == firstOfSoftware ? wallId : smallId;
+    }
+    for (auto& caster : frame.shadows.casters) {
+        caster.mesh = caster.mesh == firstOfSoftware ? wallId : smallId;
+    }
+    for (float part : {0.0f, 0.5f, 1.0f}) {
+        for (auto& instance : frame.instances) {
+            instance.toNextShape = part;
+        }
+        pixels = screen->draw(100, 60, [&] { backend().draw(frame); });
+        int left = 100, shadowEnd = 0;
+        for (int x = 0; x < 100; x++) {
+            if (at(x, 30).r > 2 * at(x, 30).g + 20) {
+                left = std::min(left, x);
+            }
+            else if (at(x, 30).r < 40) {
+                shadowEnd = x + 1;
+            }
+        }
+        EXPECT_NEAR(left, 41.7 + 20 * part, 1) << part;
+        EXPECT_NEAR(shadowEnd, 66.2 + 15 * part, 3) << part;
+        EXPECT_GT(at(1, 30).r, 40); // the wall stays
+        EXPECT_GT(at(98, 30).r, 40);
+    }
+    backend().destroyMesh(wallId);
+    backend().destroyMesh(smallId);
+    canvas.reset(); // before its back end
+}
 
 TEST_F(CanvasBackend3dTest, DrawsMeshInTheRightPlace)
 {
@@ -3559,6 +3619,37 @@ TEST_F(CanvasBackendFarPictureTest, OnlyWhatIsInFrontGetsLight)
         return int{at(50, 30).r};
     };
     EXPECT_GT(brightness(front), 2 * brightness(back));
+}
+
+// Its own shadow in the map is flat, and would make everything behind its middle dark
+TEST_F(CanvasBackendFarPictureTest, GetsDarkerWithTheWayThroughIt)
+{
+    StaticMesh mesh = card(pictures([](int) { return WHITE; }), pictures([](int) { return Color(128, 128, 255, 128); }));
+    canvas->setLightParams({400, 0, 120}, WHITE); // from the right
+    canvas->setShadowDistance(90);
+    look.glows = false;
+    canvas->beginFrame(100, 60);
+    lookFrom(0);
+    drawCopy(mesh);
+    finish();
+    EXPECT_GT(at(58, 30).r, 2 * at(42, 30).r);
+    for (int x = 42; x < 58; x++) {
+        EXPECT_GE(at(x + 1, 30).r + 1, at(x, 30).r) << x;
+        EXPECT_LT(at(x + 1, 30).r - at(x, 30).r, 40) << x; // without a line
+    }
+
+    // Something else between it and the light still makes it dark
+    StaticMesh wall{*loader, square(-25, -25, 50, 0, WHITE)};
+    const int  without = at(55, 30).r;
+    mat4x4     turned;
+    mat4x4_translate(turned, 30, 0, 9);
+    mat4x4_rotate_Y(turned, turned, 1.28f);
+    canvas->beginFrame(100, 60);
+    lookFrom(0);
+    canvas->drawMesh(wall, turned);
+    drawCopy(mesh);
+    finish();
+    EXPECT_LT(at(55, 30).r, without / 2);
 }
 
 TEST_F(CanvasBackendFarPictureTest, MarkerIsAboveItAndBehindWhatIsInFront)
