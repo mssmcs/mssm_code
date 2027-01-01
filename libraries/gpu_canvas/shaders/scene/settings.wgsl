@@ -16,6 +16,8 @@ struct Settings {
     haze: f32, // also
     hazeFall: f32, // also
     background: vec3f,
+    windTime: f32, // as in CanvasWind
+    wind: vec4f, // how far the air moved, and its speed, both in x and z
     lightViews: array<mat4x4f, 6>, // from the world to the shadow map
 }
 

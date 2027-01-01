@@ -8,6 +8,7 @@
 #include <compare>
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -133,6 +134,22 @@ struct CanvasInstance {
 
     // For a cut-out, what is less opaque than this in the texture isn't there. See CanvasDraw3d::isCutOut.
     float cutOut{0};
+
+    // How the wind moves it. Its foot is at this y in the mesh's coordinates, and it's this high above that.
+    float swayBottom{0};
+    float swayHeight{0};
+    float sway{0}; // how easily it bends, or 0 if it stays still
+};
+
+// The same for everything in a frame. Only what has a sway moves.
+struct CanvasWind {
+    // What goes on and on starts over in time, so the numbers stay precise
+    static constexpr double TimePeriod = 20 * std::numbers::pi;   // in seconds
+    static constexpr double MovedPeriod = 200 * std::numbers::pi; // in the world's units
+
+    float time{0};
+    float moved[2]{}; // how far the air went so far, in x and z
+    float speed[2]{}; // in units per second
 };
 
 // The pictures of a mesh's SurfaceMaps. Any of them can be NoTexture. They repeat like the texture,
@@ -363,6 +380,7 @@ struct CanvasFrame {
     std::vector<CanvasLight>  lights;  // these shine on all of draws3d, except for lines
     CanvasShadows shadows;
     CanvasOcclusion occlusion;
+    CanvasWind wind;
 
     // How strong the strongest halo is: 1 is normal. If it's 0, no shape has one. See numHaloSizes.
     float glow{0};

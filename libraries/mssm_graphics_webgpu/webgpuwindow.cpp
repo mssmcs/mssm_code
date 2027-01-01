@@ -93,7 +93,7 @@ bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
     canvas->setGlowAllowed(settings().glow);
     canvas->setOcclusionAllowed(settings().ambientOcclusion);
     canvas->setFarDetail(static_cast<int>(settings().farDetail) / 100.0);
-    canvas->beginFrame(width(), height());
+    canvas->beginFrame(width(), height(), elapsedSeconds());
 
     // The size in pixels, which is larger than width() and height() on some high resolution screens
     int pixelWidth{};

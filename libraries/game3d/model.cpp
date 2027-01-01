@@ -84,6 +84,7 @@ Model::Model(std::shared_ptr<const Parts> parts, double yaw) : parts{std::move(p
         box.add(yaw == 0 ? Vec3d{corner} : turn * Vec3d{corner});
     }
     sizeOfBox = box.size();
+    bottom = box.low.y;
 }
 
 Model Model::box(Loader3d g, Vec3d size, const Paint& paint)
@@ -405,6 +406,10 @@ void Model::draw(Canvas3d& g, const mat4x4& modelMatrix, const MeshLook& look) c
     mat4x4 matrix;
     mat4x4_mul(matrix, modelMatrix, turn);
     MeshLook meshLook = look;
+    if (look.sway > 0) { // all parts bend together
+        meshLook.swayBottom = bottom;
+        meshLook.swayHeight = sizeOfBox.y;
+    }
     if (look.bones.empty()) {
         meshLook.bones = parts->bones;
     }

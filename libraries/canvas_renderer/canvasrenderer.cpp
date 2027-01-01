@@ -117,8 +117,9 @@ CanvasRenderer::~CanvasRenderer()
     backend.destroyTexture(fontAtlas);
 }
 
-void CanvasRenderer::beginFrame(int width, int height)
+void CanvasRenderer::beginFrame(int width, int height, double seconds)
 {
+    moveWind(seconds);
     frame.width = width;
     frame.height = height;
     frame.vertices.clear();

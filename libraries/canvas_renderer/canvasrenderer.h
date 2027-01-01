@@ -88,6 +88,9 @@ private:
     double haze{0};     // the same as in CanvasDraw3d
     double hazeFall{0};
 
+    double windTime{0}; // the same as in CanvasWind, but more precise
+    double airMoved[2]{};
+
     double glow{1};        // of the program
     double brightGlow{0};  // the same for what is brighter than white. 0 is off.
     bool   hasGlow{true};  // whether the player wants it
@@ -199,7 +202,8 @@ private:
         bool isOccluded;
         bool isCutOut; // only if it's opaque
     };
-    CanvasInstance instanceWith(const MeshLook& look, const SurfaceMaps& maps) const; // without its place and bones
+    CanvasInstance instanceWith(const MeshLook& look, const CanvasMesh& mesh) const;
+    void moveWind(double seconds); // without its place and bones
     // Returns which draw copies of this version can join, or nothing if everything is clipped
     std::optional<size_t> drawFor(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const MeshKind& kind);
     // The instance has all that they have in common
@@ -221,7 +225,8 @@ public:
 
     // Call these around each frame. The size is the window's size in its own units,
     // which are the units that mouse positions use.
-    void beginFrame(int width, int height);
+    // The seconds since the last frame are for the wind
+    void beginFrame(int width, int height, double seconds = 0);
     void endFrame();
 
     // These are for the player's settings, so they apply to all of a frame. Call them before beginFrame.
@@ -305,6 +310,7 @@ public:
     void setAmbientOcclusion(double distance, double amount = 1) override;
     void setExposure(double amount) override;
     void setHaze(double distance, double height = 0) override;
+    void setWind(Vec3d velocity) override;
 
     // The mesh must come from a CanvasMeshLoader with the same back end. Nothing is sent to it
     // if the mesh and its shadow are completely out of view.

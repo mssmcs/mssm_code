@@ -65,6 +65,15 @@ struct MeshLook {
 
     // For a mesh of SkinnedVertex: where its bones are now. They're copied during drawMesh.
     std::span<const BoneMatrix> bones{};
+
+    // How easily the wind bends it: 1 is like a tree, and 5 like grass. 0 stays still. See setWind. A mesh with
+    // bones doesn't bend.
+    double sway{0};
+
+    // Where the whole plant starts and how high it is, in the mesh's coordinates, if this mesh is only a part
+    // of it. Otherwise a crown would bend as if it stood on the ground.
+    double swayBottom{0};
+    double swayHeight{0}; // 0 is for the mesh's own
 };
 
 // One of many copies of a mesh, for drawCopies
@@ -182,6 +191,12 @@ public:
     // there is half as much as at a height of 0, at twice the height a quarter, and so on.
     virtual void setHaze(double distance, double height = 0) = 0;
 
+    // Lets the wind blow. The vector says where it blows to, and its length is how fast, in units per second: 3
+    // is a light wind, and 10 a strong one. Its y does nothing. It only moves what has a sway, such as
+    // trees. There is no wind at first, and {0, 0, 0} stops it. It stays until it's set again. A
+    // frame only has one wind, so set it before drawing.
+    virtual void setWind(Vec3d velocity) = 0;
+
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;
 
     // Looks like drawMesh for each of the copies, and is faster if there are many. They have their
@@ -281,6 +296,7 @@ public:
     void setAmbientOcclusion(double distance, double amount = 1) override { canvas->setAmbientOcclusion(distance, amount); }
     void setExposure(double amount) override { canvas->setExposure(amount); }
     void setHaze(double distance, double height = 0) override { canvas->setHaze(distance, height); }
+    void setWind(Vec3d velocity) override { canvas->setWind(velocity); }
     void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) override { canvas->drawMesh(mesh, modelMatrix, look); }
     void drawCopies(const StaticMesh& mesh, std::span<const MeshCopy> copies, std::span<const CopiesArea> areas, const MeshLook& look = {}) override { canvas->drawCopies(mesh, copies, areas, look); }
     std::unique_ptr<ITriWriter<Vertex3dUV>> getTriangleWriter(uint32_t triCount) override { return canvas->getTriangleWriter(triCount); }

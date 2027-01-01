@@ -196,6 +196,30 @@ constexpr double MaxExposure = 1000;
 constexpr double MaxOcclusion = 100;
 constexpr double MaxOcclusionDistance = 1e9; // its square still fits in a float
 
+constexpr double MaxWind = 1000;
+constexpr double MaxSway = 1000;
+
+// The farthest that the wind can move any part of a plant in any direction, for how high it is and how far
+// it reaches to the side. The numbers are from swayed in wind.wgsl, with the largest gust.
+float farthestSway(const CanvasWind& wind, float sway, float height, float reach)
+{
+    const float speed = std::hypot(wind.speed[0], wind.speed[1]);
+    const float bend = std::min(1.7f * 0.006f * speed * sway, 1.0f) * height;
+    const float shake = 0.0035f * speed * std::min(sway, 1.0f);
+    return bend + shake * (reach + std::numbers::sqrt3_v<float> * height);
+}
+
+// A box that it stays in, both in the mesh's coordinates
+MeshBox swayingBox(const MeshBox& box, const CanvasWind& wind, const CanvasInstance& instance)
+{
+    if (instance.sway <= 0) {
+        return box;
+    }
+    const float reach = std::hypot(std::abs(box.center.x) + box.halfSize.x, std::abs(box.center.z) + box.halfSize.z);
+    const float more = farthestSway(wind, instance.sway, instance.swayHeight, reach);
+    return {box.center, {box.halfSize.x + more, box.halfSize.y + more, box.halfSize.z + more}};
+}
+
 bool isSame(const Vec3d& a, const Vec3d& b)
 {
     return a.x == b.x && a.y == b.y && a.z == b.z;
@@ -532,7 +556,7 @@ void CanvasRenderer::sortCastersByView()
                 auto bent = bentBoxes.find(instance.firstBone);
                 box = bent == bentBoxes.end() ? nullptr : &bent->second;
             }
-            viewsOfInstances.push_back(box ? viewsWithBox(straightBoxAround(*box, instance.model)) : AllViews);
+            viewsOfInstances.push_back(box ? viewsWithBox(straightBoxAround(swayingBox(*box, frame.wind, instance), instance.model)) : AllViews);
         }
     }
 
@@ -654,6 +678,25 @@ void CanvasRenderer::setHaze(double distance, double height)
     haze = halvesAt(distance);
     hazeFall = halvesAt(height);
     sharedSettingsChanged3d();
+}
+
+void CanvasRenderer::setWind(Vec3d velocity)
+{
+    const double speed = std::hypot(velocity.x, velocity.z);
+    const double part = !std::isfinite(speed) ? 0 : speed > MaxWind ? MaxWind / speed : 1;
+    frame.wind.speed[0] = part > 0 ? static_cast<float>(velocity.x * part) : 0;
+    frame.wind.speed[1] = part > 0 ? static_cast<float>(velocity.z * part) : 0;
+}
+
+// The distance is added up, so gusts don't jump when the wind changes
+void CanvasRenderer::moveWind(double seconds)
+{
+    windTime = std::fmod(windTime + seconds, CanvasWind::TimePeriod);
+    frame.wind.time = static_cast<float>(windTime);
+    for (int i = 0; i < 2; i++) {
+        airMoved[i] = std::fmod(airMoved[i] + frame.wind.speed[i] * seconds, CanvasWind::MovedPeriod);
+        frame.wind.moved[i] = static_cast<float>(airMoved[i]);
+    }
 }
 
 void CanvasRenderer::setGlow(double amount)
@@ -932,8 +975,9 @@ void CanvasRenderer::addSpotLight(Vec3d pos, Vec3d direction, double angle, Colo
     frame.lights.push_back(light);
 }
 
-CanvasInstance CanvasRenderer::instanceWith(const MeshLook& look, const SurfaceMaps& maps) const
+CanvasInstance CanvasRenderer::instanceWith(const MeshLook& look, const CanvasMesh& mesh) const
 {
+    auto& maps = mesh.getMaps();
     CanvasInstance instance;
     instance.tint = look.tint;
     instance.glows = look.glows ? 1.0f : 0.0f;
@@ -943,6 +987,14 @@ CanvasInstance CanvasRenderer::instanceWith(const MeshLook& look, const SurfaceM
     if (look.roughness || look.metal || maps.roughness || maps.metal) {
         instance.roughness = zeroToOne(look.roughness.value_or(maps.roughness ? 1 : 0.5));
         instance.metal = zeroToOne(look.metal.value_or(maps.metal ? 1 : 0));
+    }
+    const bool hasWind = frame.wind.speed[0] != 0 || frame.wind.speed[1] != 0;
+    if (hasWind && look.sway > 0 && mesh.getBoneCount() == 0) {
+        const bool isPart = look.swayHeight > 0;
+        auto& box = mesh.getBox();
+        instance.swayBottom = isPart ? static_cast<float>(look.swayBottom) : box.center.y - box.halfSize.y;
+        instance.swayHeight = isPart ? static_cast<float>(look.swayHeight) : 2 * box.halfSize.y;
+        instance.sway = instance.swayHeight > 0 ? static_cast<float>(std::min(look.sway, MaxSway)) : 0.0f; // something flat can't bend
     }
     return instance;
 }
@@ -989,7 +1041,7 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     auto& canvasMesh = canvasMeshOf(mesh);
     checkBones(mesh, look);
     showSky();
-    CanvasInstance instance = instanceWith(look, canvasMesh.getMaps());
+    CanvasInstance instance = instanceWith(look, canvasMesh);
     mat4x4_dup(instance.model, model);
 
     MeshKind kind{.isOpaque = look.tint.a == 255 && canvasMesh.isOpaque(), .castsShadow = false, .isOccluded = false, .isCutOut = false};
@@ -999,6 +1051,9 @@ void CanvasRenderer::drawMesh(const StaticMesh& mesh, const mat4x4& model, const
     auto& shadows = frame.shadows;
     std::optional<MeshBox> box = canvasMesh.boxWith(look.bones);
     MeshId version = versionToDraw(canvasMesh, box, model); // its shadow has the same one
+    if (box) {
+        box = swayingBox(*box, frame.wind, instance);
+    }
     if (box && !canSee(*box, model)) {
         if (kind.castsShadow && (shadows.numViews == 6 || isInView(*box, model, shadows.lightViews[2], {}))) {
             addBones(instance, look.bones, box);
@@ -1021,7 +1076,7 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
     auto& canvasMesh = canvasMeshOf(mesh);
     checkBones(mesh, look);
     showSky();
-    CanvasInstance instance = instanceWith(look, canvasMesh.getMaps());
+    CanvasInstance instance = instanceWith(look, canvasMesh);
 
     // With this many triangles, a frame with the full mesh takes longer than making the simpler ones
     constexpr uint64_t ManyTriangles = 5'000'000;
@@ -1033,6 +1088,7 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
     std::optional<MeshBox> meshBox = canvasMesh.boxWith(look.bones);
     mat4x4 inWorld;        // the areas already are
     mat4x4_identity(inWorld);
+    const float moreAround = meshBox ? swayingBox(*meshBox, frame.wind, instance).halfSize.x - meshBox->halfSize.x : 0; // for the wind
 
     // The nearest solid ones come first, because the graphics card can skip the pixels that they
     // hide. See-through ones look better from far to near.
@@ -1062,7 +1118,8 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
         instance.cutOut = kind.isCutOut ? static_cast<float>(canvasMesh.getMaps().cutOut) : 0.0f;
         kind.castsShadow = kind.isOpaque && !look.glows && updateShadows();
         auto& shadows = frame.shadows;
-        const MeshBox box{area.center, area.halfSize};
+        const float more = moreAround * area.largestScale;
+        const MeshBox box{area.center, {area.halfSize.x + more, area.halfSize.y + more, area.halfSize.z + more}};
         bool isHidden = !canSee(box, inWorld);
         if (inArea.empty() || (isHidden && !(kind.castsShadow && (shadows.numViews == 6 || isInView(box, inWorld, shadows.lightViews[2], {}))))) {
             continue;

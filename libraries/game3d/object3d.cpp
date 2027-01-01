@@ -80,7 +80,7 @@ void Object3d::draw(Canvas3d& g) const
     mat4x4 matrix;
     placeMatrix(matrix, pos, rotation, scale);
     auto bones = animator.matrices();
-    model.draw(g, matrix, {.tint = tint, .glows = glows, .glowAmount = glowAmount, .roughness = roughness, .metal = metal, .bones = bones});
+    model.draw(g, matrix, {.tint = tint, .glows = glows, .glowAmount = glowAmount, .roughness = roughness, .metal = metal, .bones = bones, .sway = sway});
 }
 
 void Object3d::play(const std::string& animation)

@@ -10,6 +10,7 @@ set(GPU_CANVAS_SHADERS
 # These make the shader for 3D together, which is called scene
 set(GPU_CANVAS_SCENE
     settings
+    wind
     vertices
     shadows
     materials
