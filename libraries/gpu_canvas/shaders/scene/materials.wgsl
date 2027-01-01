@@ -10,8 +10,7 @@ struct Surface {
     roughness: f32, // negative without a material
 }
 
-// How much of a light the surface sends to the camera, if nothing is between them. The Vulkan
-// shader does the same.
+// How much of a light the surface sends to the camera, if nothing is between them.
 fn reflected(surface: Surface, toLight: vec3f) -> vec3f {
     let facing = dot(surface.normal, toLight);
     if (facing <= 0.0) {
@@ -36,7 +35,7 @@ fn reflected(surface: Surface, toLight: vec3f) -> vec3f {
 }
 
 // How much a surface with a material reflects of what is around the scene. This is Karis's
-// approximation for GGX. The Vulkan shader does the same.
+// approximation for GGX.
 fn amountReflected(surface: Surface) -> vec3f {
     let toViewer = max(dot(surface.normal, surface.toCamera), 0.0);
     let r = surface.roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
@@ -44,7 +43,7 @@ fn amountReflected(surface: Surface) -> vec3f {
     return surface.shine * (r.z - 1.04 * edge) + r.w + 1.04 * edge;
 }
 
-// The light from CanvasFrame::lights. The Vulkan shader does the same.
+// The light from CanvasFrame::lights.
 fn otherLights(surface: Surface) -> vec3f {
     var sum = vec3f(0.0);
     for (var i = 0; i < settings.numLights; i++) {
@@ -61,7 +60,7 @@ fn otherLights(surface: Surface) -> vec3f {
     return sum;
 }
 
-// The normal of a surface with bumps. The Vulkan shader does the same.
+// The normal of a surface with bumps.
 //
 // The bumps' picture says how far to lean to its right and to its top. How the position and uv change
 // from one pixel to the next tells where those are, so meshes don't need to have them.

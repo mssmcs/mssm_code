@@ -1,6 +1,6 @@
 // The color that something has on the screen, with the exposure and the haze
 
-// The color to show for this much light. See CanvasDraw3d::exposure. The Vulkan shader does the same.
+// The color to show for this much light. See CanvasDraw3d::exposure.
 //
 // Most colors stay as they are. The brightest ones share what is left up to 1, and very bright ones
 // slowly turn white. This is close to the formula called Khronos PBR Neutral.

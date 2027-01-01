@@ -135,6 +135,5 @@ Both files came with your project. Leave out the width and height to draw a pict
 | Another project starts instead of yours | Choose yours under **Run** in the kit selector. |
 | `game2d.h: No such file or directory` | Add the library to `set(LIBRARIES ...)` in `CMakeLists.txt`, and build again. The [list of libraries](README.md#what-goes-in-libraries) says which one. |
 | The program stops right away | Read the **Application Output** at the bottom of Qt Creator. `failed to load texture image!` means that a picture isn't in `assets`, or that its name is spelled differently. |
-| `apps` builds, but `examples` says that `glslangValidator` was not found | Two of the examples need the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home). Install it, or delete `mesh_example` and `textured_mesh_example` from your `examples` folder. |
 
 Next: [2D games](2d-games.md)

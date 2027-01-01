@@ -22,8 +22,6 @@ namespace mssm {
 //
 // How much there is of each is only known at the corners of the landscape's squares. For thin
 // paths, give it more squares.
-//
-// For now this only works with WebGPU. With Vulkan, the first picture is everywhere.
 class Ground
 {
     struct Layer {

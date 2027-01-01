@@ -1,4 +1,4 @@
-// Makes the halos. See numHaloSizes in canvasbackend.h. The Vulkan shaders do the same.
+// Makes the halos. See numHaloSizes in canvasbackend.h.
 
 @group(0) @binding(0) var image: texture_2d<f32>;
 @group(0) @binding(1) var textureSampler: sampler;

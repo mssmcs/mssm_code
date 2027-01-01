@@ -4,23 +4,13 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
-#include "paths.h"
 #include "vulkbuffer.h"
-#include "vulkcanvasbackend.h"
 #include "vulkcommandbuffers.h"
-#include "vulkgpucanvasbackend.h"
 #include "vulkimageview.h"
 #include "vulkmemory.h"
 
 using namespace mssm;
-
-// VulkShaders needs this from the program
-std::string findVulkanShader(const std::string& filename)
-{
-    return Paths::findAsset("vulkan/" + filename);
-}
 
 namespace {
 
@@ -51,14 +41,7 @@ VulkOffscreenCanvas::VulkOffscreenCanvas()
     catch (const std::runtime_error& e) {
         throw NoGpu(e.what());
     }
-#ifdef SHARED_RENDERER
-    using Backend = VulkGpuCanvasBackend;
-#else
-    using Backend = VulkCanvasBackend;
-#endif
-    auto created = std::make_unique<Backend>(*device, Format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    drawer = created.get();
-    vulkan = std::move(created);
+    vulkan = std::make_unique<VulkCanvasBackend>(*device, Format, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 }
 
 std::vector<Color> VulkOffscreenCanvas::draw(int width, int height, const std::function<void()>& drawFrame)
@@ -85,9 +68,9 @@ std::vector<Color> VulkOffscreenCanvas::draw(int width, int height, const std::f
     debugVkCall("vkBindImageMemory", device->fn.vkBindImageMemory(*device, image, memory, 0));
     VulkImageView view{*device, image, Format, VK_IMAGE_ASPECT_COLOR_BIT};
 
-    drawer->setTarget(view, w, h);
+    vulkan->setTarget(view, w, h);
     drawFrame();
-    drawer->setTarget(VK_NULL_HANDLE, 0, 0);
+    vulkan->setTarget(VK_NULL_HANDLE, 0, 0);
     device->waitForIdle();
 
     VulkRawBuffer buffer{*device, VkDeviceSize{w} * h * sizeof(Color), VK_BUFFER_USAGE_TRANSFER_DST_BIT};

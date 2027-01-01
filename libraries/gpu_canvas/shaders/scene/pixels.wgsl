@@ -61,7 +61,6 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
         surface.shine = mix(vec3f(0.04), color.rgb, metal);
     }
 
-    // The Vulkan shaders do the same, so a program looks the same with both
     let toLight = direction(settings.lightPosition - surface.position);
     var direct = reflected(surface, toLight);
     if (any(direct > vec3f(0.0))) {
@@ -109,7 +108,7 @@ fn triangleMain(vertex: Vertex) -> @location(0) vec4f {
 // How much brighter than white this is, for its halo. It starts a little above white, because a white
 // surface in full light can be a little brighter than 1. What is only slightly above that has a weak one,
 // so a bright part of the sky doesn't make everything pale. A sun can be thousands of times as bright,
-// but its halo shouldn't fill the whole screen. The Vulkan shader does the same.
+// but its halo shouldn't fill the whole screen.
 fn aboveWhite(light: vec3f) -> vec3f {
     let color = light * select(1.0, settings.exposure, settings.exposure > 0.0);
     let brightness = max(color.r, max(color.g, color.b));
@@ -156,7 +155,7 @@ fn brightCutOutMain(vertex: Vertex) -> TwoColors {
 }
 
 // Draws what the halos are made from. Dark colors have much weaker ones, because they don't look
-// like a light. The alpha says how much of a pixel is something with a halo. The Vulkan shader does the same.
+// like a light. The alpha says how much of a pixel is something with a halo.
 @fragment
 fn haloMain(vertex: Vertex) -> @location(0) vec4f {
     let color = paintAt(vertex);

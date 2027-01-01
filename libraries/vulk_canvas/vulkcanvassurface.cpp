@@ -46,7 +46,7 @@ void VulkCanvasSurface::setVsync(bool vsync)
     isOutdated = true; // so the next frame makes a new swap chain
 }
 
-bool VulkCanvasSurface::beginFrame(VulkDrawer& backend, uint32_t newWidth, uint32_t newHeight)
+bool VulkCanvasSurface::beginFrame(VulkCanvasBackend& backend, uint32_t newWidth, uint32_t newHeight)
 {
     backend.setTarget(VK_NULL_HANDLE, 0, 0);
     if (newWidth == 0 || newHeight == 0) {

@@ -180,8 +180,6 @@ public:
     //
     // With a second number, the haze is thinner higher up, so hills stand out of it. At that height,
     // there is half as much as at a height of 0, at twice the height a quarter, and so on.
-    //
-    // For now this only works with WebGPU, and does nothing with Vulkan.
     virtual void setHaze(double distance, double height = 0) = 0;
 
     virtual void drawMesh(const StaticMesh& mesh, const mat4x4& modelMatrix, const MeshLook& look = {}) = 0;

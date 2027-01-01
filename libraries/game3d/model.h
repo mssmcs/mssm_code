@@ -43,7 +43,6 @@ struct Material {
 
     // For leaves, grass and fences: the see-through parts of the picture are cut away. The others are
     // solid, so they have shadows, both of their sides show, and they can be in any order.
-    // For now this only works with WebGPU. With Vulkan, the picture is blended as usual.
     bool isCutOut{false};
 };
 

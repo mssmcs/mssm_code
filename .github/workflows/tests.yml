@@ -60,15 +60,15 @@ jobs:
       - uses: actions/checkout@v7
 
       # The layout library builds GLFW and GLEW; the http library needs OpenSSL;
-      # the tests that open windows need Xvfb, Mesa's software drivers, the Vulkan
-      # validation layers and glslangValidator.
+      # the tests that open windows need Xvfb, Mesa's software drivers, and the
+      # Vulkan validation layers.
       - name: Install Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libssl-dev libwayland-dev libwayland-bin \
             wayland-protocols libxkbcommon-dev xorg-dev extra-cmake-modules libglu1-mesa-dev \
-            mesa-vulkan-drivers libgl1-mesa-dri vulkan-validationlayers glslang-tools xvfb
+            mesa-vulkan-drivers libgl1-mesa-dri vulkan-validationlayers xvfb
 
       - name: Install the compiler
         if: matrix.toolchain
@@ -131,7 +131,7 @@ jobs:
           findstr /b /c:"CMAKE_CXX_COMPILER:" apps\build\cmd\CMakeCache.txt | findstr /c:"C:/Qt/Tools/mingw1_64/bin/g++.exe"
 
       # The benchmarks have code that is only for Windows. This only checks that they
-      # compile. The Vulkan one is left out where glslangValidator isn't installed.
+      # compile.
       - name: Configure the benchmarks
         if: runner.os != 'macOS'
         run: >

@@ -2,7 +2,7 @@
 
 const Pi = 3.14159265;
 
-// Where the sky's picture has a direction. The Vulkan shader does the same for all of the sky.
+// Where the sky's picture has a direction.
 fn placeInSky(toward: vec3f) -> vec2f {
     let across = atan2(toward.x, 1e-20 - toward.z); // never of 0 and 0
     return vec2f(0.5 + (across + settings.skyTurn) / (2.0 * Pi), atan2(length(toward.xz), toward.y + 1e-20) / Pi);
@@ -46,7 +46,7 @@ fn reflectedSky(toward: vec3f, roughness: f32, change: f32) -> vec3f {
 }
 
 // What there is to reflect without a sky: a bright horizon, a sky that is
-// less bright and a dark ground. Metal would be almost black without it. The Vulkan shader does the same.
+// less bright and a dark ground. Metal would be almost black without it.
 fn surroundings(toward: vec3f, roughness: f32) -> f32 {
     let up = toward.y;
     let above = mix(0.95, 0.5, max(up, 0.0));
