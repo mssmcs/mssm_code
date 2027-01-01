@@ -54,6 +54,7 @@ public:
     void music(const std::string &filename); // repeats until stopped, at the volume used last
     void music(const std::string &filename, double volume, bool loop = true);
     void stopMusic();
+    bool isMusicPlaying() const; // false after stopMusic, and at the end of music that doesn't repeat
     void setMusicVolume(double volume); // also used for the next music
 protected:
     SoundEngine &getSoundPlayer() { return soundEngine; }

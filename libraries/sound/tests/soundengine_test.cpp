@@ -196,6 +196,25 @@ TEST_F(MusicTest, RepeatsUntilStopped)
     EXPECT_NEAR(loudest(), 0, 0.001);
 }
 
+TEST_F(MusicTest, KnowsWhetherItIsPlaying)
+{
+    EXPECT_FALSE(g.isMusicPlaying());
+    g.music(filename);
+    g.getSoundPlayer().mix(soundFrames * 10);
+    EXPECT_TRUE(g.isMusicPlaying());
+    g.stopMusic();
+    EXPECT_FALSE(g.isMusicPlaying());
+
+    g.music(filename, 1, false);
+    EXPECT_TRUE(g.isMusicPlaying());
+    g.getSoundPlayer().mix(soundFrames * 2);
+    EXPECT_FALSE(g.isMusicPlaying());
+
+    mssm::Sound sound(g, filename);
+    g.play(sound); // isn't music
+    EXPECT_FALSE(g.isMusicPlaying());
+}
+
 TEST_F(MusicTest, CanPlayOnce)
 {
     g.music(filename, 1, false);

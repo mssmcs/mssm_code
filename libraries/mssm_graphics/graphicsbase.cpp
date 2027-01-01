@@ -90,6 +90,11 @@ void mssm::SoundHost::stopMusic()
     musicHandle = SoundHandle{};
 }
 
+bool mssm::SoundHost::isMusicPlaying() const
+{
+    return musicHandle.isPlaying();
+}
+
 void mssm::SoundHost::setMusicVolume(double volume)
 {
     musicVolume = volume;
