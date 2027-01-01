@@ -436,18 +436,16 @@ Draw it in the loop, after `ground.draw(g);`:
 forest.draw(g);
 ```
 
-![A forest with 40,000 trees, seen from above](images/forest3d.png)
-
 - **They don't have to look the same.** `add` can also take a rotation, a size and a tint: `forest.add(place, Rotation::yawPitchRoll(1, 0), 1.5, YELLOW);`. It also takes an `Object3d` with the same model, which is easier if you want to change its `roughness` or tip it over.
 - **Copies can't move or disappear.** Use an `Object3d` for something that does, such as a tree that the player can chop down. `forest.clear()` removes all of them.
 - **Add all of them before the loop.** After you add more, the next frame takes longer.
 - **They can stop the player.** Add them to `Walls` before the loop: `walls.add(forest);`. A tree with a crown needs a smaller box, because the player should fit under it. `walls.add(forest, {{0, 1, 0}, {0.5, 3, 0.5}});` only uses the trunk, with the center and size that it has in the model.
-- **Make a whole tree one model if you can.** With a trunk and a crown in separate models, there are twice as many copies to draw. The `forest` example shows how to put shapes together.
-- **Make round shapes simpler.** The ready-made ones have 64 sides, which is more than a small tree needs. The example makes its trees with 16, and that takes half as long to draw on a computer without a graphics card.
+- **Make a whole tree one model if you can.** With a trunk and a crown in separate models, there are twice as many copies to draw. To put your own shapes together, copy the corners and triangles of each into one `Triangles`, as `addPart` does for the sheep in the `forest` example.
+- **Make round shapes simpler.** The ready-made ones have 64 sides, which is more than a small tree needs. With `#include "modelshapes.h"`, `Model::fromTriangles(g, coneTriangles(1, 4, GREEN, 16))` makes a cone with 16.
 
 Models that are far away are drawn with fewer triangles, so details that you couldn't see anyway don't cost time. The library does that for every model, and you don't have to change anything.
 
-The picture is from that example. It also has hills, two kinds of trees, and sheep that find their way between the trunks.
+For trees with real leaves, see [A lifelike forest](#a-lifelike-forest) below.
 
 ## Hills to walk on
 
@@ -515,6 +513,74 @@ player.pos.y = groundAt(0, 8) + 0.8;
 In the loop, a player that fell off the edge has to start on the ground again: `player.pos = {0, groundAt(0, 8) + 0.8, 8};`. And take `hills(x, -4)` out again if you added it.
 
 Blur the picture for smooth hills. If your paint program can save a PNG file with 16 bits per pixel, use that. A normal picture only has 256 different heights, which makes small steps in wide hills.
+
+## A lifelike forest
+
+Three things make a place outside look much more real: pictures of grass and dirt on the ground, trees with real leaves, and haze that makes far hills fade into the sky. They need `mssm_graphics_webgpu`.
+
+![A path between trees, grass and sheep, with hills that fade into the sky](images/forest3d.png)
+
+The picture is from the `forest` example. To do the same with the hills from the last section, copy the files from the `assets` folder of that example into the one of your program.
+
+### Ground with several pictures
+
+A `Ground` has up to four pictures, and each one covers those before it. Put a function above `main` that says where the dirt is, from 0 for none to 1 for only dirt:
+
+```cpp
+double howMuchDirt(double x, double z)
+{
+    return 2 - abs(x - 10 * sin(z / 20)); // a path that winds
+}
+```
+
+Then use these for the ground:
+
+```cpp
+Ground pictures(Image(g, "grass.jpg"));
+pictures.addWhere(Image(g, "dirt.jpg"), howMuchDirt);
+pictures.addOnSlopes(Image(g, "rock.jpg"), 0.6); // steeper than about 35 degrees, in radians
+Object3d ground(Model::landscape(g, 400, 400, hills, pictures, 3)); // each picture is 3 wide
+```
+
+- **There's no rock yet,** because these hills are too flat. Change the 5 in `hills` to 15 to see some.
+- **Use pictures that repeat without a seam.** [Poly Haven](https://polyhaven.com/textures) has many free ones. Take the one called "diffuse" or "color".
+- **A path can't be narrower than the squares of the landscape.** Here they are 1.6 wide. Add the number of squares at the end for smaller ones: `Model::landscape(g, 400, 400, hills, pictures, 3, 500)`.
+
+### Trees with leaves
+
+A leaf in a game is a flat shape with a picture on it. What is see-through in the picture is cut away. Model files of trees usually say that in the file, so you only have to load them. Add this after the crates:
+
+```cpp
+Model       oak = Model::load(g, "oak.glb");
+ModelCopies oaks(oak);
+while (oaks.size() < 1000) {
+    double x = g.randomDouble(-200, 200);
+    double z = g.randomDouble(-200, 200);
+    if (howMuchDirt(x, z) < -1 && hypot(x, z) > 20) { // not on the path, and not where the player starts
+        Vec3d place{x, hills(x, z) + oak.size().y / 2, z};
+        oaks.add(place, Rotation::yawPitchRoll(g.randomDouble(0, 6.28), 0), g.randomDouble(0.8, 1.2));
+    }
+}
+```
+
+Put `walls.add(oaks, {{0, -4, 0}, {0.5, 4, 0.5}});` after the `walls`, so that the trunks stop the player, and `oaks.draw(g);` in the loop.
+
+- **Your own shapes can have leaves too.** Use a picture with see-through parts, and say that it's cut out: `Material{.picture = Image(g, "grass_blades.png"), .isCutOut = true}`. The `forest` example makes its grass that way.
+- **Far trees have fewer and larger leaves.** The library does that, because thousands of trees with all of their leaves would take too long to draw. The player can change how soon it starts with "Far detail" in the [settings panel](settings.md).
+- **There's always too much grass.** The example only has it around the player, and adds more while the player walks.
+
+### Haze
+
+Add this before the loop:
+
+```cpp
+g.setBackground(Color{170, 200, 225});
+g.setHaze(100, 30);
+```
+
+At a distance of 100, half of what you see is haze. The second number makes it thinner higher up: here it halves every 30, so hilltops stand out of it. Leave it out for the same haze everywhere.
+
+The haze has the color of the [sky](#a-sky-around-everything) behind it, or of the background if there's no sky. Far things then fade away smoothly, and it's harder to see where the world ends. `g.setHaze(0)` turns it off.
 
 ## Things that fall and roll
 
