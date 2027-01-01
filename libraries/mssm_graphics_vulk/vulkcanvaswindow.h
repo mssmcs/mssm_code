@@ -4,14 +4,15 @@
 #include <memory>
 #include <string>
 
+#include "canvasbackend.h"
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
 #include "canvasrenderer.h"
 #include "frametimes.h"
 #include "vulkanwindowglfw.h"
-#include "vulkcanvasbackend.h"
 #include "vulkcanvassurface.h"
 #include "vulkdevice.h"
+#include "vulkdrawer.h"
 #include "vulkinstance.h"
 #include "vulksurface.h"
 
@@ -24,7 +25,8 @@ private:
     std::unique_ptr<VulkSurface>             windowSurface;
     std::unique_ptr<VulkDevice>              device;
     std::unique_ptr<VulkCanvasSurface>       surface;
-    std::unique_ptr<VulkCanvasBackend>       canvasBackend;
+    std::unique_ptr<mssm::CanvasBackend>     canvasBackend;
+    VulkDrawer*                              drawer{nullptr}; // the same one
     std::unique_ptr<mssm::CanvasRenderer>    canvas;
     std::unique_ptr<mssm::CanvasImageLoader> imageLoader;
     std::unique_ptr<mssm::CanvasMeshLoader>  meshLoader;
@@ -43,6 +45,10 @@ public:
     double getDrawingMs() const override { return canvasBackend->getDrawingMs(); }
 
     bool hasQualitySettings() const override { return true; }
+
+private:
+    template <typename TBackend>
+    void createBackend();
 
 protected:
     void configure() override;

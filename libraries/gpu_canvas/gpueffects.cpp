@@ -140,7 +140,7 @@ CanvasEffect GpuEffects::create(const std::string& code, const std::string& name
 
     // First the program's code alone, so what's wrong after that is how it fits together with ours
     const std::string plainCode = withoutComments(code);
-    if (auto error = gpu.findMistake([&] { gpu.createShader(code.c_str()); })) {
+    if (auto error = gpu.findMistake([&] { gpu.createShader({code.c_str()}); })) {
         throw std::runtime_error(shaderMistake(name, *error));
     }
     if (!std::regex_search(plainCode, std::regex(R"(\bfn\s+effect\s*\()"))) {
@@ -149,7 +149,7 @@ CanvasEffect GpuEffects::create(const std::string& code, const std::string& name
 
     Effect effect;
     effect.blend = blend;
-    if (gpu.findMistake([&] { effect.shader = gpu.createShader((code + shaders::effect).c_str()); })) {
+    if (gpu.findMistake([&] { effect.shader = gpu.createShader({(code + shaders::effect).c_str()}); })) {
         throw std::runtime_error("In the shader " + name + ", effect has to take a vec2f and return a vec4f:\n    fn effect(uv: vec2f) -> vec4f");
     }
 

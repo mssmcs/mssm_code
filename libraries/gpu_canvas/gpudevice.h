@@ -202,6 +202,12 @@ public:
     virtual void drawIndexed(uint32_t indexCount, const GpuRange& instances) = 0;
 };
 
+// A shader in the languages of the graphics APIs
+struct GpuShaderCode {
+    const char*               wgsl;
+    std::span<const uint32_t> spirv{}; // the same, translated for Vulkan. A program's own shaders don't have it.
+};
+
 class GpuDevice {
 public:
     GpuDevice() = default;
@@ -225,7 +231,7 @@ public:
     virtual void writeBuffer(GpuBuffer& buffer, const void* data, size_t numBytes) = 0;
 
     // The code is one of those in gpushaders.h, or a program's own. See findMistake.
-    virtual std::unique_ptr<GpuShader> createShader(const char* code) = 0;
+    virtual std::unique_ptr<GpuShader> createShader(const GpuShaderCode& code) = 0;
 
     // The first one is binding 0 in the shader, and so on
     virtual std::unique_ptr<GpuBindLayout> createBindLayout(std::span<const GpuBindKind> kinds) = 0;

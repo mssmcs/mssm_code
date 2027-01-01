@@ -27,7 +27,7 @@ public:
     std::unique_ptr<GpuSampler> createSampler(GpuSamplerKind kind) override;
     std::unique_ptr<GpuBuffer> createBuffer(GpuBufferKind kind, size_t numBytes) override;
     void writeBuffer(GpuBuffer& buffer, const void* data, size_t numBytes) override;
-    std::unique_ptr<GpuShader> createShader(const char* code) override;
+    std::unique_ptr<GpuShader> createShader(const GpuShaderCode& code) override;
     std::unique_ptr<GpuBindLayout> createBindLayout(std::span<const GpuBindKind> kinds) override;
     std::unique_ptr<GpuBindings> createBindings(const GpuBindLayout& layout, std::span<const GpuBindValue> values) override;
     std::unique_ptr<GpuPipeline> createPipeline(const GpuPipelineInfo& info) override;
