@@ -554,6 +554,8 @@ Graphics backend options:
 
 New back ends share their drawing code through `libraries/canvas_renderer`. It turns shapes, text, images and meshes into triangles, so a back end only implements the few methods in `canvasbackend.h`. Vulkan (`VulkCanvasBackend` in `libraries/vulk_canvas`) and WebGPU use it, so they draw the same. NanoVG doesn't.
 
+WebGPU's shaders are the `.wgsl` files in `libraries/gpu_canvas/shaders`. The ones in its `scene` folder make one shader for 3D together. The build puts their text into the program, so there are no files to ship. Vulkan still has shaders of its own.
+
 Vulkan and WebGPU use a separate graphics card if the computer has one, instead of the one built into the processor. The console says which. To choose another one, set `MSSM_GPU` to a part of its name before you run the app from the same command prompt, such as `set MSSM_GPU=AMD`.
 
 A WebGPU program goes on after the computer slept, or after the graphics driver restarted. It connects to the graphics card again and gives it all images, meshes and effects a second time, so the program also keeps a copy of them in normal memory.
