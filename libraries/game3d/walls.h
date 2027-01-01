@@ -11,7 +11,7 @@
 
 namespace mssm {
 
-class Ground;
+class GroundTriangles;
 class ModelCopies;
 class Object3d;
 
@@ -34,7 +34,7 @@ class Object3d;
 class Walls
 {
     std::vector<Cuboid>                        walls;   // as they were added
-    std::vector<std::shared_ptr<const Ground>> grounds; // each of them is sorted already
+    std::vector<std::shared_ptr<const GroundTriangles>> grounds; // each of them is sorted already
     mutable BoxTree                            tree;    // of the walls. It's made when it's needed.
 
     void add(const std::vector<Cuboid>& more);

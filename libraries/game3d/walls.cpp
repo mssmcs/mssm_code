@@ -4,7 +4,7 @@
 #include <cmath>
 #include <limits>
 
-#include "ground.h"
+#include "groundtriangles.h"
 #include "modelcopies.h"
 #include "moving.h"
 #include "object3d.h"
@@ -49,7 +49,7 @@ void Walls::add(const std::vector<Cuboid>& more)
 
 void Walls::addGround(const Object3d& ground)
 {
-    grounds.push_back(std::make_shared<const Ground>(ground.triangleCorners()));
+    grounds.push_back(std::make_shared<const GroundTriangles>(ground.triangleCorners()));
 }
 
 void Walls::clear()
@@ -209,7 +209,7 @@ void Walls::standOnGround(const Cuboid& before, Cuboid& box, Vec3d step, Sides3d
     }
 
     auto below = [&] {
-        std::optional<Ground::Place> highest;
+        std::optional<GroundTriangles::Place> highest;
         for (const auto& ground : grounds) {
             auto place = ground->highest(box.center.x, box.center.z, higher + mostClimb());
             if (place && (!highest || place->height > highest->height)) {

@@ -1,6 +1,7 @@
 #include "webgpu_canvas_backend.h"
 
 #include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace mssm {
@@ -214,6 +216,9 @@ struct Light {
 @group(2) @binding(0) var bumps: texture_2d<f32>; // these three are the ones in CanvasMaps
 @group(2) @binding(1) var roughnessMap: texture_2d<f32>;
 @group(2) @binding(2) var metalMap: texture_2d<f32>;
+@group(2) @binding(3) var layer1: texture_2d<f32>; // also, and only used if there are layers
+@group(2) @binding(4) var layer2: texture_2d<f32>;
+@group(2) @binding(5) var layer3: texture_2d<f32>;
 @group(3) @binding(0) var sky: texture_2d<f32>;
 @group(3) @binding(1) var blurredSkies: texture_2d<f32>;
 
@@ -225,6 +230,7 @@ struct Vertex {
     @location(3) color: vec4f,
     @location(4) @interpolate(flat) glows: vec2f, // 1 if light doesn't change the color, and how strong the halo is
     @location(5) @interpolate(flat) material: vec3f, // roughness, metal and cutOut, as in CanvasInstance
+    @location(6) layers: vec3f, // how much there is of each, if there are any
 }
 
 // Returns zero for a vector with no direction, instead of dividing by zero
@@ -267,7 +273,8 @@ fn transform(input: VertexInput, instance: Instance, model: mat4x4f) -> Vertex {
     let mirrored = dot(x, cross(y, z)) < 0.0;
     let worldNormal = direction(normalMatrix * input.normal) * select(1.0, -1.0, mirrored);
 
-    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, input.color * instance.tint, instance.glows, instance.material);
+    let color = select(input.color, vec4f(1.0, 1.0, 1.0, input.color.a), (settings.flags & 256) != 0);
+    return Vertex(settings.viewProjection * worldPosition, worldPosition.xyz, worldNormal, input.uv, color * instance.tint, instance.glows, instance.material, input.color.rgb);
 }
 
 @vertex
@@ -619,6 +626,54 @@ fn hazed(color: vec3f, position: vec3f) -> vec3f {
     return mix(haze, color, through);
 }
 
+// Where to read the pictures on the ground. Each is mixed with a larger copy of itself, so that the
+// repeats are harder to see.
+struct GroundPlace {
+    uv: vec2f,
+    uvX: vec2f, // how it changes from one pixel to the next
+    uvY: vec2f,
+    far: f32, // how much there is of the larger copy
+}
+
+// Most ground only has one or two of the pictures, and it's faster not to read the others
+fn layerAt(picture: texture_2d<f32>, place: GroundPlace, amount: f32) -> vec3f {
+    if (amount < 0.001) {
+        return vec3f(0.0);
+    }
+    const Larger = 0.137;
+    let small = textureSampleGrad(picture, textureSampler, place.uv, place.uvX, place.uvY).rgb;
+    let large = textureSampleGrad(picture, textureSampler, place.uv * Larger, place.uvX * Larger, place.uvY * Larger).rgb;
+    return mix(small, large, place.far);
+}
+
+// The color of ground with several pictures. See SurfaceMaps::layers.
+fn blendedLayers(vertex: Vertex) -> vec3f {
+    // Where a picture is small, there is more of the larger copy. This is how many copies of it would
+    // fit between the camera and here.
+    let uvX = dpdx(vertex.uv);
+    let copies = length(vertex.worldPosition - settings.cameraPosition) * length(uvX) / max(length(dpdx(vertex.worldPosition)), 1e-15);
+    let place = GroundPlace(vertex.uv, uvX, dpdy(vertex.uv), 0.25 + 0.5 * smoothstep(4.0, 32.0, copies));
+
+    let amounts = vec4f(max(1.0 - dot(vertex.layers, vec3f(1.0)), 0.0), vertex.layers);
+    let colors = mat4x3f(layerAt(image, place, amounts.x), layerAt(layer1, place, amounts.y),
+                         layerAt(layer2, place, amounts.z), layerAt(layer3, place, amounts.w));
+
+    // The brighter parts of a picture are higher, and only what is close to the highest shows. Where a
+    // picture starts, its brightness counts less, so that a bright one doesn't start with a hard edge.
+    let heights = amounts + 0.2 * (vec3f(1.0) * colors) * smoothstep(vec4f(0.0), vec4f(0.2), amounts);
+    let highest = max(max(heights.x, heights.y), max(heights.z, heights.w));
+    let shown = max(heights - highest + 0.2, vec4f(0.0));
+    return colors * (shown / dot(shown, vec4f(1.0)));
+}
+
+// The color of a surface before there is any light on it
+fn paintAt(vertex: Vertex) -> vec4f {
+    if ((settings.flags & 256) != 0) {
+        return vertex.color * vec4f(blendedLayers(vertex), 1.0);
+    }
+    return vertex.color * textureSample(image, textureSampler, vertex.uv);
+}
+
 struct Pixel {
     light: vec3f,
     alpha: f32,
@@ -626,7 +681,7 @@ struct Pixel {
 }
 
 fn trianglePixel(vertex: Vertex) -> Pixel {
-    let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
+    let color = paintAt(vertex);
     let flatNormal = direction(vertex.normal);
     var normal = flatNormal;
     var material = vertex.material;
@@ -782,7 +837,7 @@ fn brightCutOutMain(vertex: Vertex) -> TwoColors {
 // like a light. The alpha says how much of a pixel is something with a halo. The Vulkan shader does the same.
 @fragment
 fn haloMain(vertex: Vertex) -> @location(0) vec4f {
-    let color = vertex.color * textureSample(image, textureSampler, vertex.uv);
+    let color = paintAt(vertex);
     let isThere = covered(color.a, vertex.uv, vertex.material.z);
     if (vertex.glows.y <= 0.0) {
         return vec4f(0.0); // a copy of the same mesh without a halo
@@ -1429,14 +1484,15 @@ void WebGpuCanvasBackend::prepare3d()
     shadowSampler.reset(wgpuDeviceCreateSampler(device, &samplerDesc));
     createShadowMap(1, 1); // most programs don't need more
 
-    WGPUBindGroupLayoutEntry mapEntries[3]{};
-    for (uint32_t i = 0; i < 3; i++) {
+    constexpr uint32_t NumMaps = std::tuple_size_v<decltype(CanvasMaps{}.all())>;
+    WGPUBindGroupLayoutEntry mapEntries[NumMaps]{};
+    for (uint32_t i = 0; i < NumMaps; i++) {
         mapEntries[i].binding = i;
         mapEntries[i].visibility = WGPUShaderStage_Fragment;
         mapEntries[i].texture.sampleType = WGPUTextureSampleType_Float;
         mapEntries[i].texture.viewDimension = WGPUTextureViewDimension_2D;
     }
-    layoutDesc.entryCount = 3;
+    layoutDesc.entryCount = NumMaps;
     layoutDesc.entries = mapEntries;
     mapsLayout.reset(wgpuDeviceCreateBindGroupLayout(device, &layoutDesc));
 
@@ -1863,10 +1919,10 @@ WGPUBindGroup WebGpuCanvasBackend::bindGroupOf(const CanvasMaps& maps)
 {
     auto& bindGroup = mapsBindGroups[maps];
     if (!bindGroup) {
-        const TextureId ids[] = {maps.bumps, maps.roughness, maps.metal};
-        WebGpuTextureView views[3];
-        WGPUBindGroupEntry entries[3]{};
-        for (uint32_t i = 0; i < 3; i++) {
+        const auto ids = maps.all();
+        std::array<WebGpuTextureView, ids.size()> views;
+        std::array<WGPUBindGroupEntry, ids.size()> entries{};
+        for (uint32_t i = 0; i < ids.size(); i++) {
             auto& texture = textures.at(ids[i] == NoTexture ? white : ids[i]); // the shader doesn't read the white ones
             views[i].reset(wgpuTextureCreateView(texture.texture.get(), nullptr));
             entries[i].binding = i;
@@ -1874,8 +1930,8 @@ WGPUBindGroup WebGpuCanvasBackend::bindGroupOf(const CanvasMaps& maps)
         }
         WGPUBindGroupDescriptor descriptor{};
         descriptor.layout = mapsLayout.get();
-        descriptor.entryCount = 3;
-        descriptor.entries = entries;
+        descriptor.entryCount = entries.size();
+        descriptor.entries = entries.data();
         bindGroup.reset(wgpuDeviceCreateBindGroup(context.getDevice(), &descriptor));
     }
     return bindGroup.get();
@@ -2582,11 +2638,14 @@ void WebGpuCanvasBackend::makeOcclusion(WGPUCommandEncoder encoder, const Canvas
 void WebGpuCanvasBackend::makeSmallerCopies(WGPUCommandEncoder encoder, const CanvasFrame& frame)
 {
     for (auto& draw : frame.draws3d) {
-        for (TextureId id : {draw.texture, draw.maps.bumps, draw.maps.roughness, draw.maps.metal, draw.sky}) {
+        auto make = [&](TextureId id) {
             if (id != NoTexture) {
                 makeSmallerCopies(encoder, textures.at(id));
             }
-        }
+        };
+        make(draw.texture);
+        make(draw.sky);
+        std::ranges::for_each(draw.maps.all(), make);
     }
     for (auto& caster : frame.shadows.casters) { // some of them don't show
         if (caster.cutOutTexture != NoTexture) {

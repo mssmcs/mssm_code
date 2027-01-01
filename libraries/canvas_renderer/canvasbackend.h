@@ -16,6 +16,7 @@
 #include "effect.h"
 #include "linmath.h"
 #include "skinnedvertex.h"
+#include "surfacemaps.h"
 #include "vec3d.h"
 #include "vertex3duv.h"
 
@@ -141,12 +142,24 @@ struct CanvasMaps {
     TextureId roughness{NoTexture}; // in the green part. The instance's roughness is multiplied by it.
     TextureId metal{NoTexture};     // in the blue part. The instance's metal is multiplied by it.
 
+    // If the first is there, the vertices' colors say how much of each there is. See SurfaceMaps::layers.
+    // It's always missing if the back end doesn't have layers.
+    std::array<TextureId, MaxLayers> layers{NoTexture, NoTexture, NoTexture};
+
     auto operator<=>(const CanvasMaps&) const = default;
 
-    bool has(TextureId texture) const { return texture == bumps || texture == roughness || texture == metal; }
+    // Every one of them, in the order of the shaders
+    std::array<TextureId, 3 + MaxLayers> all() const { return {bumps, roughness, metal, layers[0], layers[1], layers[2]}; }
+    bool has(TextureId texture) const
+    {
+        const auto ids = all();
+        return std::ranges::find(ids, texture) != ids.end();
+    }
 
-    // Which of them there are, for the shaders: 1 for bumps, plus 2 for roughness, plus 4 for metal
-    int32_t bits() const { return (bumps != NoTexture ? 1 : 0) + (roughness != NoTexture ? 2 : 0) + (metal != NoTexture ? 4 : 0); }
+    // Which of them there are, for the shaders: 1 for bumps, plus 2 for roughness, plus 4 for metal,
+    // plus 256 for layers
+    int32_t bits() const { return (bumps != NoTexture ? 1 : 0) + (roughness != NoTexture ? 2 : 0) + (metal != NoTexture ? 4 : 0)
+                                    + (layers[0] != NoTexture ? 256 : 0); }
 };
 
 // Rough surfaces reflect a blurry sky. A back end makes these copies of a sky's picture when it's first
@@ -435,6 +448,9 @@ public:
     // Whether it can draw what has CanvasDraw3d::isCutOut. Without it, there are none, and pictures that
     // are see-through in places are blended.
     virtual bool hasCutOuts() const { return false; }
+
+    // Whether it draws CanvasMaps::layers
+    virtual bool hasLayers() const { return false; }
 
     // For effects, which a back end doesn't need for anything else. See Effect in effect.h.
     virtual bool hasEffects() const { return false; }

@@ -316,6 +316,15 @@ int main(int argc, char** argv)
                                            .bumps = grain(Color(128, 128, 255), Color(180, 128, 240)),
                                            .roughness = grain(WHITE, GREY),
                                            .metal = grain(BLACK, WHITE)}));
+
+    // Hills that fill the lower half of the window, with one picture and with four
+    auto   hills = [](double x, double z) { return 4 * sin(x / 20) * cos(z / 30); };
+    Ground ground(grain(GREEN, Color(40, 90, 30)));
+    ground.addWhere(grain(ORANGE, RED), [](double x, double z) { return 2 * sin(x / 9 + z / 13); });
+    ground.addWhere(grain(WHITE, GREY), [](double x, double z) { return 2 * sin(x / 17 - z / 11); });
+    ground.addOnSlopes(grain(GREY, BLACK), 0.15);
+    Object3d paintedHills(Model::landscape(g, 400, 400, hills, grain(GREEN, Color(40, 90, 30)), 5), {0, -12, 0});
+    Object3d blendedHills(Model::landscape(g, 400, 400, hills, ground, 5), {0, -12, 0});
     Image sky(g, 2048, 1024, Color(120, 170, 230), true);
     for (int y = 512; y < 1024; y++) {
         for (int x = 0; x < 2048; x++) {
@@ -413,6 +422,8 @@ int main(int argc, char** argv)
         {"3,000 trees with leaves", [&] { trees.draw(g); }},
         {"3,000 trees with shadows", [&] { g.setShadowDistance(150); trees.draw(g); g.setShadowDistance(0); }},
         {"3,000 trees with haze", [&] { g.setHaze(150, 30); trees.draw(g); g.setHaze(0); }},
+        {"hills with a picture", [&] { paintedHills.draw(g); }},
+        {"hills with four pictures", [&] { blendedHills.draw(g); }},
         {"a wall", [&] { drawWall(); }},
         {"a wall, ambient occlusion", [&] { withOcclusion([&] { drawWall(); }); }},
         {"a wall with halos if it's bright", [&] { g.setBrightGlow(1); drawWall(); g.setBrightGlow(0); }},

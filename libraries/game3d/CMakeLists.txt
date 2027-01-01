@@ -17,6 +17,7 @@ shapes3d.h shapes3d.cpp
 moving.h
 boxtree.h boxtree.cpp
 ground.h ground.cpp
+groundtriangles.h groundtriangles.cpp
 walls.h walls.cpp
 orbitcamera.h orbitcamera.cpp
 followcamera.h followcamera.cpp

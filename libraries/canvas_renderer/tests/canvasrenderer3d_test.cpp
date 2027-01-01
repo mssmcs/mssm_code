@@ -1435,6 +1435,36 @@ TEST_F(CanvasRendererCutOutTest, DrawsEachTriangleOnlyOnceIfItHasBothSides)
     EXPECT_EQ(backend.meshes.at(finish().at(0).mesh).indices, sheet.indices);
 }
 
+TEST_F(CanvasRendererCutOutTest, HasLayersOnlyIfTheBackEndDoes)
+{
+    Image grass(images, 1, 1, GREEN);
+    Image dirt(images, 1, 1, RED);
+    auto painted = triangle();
+    for (auto& vertex : painted.vertices) {
+        vertex.color = Vec4f{0.25f, 0.0f, 0.5f, 1.0f};
+    }
+    SurfaceMaps maps;
+    maps.layers[0] = dirt;
+    for (bool allowed : {true, false}) {
+        backend.allowsLayers = allowed;
+        StaticMesh ground{loader, painted, grass, maps};
+        canvas->beginFrame(200, 100);
+        canvas->drawMesh(ground, model);
+        auto draw = finish().at(0);
+        EXPECT_EQ(draw.texture, grass.textureIndex());
+        EXPECT_EQ(draw.maps.layers[0], allowed ? dirt.textureIndex() : NoTexture);
+        EXPECT_EQ(draw.maps.layers[1], NoTexture);
+        EXPECT_EQ(draw.flags() & 256, allowed ? 256 : 0);
+        EXPECT_EQ(draw.maps.has(dirt.textureIndex()), allowed);
+
+        // Without layers, the amounts would look like a color
+        auto color = backend.meshes.at(draw.mesh).vertices.at(0).color;
+        EXPECT_EQ(color.x, allowed ? 0.25f : 1.0f);
+        EXPECT_EQ(color.y, allowed ? 0.0f : 1.0f);
+        EXPECT_EQ(color.z, allowed ? 0.5f : 1.0f);
+    }
+}
+
 // Sees 100 pixels for each unit that's 1 away
 class CanvasRendererVersionsTest : public CanvasRenderer3dTest
 {

@@ -30,6 +30,7 @@ public:
     };
 
     bool allowsCutOuts{false}; // it doesn't draw them, but remembers which draws are
+    bool allowsLayers{false};  // also
 
     std::map<mssm::TextureId, Texture> textures;
     std::map<mssm::MeshId, Mesh> meshes;
@@ -95,6 +96,7 @@ public:
     }
 
     bool hasCutOuts() const override { return allowsCutOuts; }
+    bool hasLayers() const override { return allowsLayers; }
 
     void destroyMesh(mssm::MeshId id) override
     {
