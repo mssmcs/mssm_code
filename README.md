@@ -100,7 +100,9 @@ A new build folder gets the compiler of the command window, or else the newest M
 
 The other options work too, before the number, such as `fate -code 12 3` for a change that has a pull request in each. For a shortcut to another program, copy `fate.bat` and change the name in it. To use it from any folder, put a small batch file that calls it in a folder that is in `PATH`.
 
-The libraries that these build folders download are in `.library_downloads`, so each one is only downloaded once. Folders made before that keep their own copies. Delete a build folder to let it use the shared ones.
+The libraries that these build folders download are in `.library_downloads`, so each one is only downloaded once.
+
+What the compiler makes is kept in `.ccache`, by [ccache](https://ccache.dev), which `run` downloads the first time. Going back to code that you built before, such as from `fate 4` to `fate 3`, then doesn't compile it again. It stays below 5 GB, and you can delete it at any time. A build folder from before this changes to it by itself, and compiles everything one more time. MSVC doesn't use it.
 
 If files of the program are dated in the future, which happens with some zip files, `run` gives them the current time. Otherwise CMake would run over and over.
 

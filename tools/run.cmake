@@ -422,12 +422,95 @@ function(finish_downloads)
     file(LOCK "${downloads}/run.lock" RELEASE)
 endfunction()
 
-# CMake only has to run for a new build folder or a new program. After that, building runs it if needed.
+# Switching to another version and back gives files a new date, so Ninja compiles them again. ccache
+# keeps what the compiler made, and hands it out again when the code is the same as some time before.
+set(CCACHE_NAME ccache-4.14.4-windows-x86_64)
+set(CCACHE_SHA256 e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e)
+set(ccache_folder "${ROOT}/.ccache")
+
+# Gives the path of ccache, which is downloaded the first time. It's empty if that didn't work,
+# because everything can be built without it.
+function(get_ccache out_var)
+    set(${out_var} "" PARENT_SCOPE)
+    if(NOT CMAKE_HOST_WIN32) # run.bat is only for Windows, but this helps to try this file elsewhere
+        find_program(installed ccache NO_CACHE)
+        if(installed)
+            set(${out_var} "${installed}" PARENT_SCOPE)
+        endif()
+        return()
+    endif()
+    set(ccache "${ccache_folder}/${CCACHE_NAME}/ccache.exe")
+    if(NOT EXISTS "${ccache}")
+        # Another window could be downloading it too
+        file(MAKE_DIRECTORY "${ccache_folder}")
+        file(LOCK "${ccache_folder}/run.lock" GUARD FUNCTION)
+    endif()
+    if(NOT EXISTS "${ccache}")
+        message("Downloading ccache, which remembers compiled files")
+        set(unpacked "${ccache_folder}/unpacked")
+        set(archive "${unpacked}/ccache.zip")
+        file(REMOVE_RECURSE "${unpacked}") # from an interrupted run
+        file(DOWNLOAD "https://github.com/ccache/ccache/releases/download/v4.14.4/${CCACHE_NAME}.zip" "${archive}"
+            STATUS status INACTIVITY_TIMEOUT 20)
+        list(GET status 0 code)
+        set(hash "")
+        if(code EQUAL 0)
+            file(SHA256 "${archive}" hash)
+        endif()
+        if(NOT hash STREQUAL CCACHE_SHA256)
+            file(REMOVE_RECURSE "${unpacked}")
+            message("That didn't work (${status}), so this build goes without it. The next run tries again.")
+            return()
+        endif()
+        file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${unpacked}")
+        file(RENAME "${unpacked}/${CCACHE_NAME}" "${ccache_folder}/${CCACHE_NAME}")
+        file(REMOVE_RECURSE "${unpacked}")
+    endif()
+    set(${out_var} "${ccache}" PARENT_SCOPE)
+endfunction()
+
+# Finds the settings that the build folder should have, but doesn't have yet. Folders from before
+# these settings existed get them too. Then everything is compiled once more.
+function(find_missing_settings out_var)
+    set(settings "")
+    set(lines "")
+    if(EXISTS "${build}/CMakeCache.txt")
+        file(STRINGS "${build}/CMakeCache.txt" lines REGEX "^(CCACHE|CPM_SOURCE_CACHE|CMAKE_CXX_COMPILER):")
+    endif()
+    if(NOT DEFINED ENV{CPM_SOURCE_CACHE} AND NOT lines MATCHES "CPM_SOURCE_CACHE:[A-Z]+=[^;]*[/\\]") # CPM's own setting for the same thing
+        # CPM remembers where it was before, and wouldn't start from another place
+        list(APPEND settings -U "CPM_*" "-DCPM_SOURCE_CACHE=${downloads}")
+    endif()
+    # StandardProjectSettings.cmake uses CCACHE. MSVC's Debug builds can't be kept.
+    string(REGEX MATCH "(^|;)CCACHE:[A-Z]+=([^;]*)" _ "${lines}")
+    set(current "${CMAKE_MATCH_2}")
+    if(NOT EXISTS "${current}" AND NOT "${CXX};${lines}" MATCHES "[/\\]cl\\.(exe|EXE)(;|$)")
+        get_ccache(ccache)
+        if(ccache)
+            list(APPEND settings "-DCCACHE=${ccache}")
+        endif()
+    endif()
+    set(${out_var} "${settings}" PARENT_SCOPE)
+endfunction()
+
+if(NOT DEFINED ENV{CCACHE_DIR})
+    set(ENV{CCACHE_DIR} "${ccache_folder}/files") # it stays below 5 GB by itself
+endif()
+
+# CMake only has to run for a new build folder or program, or for new settings. After that, building
+# runs it if needed.
+if(NOT EXISTS "${build}/build.ninja")
+    find_compiler(CXX)
+endif()
+find_missing_settings(settings)
 is_in_build(ready)
+if(ready AND settings)
+    message("Adding new settings to ${build}, which make the next builds faster. This one compiles everything.")
+    set(ready OFF)
+endif()
 if(NOT ready)
     set(configure "${CMAKE_COMMAND}" -S "${ROOT}/${bundle}" -B "${build}")
     if(NOT EXISTS "${build}/build.ninja")
-        find_compiler(CXX)
         get_filename_component(compiler_folder "${CXX}" DIRECTORY)
         get_filename_component(CC "${CXX}" NAME)
         string(REPLACE "clang++" "clang" CC "${CC}")
@@ -436,12 +519,9 @@ if(NOT ready)
         set(ENV{PATH} "${compiler_folder};$ENV{PATH}")
         message("Making the build folder ${build} with ${CXX}. The first time takes a while.")
         list(APPEND configure -G Ninja "-DCMAKE_BUILD_TYPE=${build_type}" "-DCMAKE_C_COMPILER=${CC}" "-DCMAKE_CXX_COMPILER=${CXX}")
-        if(NOT DEFINED ENV{CPM_SOURCE_CACHE}) # CPM's own setting for the same thing
-            list(APPEND configure "-DCPM_SOURCE_CACHE=${downloads}")
-        endif()
     endif()
     start_downloads()
-    run_or_stop(${configure})
+    run_or_stop(${configure} ${settings})
     finish_downloads()
     is_in_build(ready)
     if(NOT ready)
