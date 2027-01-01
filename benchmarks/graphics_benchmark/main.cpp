@@ -421,6 +421,7 @@ int main(int argc, char** argv)
         {"1,000 balls moved by bones", drawBentBalls},
         {"3,000 trees with leaves", [&] { trees.draw(g); }},
         {"3,000 trees with shadows", [&] { g.setShadowDistance(150); trees.draw(g); g.setShadowDistance(0); }},
+        {"3,000 trees with wind", [&] { g.setWind({8, 0, 3}); trees.sway = 1; trees.draw(g); trees.sway = 0; g.setWind({0, 0, 0}); }},
         {"3,000 trees with haze", [&] { g.setHaze(150, 30); trees.draw(g); g.setHaze(0); }},
         {"hills with a picture", [&] { paintedHills.draw(g); }},
         {"hills with four pictures", [&] { blendedHills.draw(g); }},

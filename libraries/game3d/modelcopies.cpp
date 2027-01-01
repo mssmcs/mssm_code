@@ -71,7 +71,7 @@ ModelCopies::ModelCopies(const Model& model) : model{model}
 
 void ModelCopies::add(Vec3d pos, const Rotation& rotation, double scale, Color tint)
 {
-    add(pos, rotation, scale, tint, {.isOpaque = tint.a == 255, .glows = false, .glowAmount = 1, .roughness = {}, .metal = {}});
+    add(pos, rotation, scale, tint, {.isOpaque = tint.a == 255, .glows = false, .glowAmount = 1, .roughness = {}, .metal = {}, .sway = 0});
 }
 
 void ModelCopies::add(const Object3d& object)
@@ -82,7 +82,7 @@ void ModelCopies::add(const Object3d& object)
     // It can be turned differently
     Rotation rotation = object.rotation * Rotation::yawPitchRoll(object.model.yaw - model.yaw, 0);
     add(object.pos, rotation, object.scale, object.tint,
-        {.isOpaque = object.tint.a == 255, .glows = object.glows, .glowAmount = object.glowAmount, .roughness = object.roughness, .metal = object.metal});
+        {.isOpaque = object.tint.a == 255, .glows = object.glows, .glowAmount = object.glowAmount, .roughness = object.roughness, .metal = object.metal, .sway = object.sway});
 }
 
 void ModelCopies::add(Vec3d pos, const Rotation& rotation, double scale, Color tint, const Look& look)
@@ -199,7 +199,8 @@ void ModelCopies::draw(Canvas3d& g)
     for (const auto& [look, same] : looks) {
         for (const auto& part : model.parts->parts) {
             MeshLook meshLook{.glows = look.glows, .glowAmount = look.glowAmount, .roughness = look.roughness ? look.roughness : part.roughness,
-                              .metal = look.metal ? look.metal : part.metal, .bones = model.parts->bones};
+                              .metal = look.metal ? look.metal : part.metal, .bones = model.parts->bones, .sway = look.sway > 0 ? look.sway : sway,
+                              .swayBottom = center.y - halfSize.y, .swayHeight = 2 * halfSize.y};
             g.drawCopies(*part.mesh, same.copies, same.areas, meshLook);
         }
     }

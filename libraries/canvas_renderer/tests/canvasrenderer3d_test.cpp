@@ -1192,6 +1192,64 @@ TEST_F(CanvasRenderer3dTest, HazeChangesWhatIsDrawnAfterIt)
     }
 }
 
+TEST_F(CanvasRenderer3dTest, WindMovesOnWithTheTime)
+{
+    auto windAfter = [&](double seconds) {
+        canvas->beginFrame(200, 100, seconds);
+        finish();
+        return backend.frame.wind;
+    };
+    canvas->setWind({3, 7, -4});
+    CanvasWind wind = windAfter(0.5);
+    EXPECT_FLOAT_EQ(wind.time, 0.5F);
+    EXPECT_FLOAT_EQ(wind.speed[0], 3);
+    EXPECT_FLOAT_EQ(wind.speed[1], -4);
+    EXPECT_FLOAT_EQ(wind.moved[0], 1.5F);
+    EXPECT_FLOAT_EQ(wind.moved[1], -2);
+
+    canvas->setWind({6, 0, 0}); // the air goes on from where it was
+    wind = windAfter(1);
+    EXPECT_FLOAT_EQ(wind.moved[0], 7.5F);
+    EXPECT_FLOAT_EQ(wind.moved[1], -2);
+
+    wind = windAfter(1e5); // the numbers stay small
+    EXPECT_LT(wind.time, CanvasWind::TimePeriod);
+    EXPECT_LT(wind.moved[0], CanvasWind::MovedPeriod);
+
+    for (double wrong : {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        canvas->setWind({wrong, 0, 1});
+        EXPECT_EQ(windAfter(1).speed[0], 0);
+        EXPECT_EQ(windAfter(1).speed[1], 0);
+    }
+    canvas->setWind({1e30, 0, 0});
+    EXPECT_FLOAT_EQ(windAfter(1).speed[0], 1000);
+}
+
+TEST_F(CanvasRenderer3dTest, OnlyWhatHasASwayBendsInTheWind)
+{
+    StaticMesh mesh{loader, triangle()}; // from 0 to 5
+    mat4x4     model;
+    mat4x4_identity(model);
+    auto instanceWith = [&](const MeshLook& look) {
+        canvas->beginFrame(200, 100);
+        canvas->drawMesh(mesh, model, look);
+        return instance(finish().at(0));
+    };
+    EXPECT_EQ(instanceWith({.sway = 2}).sway, 0); // no wind
+    canvas->setWind({1, 0, 0});
+    EXPECT_EQ(instanceWith({}).sway, 0);
+    EXPECT_EQ(instanceWith({.sway = -1}).sway, 0);
+    EXPECT_EQ(instanceWith({.sway = std::numeric_limits<double>::quiet_NaN()}).sway, 0);
+
+    CanvasInstance bent = instanceWith({.sway = 2});
+    EXPECT_EQ(bent.sway, 2);
+    EXPECT_FLOAT_EQ(bent.swayBottom, 0);
+    EXPECT_FLOAT_EQ(bent.swayHeight, 5);
+    bent = instanceWith({.sway = 2, .swayBottom = -3, .swayHeight = 12}); // a part of something larger
+    EXPECT_FLOAT_EQ(bent.swayBottom, -3);
+    EXPECT_FLOAT_EQ(bent.swayHeight, 12);
+}
+
 TEST(MeshSimplifierTest, SimplerBallsStayRound)
 {
     auto ball = ballTriangles(10, WHITE);

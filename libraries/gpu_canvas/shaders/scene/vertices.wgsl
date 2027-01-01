@@ -17,6 +17,7 @@ struct Instance {
     @location(11) glows: vec2f, // glows and halo
     @location(12) firstBone: u32, // of a mesh with bones
     @location(13) material: vec3f, // roughness, metal and cutOut
+    @location(14) sway: vec3f, // bottom, height and how easily it bends
 }
 
 fn modelMatrix(instance: Instance) -> mat4x4f {
@@ -24,7 +25,7 @@ fn modelMatrix(instance: Instance) -> mat4x4f {
 }
 
 fn transform(input: VertexInput, instance: Instance, model: mat4x4f) -> Vertex {
-    let worldPosition = model * vec4f(input.position, 1.0);
+    let worldPosition = vec4f(swayed((model * vec4f(input.position, 1.0)).xyz, instance), 1.0);
 
     // This keeps normals at a right angle to the surface when the model is stretched. It is
     // the inverse transpose of the model matrix, times its determinant.
@@ -58,18 +59,18 @@ fn skinnedVertexMain(input: VertexInput, instance: Instance, @location(4) boneNu
 }
 
 // These draw what the light sees, with its view as viewProjection. They only need the depth.
-fn placeIn(model: mat4x4f, input: VertexInput) -> vec4f {
-    return settings.viewProjection * model * vec4f(input.position, 1.0);
+fn placeIn(model: mat4x4f, input: VertexInput, instance: Instance) -> vec4f {
+    return settings.viewProjection * vec4f(swayed((model * vec4f(input.position, 1.0)).xyz, instance), 1.0);
 }
 
 @vertex
 fn shadowVertexMain(input: VertexInput, instance: Instance) -> @builtin(position) vec4f {
-    return placeIn(modelMatrix(instance), input);
+    return placeIn(modelMatrix(instance), input, instance);
 }
 
 @vertex
 fn skinnedShadowVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> @builtin(position) vec4f {
-    return placeIn(bentMatrix(instance, boneNumbers, weights), input);
+    return placeIn(bentMatrix(instance, boneNumbers, weights), input, instance);
 }
 
 // The same for cut-outs, which also need to know what is there
@@ -81,12 +82,12 @@ struct CutOutVertex {
 
 @vertex
 fn cutOutShadowVertexMain(input: VertexInput, instance: Instance) -> CutOutVertex {
-    return CutOutVertex(placeIn(modelMatrix(instance), input), input.uv, instance.material.z);
+    return CutOutVertex(placeIn(modelMatrix(instance), input, instance), input.uv, instance.material.z);
 }
 
 @vertex
 fn skinnedCutOutShadowVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> CutOutVertex {
-    return CutOutVertex(placeIn(bentMatrix(instance, boneNumbers, weights), input), input.uv, instance.material.z);
+    return CutOutVertex(placeIn(bentMatrix(instance, boneNumbers, weights), input, instance), input.uv, instance.material.z);
 }
 
 // Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on

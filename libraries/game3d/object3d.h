@@ -41,6 +41,10 @@ public:
     std::optional<double> roughness; // from 0 for a mirror to 1 for something dull. Polished wood is about 0.3.
     std::optional<double> metal;     // 1 for metal, and 0 for everything else. Metal reflects the sky.
 
+    // How easily the wind bends it: 1 is like a tree, and 5 like grass. 0 stays still. See setWind in canvas3d.h.
+    // Its bottom stays in place, and so do box, sphere and walls. A model with animations doesn't bend.
+    double   sway{0};
+
     double   animationSpeed{1}; // 2 plays animations twice as fast, 0 stops them, and -1 plays them backward
 
     explicit Object3d(const Model& model, Vec3d pos = {0, 0, 0});

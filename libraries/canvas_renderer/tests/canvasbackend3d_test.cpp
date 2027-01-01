@@ -3268,3 +3268,151 @@ TEST_F(CanvasBackendLayersTest, APictureIsMixedWithALargerCopyOfItself)
     layered.layers[0] = stripes;
     EXPECT_GT(howUneven(layered), howUneven({}) + 20);
 }
+
+// A white pole that is 4 wide and 40 high, and bends in the wind
+class CanvasBackendWindTest : public CanvasBackend3dTest
+{
+protected:
+    std::unique_ptr<CanvasMeshLoader> loader;
+    std::optional<StaticMesh> pole;
+    MeshLook look{.glows = true, .glowAmount = 0, .sway = 1};
+
+    void SetUp() override
+    {
+        CanvasBackend3dTest::SetUp();
+        if (!IsSkipped()) {
+            loader = std::make_unique<CanvasMeshLoader>(backend());
+            pole.emplace(*loader, poleAt(0, 0));
+        }
+    }
+    void TearDown() override
+    {
+        pole.reset();
+        loader.reset();
+        CanvasBackend3dTest::TearDown();
+    }
+
+    static TriangularMesh<Vertex3dUV> poleAt(double x, double z)
+    {
+        TriangularMesh<Vertex3dUV> mesh;
+        for (uint32_t row = 0; row <= 20; row++) {
+            for (double side : {-2, 2}) {
+                mesh.vertices.push_back(Vertex3dUV{Vec3d{x + side, -20.0 + 2 * row, z}, Vec3d{0, 0, 1}, WHITE, Vec2f{0.5f, 0.5f}});
+            }
+            if (row > 0) {
+                const uint32_t i = 2 * row;
+                mesh.indices.insert(mesh.indices.end(), {i - 2, i - 1, i + 1, i - 2, i + 1, i});
+            }
+        }
+        return mesh;
+    }
+
+    std::vector<Color> pictureOf(const StaticMesh& mesh, double seconds = 0)
+    {
+        canvas->beginFrame(100, 60, seconds);
+        canvas->drawMesh(mesh, model, look);
+        finish();
+        return pixels;
+    }
+
+    // The first column where a row of the picture is white, or dark for a shadow
+    int firstIn(int y, bool isDark = false) const
+    {
+        for (int x = 0; x < 100; x++) {
+            if (isDark ? at(x, y).r < 40 : at(x, y).r > 128) {
+                return x;
+            }
+        }
+        return 100;
+    }
+};
+
+TEST_F(CanvasBackendWindTest, BendsThingsButNotTheirFeet)
+{
+    constexpr int Top = 15, Middle = 30, Foot = 49;
+    const auto still = pictureOf(*pole);
+    EXPECT_EQ(firstIn(Top), 48);
+
+    for (double speed : {40, -40}) {
+        canvas->setWind({speed, 100, 0}); // up does nothing
+        int least = 100, most = 0, mostInMiddle = 0;
+        for (int i = 0; i < 20; i++) {
+            pictureOf(*pole, 0.5);
+            const int top = (firstIn(Top) - 48) * (speed > 0 ? 1 : -1);
+            const int middle = (firstIn(Middle) - 48) * (speed > 0 ? 1 : -1);
+            least = std::min(least, top);
+            most = std::max(most, top);
+            mostInMiddle = std::max(mostInMiddle, middle);
+            EXPECT_GE(top, middle);
+            EXPECT_GE(middle, 0);
+            EXPECT_NEAR(firstIn(Foot), 48, 1);
+        }
+        EXPECT_GE(least, 1);
+        EXPECT_LE(most, 13);
+        EXPECT_GE(most, least + 2); // it swings
+        EXPECT_GT(most, 2 * mostInMiddle);
+    }
+
+    look.sway = 0;
+    EXPECT_EQ(pictureOf(*pole), still);
+    look.sway = 1;
+    canvas->setWind({0, 0, 0});
+    EXPECT_EQ(pictureOf(*pole), still);
+}
+
+TEST_F(CanvasBackendWindTest, GoesOnWithoutAJumpWhenTheTimeStartsOver)
+{
+    canvas->setWind({10, 0, -20});
+    const auto before = pictureOf(*pole, 3);
+    pictureOf(*pole, 20);
+    EXPECT_NE(pixels, before);
+    EXPECT_EQ(pictureOf(*pole, CanvasWind::TimePeriod - 20), before);
+}
+
+TEST_F(CanvasBackendWindTest, ShowsWhatBendsIntoTheView)
+{
+    // Out of view without wind, because it's just left of where the view ends
+    StaticMesh outside{*loader, poleAt(-53, 0)};
+    pictureOf(outside);
+    EXPECT_EQ(firstIn(15), 100);
+    canvas->setWind({60, 0, 0});
+    pictureOf(outside);
+    EXPECT_LT(firstIn(15), 20);
+    EXPECT_EQ(firstIn(49), 100);
+}
+
+TEST_F(CanvasBackendWindTest, ShadowsMoveToo)
+{
+    StaticMesh near{*loader, poleAt(0, 4)};
+    StaticMesh wall{*loader, square(-50, -50, 100, 0, WHITE)};
+    look.glows = false;
+    canvas->setLightParams({-40, 0, 20}, WHITE);
+    canvas->setShadowDistance(60);
+    auto shadowAt = [&](int y) {
+        canvas->beginFrame(100, 60);
+        canvas->drawMesh(wall, model);
+        canvas->drawMesh(near, model, look);
+        finish();
+        return firstIn(y, true);
+    };
+    const int top = shadowAt(15);
+    const int foot = shadowAt(49);
+    EXPECT_LT(top, 100);
+    canvas->setWind({20, 0, 0});
+    EXPECT_GE(shadowAt(15), top + 2);
+    EXPECT_NEAR(shadowAt(49), foot, 1);
+}
+
+TEST_F(CanvasBackendWindTest, LeavesAlsoShake)
+{
+    if (!backend().hasCutOuts()) {
+        GTEST_SKIP() << "it has no cut-outs yet";
+    }
+    CanvasImageLoader images{backend()};
+    const Image white(images, 4, 4, WHITE);
+    StaticMesh plain{*loader, poleAt(0, 0), white};
+    StaticMesh leaf{*loader, poleAt(0, 0), white, SurfaceMaps{.cutOut = 0.5}};
+    EXPECT_EQ(pictureOf(leaf), pictureOf(plain));
+    canvas->setWind({60, 0, 0});
+    EXPECT_NE(pictureOf(leaf), pictureOf(plain));
+}

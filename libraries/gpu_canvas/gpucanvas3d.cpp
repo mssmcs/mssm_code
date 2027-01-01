@@ -29,6 +29,8 @@ struct alignas(GpuOffsetStep) Settings3d {
     float haze;
     float hazeFall;
     alignas(16) float background[3];
+    float windTime;
+    float wind[4];
     alignas(16) mat4x4 lightViews[6];
 };
 constexpr size_t SettingsSize = offsetof(Settings3d, lightViews) + sizeof(Settings3d::lightViews);
@@ -65,6 +67,8 @@ std::vector<GpuVertexBuffer> vertexBuffers(bool hasBones)
     static_assert(offsetof(CanvasInstance, metal) == offsetof(CanvasInstance, roughness) + sizeof(float));
     static_assert(offsetof(CanvasInstance, cutOut) == offsetof(CanvasInstance, metal) + sizeof(float));
     instances.values.push_back({Type::Float3, offsetof(CanvasInstance, roughness)});
+    static_assert(offsetof(CanvasInstance, sway) == offsetof(CanvasInstance, swayBottom) + 2 * sizeof(float));
+    instances.values.push_back({Type::Float3, offsetof(CanvasInstance, swayBottom)});
     return {vertices, instances};
 }
 
@@ -203,6 +207,11 @@ void GpuCanvas3d::upload(const CanvasFrame& frame, uint32_t targetWidth, uint32_
 
     // The light's views come after the draws
     std::vector<Settings3d> allSettings(frame.draws3d.size() + (hasShadows ? shadows.numViews : 0));
+    for (auto& s : allSettings) {
+        s.windTime = frame.wind.time;
+        std::ranges::copy(frame.wind.moved, s.wind);
+        std::ranges::copy(frame.wind.speed, s.wind + 2);
+    }
     for (size_t i = frame.draws3d.size(); i < allSettings.size(); i++) {
         mat4x4_dup(allSettings[i].viewProjection, shadows.lightViews[i - frame.draws3d.size()]);
     }

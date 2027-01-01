@@ -42,6 +42,7 @@ class ModelCopies
         double                glowAmount;
         std::optional<double> roughness;
         std::optional<double> metal;
+        double                sway;
 
         auto operator<=>(const Look&) const = default;
     };
@@ -77,6 +78,10 @@ class ModelCopies
     friend class World3d;
 
 public:
+    // How easily the wind bends all of them: 1 is like a tree, and 5 like grass. 0 stays still. It can change at any
+    // time. Copies of an object with a sway of its own keep that. See setWind in canvas3d.h.
+    double sway{0};
+
     explicit ModelCopies(const Model& model);
 
     void add(Vec3d pos, const Rotation& rotation = {}, double scale = 1, Color tint = WHITE);

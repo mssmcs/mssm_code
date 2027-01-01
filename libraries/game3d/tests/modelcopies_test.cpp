@@ -66,7 +66,7 @@ protected:
                 for (int value : {int{instance.tint.r}, int{instance.tint.g}, int{instance.tint.b}, int{instance.tint.a}, int{draw.hasShadows}}) {
                     values.push_back(static_cast<float>(value));
                 }
-                values.insert(values.end(), {instance.glows, instance.halo, instance.roughness, instance.metal});
+                values.insert(values.end(), {instance.glows, instance.halo, instance.roughness, instance.metal, instance.swayBottom, instance.swayHeight, instance.sway});
                 all.insert(values);
             }
         }
@@ -93,10 +93,12 @@ TEST_F(ModelCopiesTest, LookLikeObjects)
         if (i % 6 == 0) {
             object.metal = 1;
         }
+        object.sway = i % 4;
         objects.push_back(object);
         copies.add(object);
     }
     EXPECT_EQ(copies.size(), 500u);
+    canvas->setWind({5, 0, 0});
     canvas->setShadowDistance(100);
     for (auto& object : objects) {
         object.draw(*canvas);
@@ -131,6 +133,24 @@ TEST_F(ModelCopiesTest, AddTakesAPlaceTurnScaleAndTint)
     object.draw(*canvas);
     Object3d(model, {5, 2, -20}).draw(*canvas);
     EXPECT_EQ(actual, drawn());
+}
+
+TEST_F(ModelCopiesTest, AllOfThemCanSway)
+{
+    canvas->setWind({5, 0, 0});
+    ModelCopies copies(Model::box(loader, {1, 2, 3}));
+    copies.add({0, 0, -20});
+    auto swayOf = [&] {
+        copies.draw(*canvas);
+        canvas->endFrame();
+        auto& instances = backend.frame.instances;
+        const float sway = instances.empty() ? -1 : instances[0].sway;
+        start();
+        return sway;
+    };
+    EXPECT_EQ(swayOf(), 0);
+    copies.sway = 3;
+    EXPECT_EQ(swayOf(), 3);
 }
 
 TEST_F(ModelCopiesTest, NothingInViewIsLeftOut)

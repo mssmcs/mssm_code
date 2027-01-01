@@ -101,6 +101,7 @@ class Model
     std::shared_ptr<const Parts> parts;
     double                       yaw{0};
     Vec3d                        sizeOfBox;
+    double                       bottom{0}; // the y of the lowest corner
 
     Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint);
     Model(std::unique_ptr<const StaticMesh> mesh, const TriangularMesh<Vertex3dUV>& triangles);

@@ -100,7 +100,7 @@ bool VulkCanvasWindow::beginDrawing(bool /*wasResized*/)
     canvas->setGlowAllowed(settings().glow);
     canvas->setOcclusionAllowed(settings().ambientOcclusion);
     canvas->setFarDetail(static_cast<int>(settings().farDetail) / 100.0);
-    canvas->beginFrame(width(), height());
+    canvas->beginFrame(width(), height(), elapsedSeconds());
 
     auto size = getExtent(); // in pixels, which can be more than width() and height()
     if (!surface->beginFrame(canvasBackend->current(), size.width, size.height)) {
