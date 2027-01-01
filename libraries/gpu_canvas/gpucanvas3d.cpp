@@ -90,7 +90,7 @@ GpuCanvas3d::GpuCanvas3d(GpuDevice& gpu, const GpuTextures& allTextures, const G
 void GpuCanvas3d::createShadowMap(int width, int height)
 {
     // A new one is 0 everywhere, which is as far away as possible
-    shadowMap = gpu.createTexture({.width = width, .height = height, .format = GpuFormat::Depth32F, .canDrawTo = true});
+    shadowMap = gpu.createTexture({.width = width, .height = height, .format = GpuFormat::Depth32F, .use = GpuTextureInfo::Use::ReadAndDraw});
     shadowMapWidth = width;
     shadowMapHeight = height;
 }
@@ -300,7 +300,7 @@ void GpuCanvas3d::drawShadowMap(const CanvasFrame& frame)
 
 void GpuCanvas3d::drawOcclusion(const CanvasFrame& frame)
 {
-    auto pass = gpu.beginPass({.depth = GpuPassInfo::Depth{.texture = &occlusion.getDepths(), .startsWith = 1}}); // far
+    auto pass = gpu.beginPass({.depth = GpuPassInfo::Depth{.texture = &occlusion.getDepths(), }}); // starts far away
     setInstances(*pass);
     for (size_t i = 0; i < frame.draws3d.size(); i++) {
         auto& draw = frame.draws3d[i];

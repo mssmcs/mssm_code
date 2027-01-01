@@ -14,7 +14,7 @@ TextureId GpuTextures::create(int width, int height, TextureFormat format, Textu
     GpuTextureInfo info{.width = width, .height = height, .format = GpuFormat::RGBA8};
     switch (format) {
     case TextureFormat::Alpha: info.format = GpuFormat::R8; break;
-    case TextureFormat::RGBA: info.canDrawTo = true; break; // for the smaller copies
+    case TextureFormat::RGBA: info.use = GpuTextureInfo::Use::ReadAndDraw; break; // for the smaller copies
     case TextureFormat::Bright: info.format = GpuFormat::RGB9E5; break;
     }
     if (format != TextureFormat::Alpha) {

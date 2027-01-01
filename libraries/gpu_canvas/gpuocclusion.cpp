@@ -1,7 +1,7 @@
 #include "gpuocclusion.h"
 
+#include "gpufill.h"
 #include "gpushaders.h"
-#include "gputextures3d.h"
 
 namespace mssm {
 
@@ -53,7 +53,7 @@ bool GpuOcclusion::prepare(const CanvasOcclusion& occlusion, uint32_t targetWidt
     width = newWidth;
     height = newHeight;
     auto createPicture = [&](GpuFormat format) {
-        return gpu.createTexture({.width = width, .height = height, .format = format, .canDrawTo = true});
+        return gpu.createTexture({.width = width, .height = height, .format = format, .use = GpuTextureInfo::Use::ReadAndDraw});
     };
     depths = createPicture(GpuFormat::Depth32F);
     rough = createPicture(GpuFormat::R8);
