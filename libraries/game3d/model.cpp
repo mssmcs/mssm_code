@@ -1,5 +1,6 @@
 #include "model.h"
 
+#include "flatpictures.h"
 #include "ground.h"
 #include "modelfile.h"
 #include "modelshapes.h"
@@ -207,7 +208,7 @@ class Model::LoadingFile : public LoadingJobOf<Model>
     std::optional<double> longestSide;
     std::string           startOf; // the name of an animation, or empty
 
-    std::vector<ModelPart>       fileParts;
+    std::vector<ModelPart>       fileParts; // and after them the card with the flat pictures, if there are any
     std::shared_ptr<Parts>       made;
     std::vector<ModelPicture>    pictures;
     std::vector<Image>           images; // the pictures that are sent, or that sender is working on
@@ -287,6 +288,17 @@ void Model::LoadingFile::read()
             picture.data = readPictureFile(picture.file);
         }
     }
+    if (auto flat = takeFlatPictures(fileParts, pictures)) {
+        ModelPart& card = fileParts.emplace_back();
+        card.triangles = std::move(flat->card);
+        card.picture = pictures.size();
+        card.bumps = pictures.size() + 1;
+        card.cutOut = 0.3; // so that thin leaves don't disappear
+        card.roughness = flat->roughness;
+        pictures.push_back({"", std::move(flat->colors)});
+        pictures.push_back({"", std::move(flat->bumps)});
+        made->farPictureRadius = flat->radius;
+    }
     result = Model(made); // this measures it, and the meshes are added later
 }
 
@@ -315,6 +327,10 @@ bool Model::LoadingFile::send(int64_t& bytesLeft)
         addMesh(part);
         bytesLeft -= part.triangles.vertices.size() * sizeof(Vertex3dUV) + part.skinned.vertices.size() * sizeof(SkinnedVertex);
         part = {}; // free the memory
+    }
+    if (made->farPictureRadius > 0) {
+        made->farPicture = std::move(made->parts.back());
+        made->parts.pop_back();
     }
     images.clear(); // the meshes have them
     return true;

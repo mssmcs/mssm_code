@@ -11,6 +11,7 @@ set(GPU_CANVAS_SHADERS
 set(GPU_CANVAS_SCENE
     settings
     wind
+    cards
     vertices
     shadows
     materials

@@ -2220,3 +2220,49 @@ TEST_F(CanvasRendererShadowTest, OnlyTheFirstCameraAndLightHaveThem)
     EXPECT_FALSE(draws[3].hasShadows);
     EXPECT_EQ(castersIn(2).size(), 2u);
 }
+
+TEST_F(CanvasRendererVersionsTest, FarCopiesAreDrawnAsFlatPictures)
+{
+    StaticMesh tree{loader, ballTriangles(1, WHITE, 8)};
+    StaticMesh card{loader, ballTriangles(1, WHITE, 6)};
+    const MeshId ids[] = {1, 2};
+    ASSERT_NE(numTriangles(ids[0]), numTriangles(ids[1]));
+
+    // In one area or in several, every copy is drawn once
+    for (size_t inArea : {1, 5, 40}) {
+        std::vector<MeshCopy>   copies;
+        std::vector<CopiesArea> areas;
+        for (int i = 0; i < 40; i++) {
+            const float scale = i % 2 == 0 ? 1.0f : 2.0f;
+            const float z = -2.0f * static_cast<float>(i) - 3;
+            MeshCopy    copy;
+            mat4x4_translate(copy.modelMatrix, 0, 0, z);
+            mat4x4_scale_aniso(copy.modelMatrix, copy.modelMatrix, scale, scale, scale);
+            copies.push_back(copy);
+            if (i % inArea == 0) {
+                areas.push_back({.numCopies = inArea, .center = {0, 0, z - static_cast<float>(inArea - 1)},
+                                 .halfSize = {2, 2, static_cast<float>(inArea + 1)}, .largestScale = inArea > 1 ? 2 : scale, .smallestScale = inArea > 1 ? 1 : scale});
+            }
+        }
+        for (double detail : {1.0, 0.5}) {
+            canvas->setFarDetail(detail);
+            look();
+            for (bool isCard : {false, true}) {
+                canvas->drawCopies(isCard ? card : tree, copies, areas, {.farPicture = {.radius = 5, .isThis = isCard}});
+            }
+            finish();
+            size_t numDrawn = 0;
+            for (auto& draw : backend.frame.draws3d) {
+                for (uint32_t i = 0; i < draw.instanceCount; i++) {
+                    auto& instance = backend.frame.instances.at(draw.firstInstance + i);
+                    // It's 10 wide, and 100 pixels wide at a distance of 10. The picture starts at 64 pixels.
+                    const bool isFar = -instance.model[3][2] * 64 > 10 * 100 * instance.model[0][0] * detail;
+                    EXPECT_EQ(draw.mesh, ids[isFar ? 1 : 0]) << instance.model[3][2];
+                    EXPECT_EQ(instance.cardRadius, isFar ? 5.0f : 0.0f);
+                    numDrawn++;
+                }
+            }
+            EXPECT_EQ(numDrawn, copies.size());
+        }
+    }
+}

@@ -1,5 +1,7 @@
 #include "canvasrenderer.h"
 #include "expectnear.h"
+#include "flatpictures.h"
+#include "modelcopies.h"
 #include "modelfile.h"
 #include "object3d.h"
 #include "paths.h"
@@ -9,6 +11,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <numbers>
@@ -666,4 +670,112 @@ TEST_F(ModelFileTest, ObjectsPlayAnimations)
     auto boneOf = [&](int i) { return column(backend.frame.bones.at(instances[i].firstBone), 3); };
     expectNear(boneOf(2) - boneOf(1), {-0.5, 0, 0}); // a quarter of the way, at half the size
     expectNear(boneOf(3) - boneOf(1), {-1.5, 0, 0});
+}
+
+// ------------------------------------------------------------ flat pictures
+
+// 1000 leaves of 0.5 by 0.5 in a box, which is red on the side of positive z and blue on the other one. The leaf has
+// a hole on its right half.
+static ModelFile leafyBox(double cutOut = 0.5)
+{
+    ModelFile model;
+    ModelPart& part = model.parts.emplace_back();
+    part.cutOut = cutOut;
+    part.picture = 0;
+    for (int i = 0; i < 1000; i++) {
+        const double x = -2 + 0.5 * (i % 8);
+        const double y = -4 + 0.5 * (i / 8 % 16);
+        const bool   isFront = i % 128 < 64 != (i / 128 % 2 == 0);
+        const double z = isFront ? 1 : -1;
+        const auto   first = static_cast<uint32_t>(part.triangles.vertices.size());
+        for (auto [u, v] : {std::pair{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, 0.0f}}) {
+            part.triangles.vertices.push_back(Vertex3dUV{Vec3d{x + 0.5 * u, y + 0.5 * (1 - v), z}, Vec3d{0, 0, z}, isFront ? RED : BLUE, Vec2f{u, v}});
+        }
+        for (uint32_t corner : {0u, 1u, 2u, 0u, 2u, 3u}) {
+            part.triangles.indices.push_back(first + corner);
+        }
+    }
+    PictureData picture;
+    picture.width = 2;
+    picture.height = 1;
+    picture.pixels.reset(static_cast<Color*>(std::malloc(2 * sizeof(Color))));
+    picture.pixels[0] = WHITE;
+    picture.pixels[1] = Color(255, 255, 255, 0);
+    model.pictures.push_back({"", std::move(picture)});
+    return model;
+}
+
+TEST(FlatPicturesTest, ShowAModelFromEachSide)
+{
+    auto model = leafyBox();
+    auto flat = takeFlatPictures(model.parts, model.pictures);
+    ASSERT_TRUE(flat);
+    EXPECT_GE(flat->radius, std::hypot(2, 1));
+    const int size = flat->colors.width / 4;
+    // x goes from -1 to 1 and y up, both as parts of the card
+    auto at = [&](const PictureData& picture, int number, double x, double y) {
+        const int column = static_cast<int>((number % 4 + 0.5 + 0.5 * x) * size);
+        const int row = static_cast<int>((number / 4 + 0.5 - 0.5 * y) * size);
+        return picture.pixels[row * picture.width + column];
+    };
+    // In the left half of a leaf, which is at the right from behind
+    const double leaf = 0.125 / flat->radius;
+    EXPECT_EQ(at(flat->colors, 0, leaf, 0.1), RED);
+    EXPECT_EQ(at(flat->colors, 8, -leaf, 0.1), BLUE);
+    EXPECT_EQ(at(flat->colors, 0, 3 * leaf, 0.1).a, 0);
+    EXPECT_EQ(at(flat->colors, 0, 0.95, 0.1).a, 0); // next to the box
+    EXPECT_EQ(at(flat->colors, 4, 0, 0.1).a, 0);    // flat leaves can't be seen from the side
+
+    for (int number : {0, 8}) {
+        const Color bump = at(flat->bumps, number, number == 0 ? leaf : -leaf, 0.1);
+        EXPECT_NEAR(bump.r, 128, 1);
+        EXPECT_NEAR(bump.g, 128, 1);
+        EXPECT_EQ(bump.b, 255);
+        EXPECT_NEAR(bump.a, 255 * (0.5 + 0.5 / flat->radius), 1); // 1 in front of the middle
+    }
+}
+
+TEST(FlatPicturesTest, AreOnlyForLargeTrees)
+{
+    auto solid = leafyBox(0);
+    EXPECT_FALSE(takeFlatPictures(solid.parts, solid.pictures));
+    auto small = leafyBox();
+    small.parts[0].triangles.indices.resize(300);
+    EXPECT_FALSE(takeFlatPictures(small.parts, small.pictures));
+}
+
+TEST_F(ModelFileTest, FarCopiesOfATreeAreFlatPictures)
+{
+    copyFonts();
+    backend.allowsCutOuts = true;
+    writePicture("leaf.png");
+    string       text = gltf(R"([{"mesh": 0}])", R"({"alphaMode": "MASK", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}})",
+                             R"(, "textures": [{"source": 0}], "images": [{"uri": "leaf.png"}])");
+    const string triangle = R"({"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0})";
+    string       more = triangle;
+    for (int i = 1; i < 600; i++) {
+        more += ", " + triangle;
+    }
+    ASSERT_NE(text.find(triangle), string::npos);
+    text.replace(text.find(triangle), triangle.size(), more);
+    Model model = Model::load(loader, write("tree.gltf", text));
+    EXPECT_EQ(model.size().x, 2); // the card is larger
+
+    CanvasRenderer canvas{backend};
+    auto numCards = [&](auto draw) {
+        canvas.beginFrame(200, 100);
+        canvas.setCameraParams({0, 0, 0}, {0, 0, -1}, {0, 1, 0}, 1, 10000);
+        draw();
+        canvas.endFrame();
+        EXPECT_EQ(backend.frame.draws3d.size(), 1u);
+        EXPECT_EQ(backend.frame.instances.size(), 1u);
+        return std::ranges::count_if(backend.frame.instances, [](const auto& instance) { return instance.cardRadius > 0; });
+    };
+    for (double distance : {1.5, 2000.0}) {
+        ModelCopies copies(model);
+        copies.add({0, 0, -distance});
+        EXPECT_EQ(numCards([&] { copies.draw(canvas); }), distance > 100 ? 1 : 0);
+        Object3d object{model, {0, 0, -distance}};
+        EXPECT_EQ(numCards([&] { object.draw(canvas); }), 0);
+    }
 }

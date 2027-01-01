@@ -139,6 +139,10 @@ struct CanvasInstance {
     float swayBottom{0};
     float swayHeight{0};
     float sway{0}; // how easily it bends, or 0 if it stays still
+
+    // Not 0 for a card with flat pictures, which turns to the camera. It's half of the card's width, in the mesh's
+    // coordinates. See FarPicture in canvas3d.h.
+    float cardRadius{0};
 };
 
 // The same for everything in a frame. Only what has a sway moves.
@@ -333,6 +337,7 @@ struct CanvasShadows {
     // From the world's coordinates to a view, like CanvasDraw3d::viewProjection. But the depths
     // go from 1 (near) to 0 (far), because small numbers are the most precise ones.
     mat4x4 lightViews[6];
+    Vec3f  lightPosition;
 
     std::vector<CanvasCaster> casters; // those of the first view, then those of the next one
 

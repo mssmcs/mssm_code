@@ -49,16 +49,16 @@ protected:
     }
 
     // Faces the camera
-    static TriangularMesh<Vertex3dUV> square(double left, double bottom, double size, double z, Color color)
+    static TriangularMesh<Vertex3dUV> square(double left, double bottom, double size, double z, Color color, float numPictures = 2)
     {
         TriangularMesh<Vertex3dUV> mesh;
         Vec3d normal{0, 0, 1};
         auto add = [&](double x, double y, float u, float v) {
             mesh.vertices.push_back(Vertex3dUV{Vec3d{x, y, z}, normal, color, Vec2f{u, v}});
         };
-        add(left, bottom, 0, 2);
-        add(left + size, bottom, 2, 2);
-        add(left + size, bottom + size, 2, 0);
+        add(left, bottom, 0, numPictures);
+        add(left + size, bottom, numPictures, numPictures);
+        add(left + size, bottom + size, numPictures, 0);
         add(left, bottom + size, 0, 0);
         mesh.indices = {0, 1, 2, 0, 2, 3};
         return mesh;
@@ -3415,4 +3415,148 @@ TEST_F(CanvasBackendWindTest, LeavesAlsoShake)
     EXPECT_EQ(pictureOf(leaf), pictureOf(plain));
     canvas->setWind({60, 0, 0});
     EXPECT_NE(pictureOf(leaf), pictureOf(plain));
+}
+
+// ------------------------------------------------------------ flat pictures
+
+class CanvasBackendFarPictureTest : public CanvasBackend3dTest
+{
+protected:
+    static constexpr int   Size = 16; // of all pictures together
+    static constexpr float Radius = 10;
+
+    std::unique_ptr<CanvasImageLoader> images;
+    std::unique_ptr<CanvasMeshLoader>  loader;
+    MeshLook look{.glows = true, .glowAmount = 0, .farPicture = {.radius = Radius, .isThis = true}};
+
+    void SetUp() override
+    {
+        CanvasBackend3dTest::SetUp();
+        if (!IsSkipped()) {
+            if (!backend().hasCutOuts()) {
+                GTEST_SKIP() << "it has no cut-outs yet";
+            }
+            images = std::make_unique<CanvasImageLoader>(backend());
+            loader = std::make_unique<CanvasMeshLoader>(backend());
+        }
+    }
+    void TearDown() override
+    {
+        loader.reset();
+        images.reset();
+        CanvasBackend3dTest::TearDown();
+    }
+
+    // colorOf says what color each of the 16 pictures is
+    Image pictures(const std::function<Color(int)>& colorOf)
+    {
+        std::vector<Color> colors;
+        for (int y = 0; y < Size; y++) {
+            for (int x = 0; x < Size; x++) {
+                colors.push_back(colorOf(y / 4 * 4 + x / 4));
+            }
+        }
+        return {*images, Size, Size, colors, true};
+    }
+
+    StaticMesh card(const Image& colors, std::optional<Image> bumps = {})
+    {
+        return {*loader, square(-Radius, -Radius, 2 * Radius, 0, WHITE, 1), colors, SurfaceMaps{.bumps = bumps, .cutOut = 0.5}};
+    }
+
+    void lookFrom(double angle)
+    {
+        CameraParams camera;
+        camera.camera = {10 * std::sin(angle), 0, 10 * std::cos(angle)};
+        camera.fov = 2 * std::atan(3.0);
+        camera.near = 1;
+        camera.far = 100;
+        canvas->setCameraParams(camera);
+    }
+
+    void drawCopy(const StaticMesh& mesh)
+    {
+        MeshCopy copy;
+        mat4x4_dup(copy.modelMatrix, model);
+        const CopiesArea area{.numCopies = 1, .center = {0, 0, 0}, .halfSize = {2 * Radius, 2 * Radius, 2 * Radius}, .largestScale = 1};
+        canvas->drawCopies(mesh, std::span{&copy, 1}, std::span{&area, 1}, look);
+    }
+};
+
+TEST_F(CanvasBackendFarPictureTest, TurnsToTheCameraAndShowsThatSide)
+{
+    auto colorOf = [](int number) { return Color(15 * number, 255 - 15 * number, 100); };
+    StaticMesh mesh = card(pictures(colorOf));
+    auto expectSide = [&](int number) {
+        for (int x : {42, 50, 57}) {
+            EXPECT_NEAR(at(x, 30).r, colorOf(number).r, 2) << number;
+            EXPECT_NEAR(at(x, 30).g, colorOf(number).g, 2) << number;
+        }
+        EXPECT_EQ(at(38, 30), at(0, 0));
+        EXPECT_EQ(at(62, 30), at(0, 0));
+    };
+    for (int number = 0; number < 16; number++) {
+        for (double nextTo : {-0.15, 0.0, 0.15}) {
+            canvas->beginFrame(100, 60);
+            lookFrom(number * std::numbers::pi / 8 + nextTo);
+            drawCopy(mesh);
+            finish();
+            expectSide(number);
+        }
+    }
+
+    // It's the same if the copy is turned the other way
+    canvas->beginFrame(100, 60);
+    lookFrom(0);
+    mat4x4 still;
+    mat4x4_dup(still, model);
+    mat4x4_rotate_Y(model, still, static_cast<float>(std::numbers::pi / 2));
+    drawCopy(mesh);
+    finish();
+    expectSide(12);
+}
+
+TEST_F(CanvasBackendFarPictureTest, ShadowIsFromThePictureThatTheLightSees)
+{
+    // The light comes from the right, and only that picture isn't empty
+    StaticMesh mesh = card(pictures([](int number) { return number == 3 ? WHITE : Color(0, 0, 0, 0); }));
+    StaticMesh wall{*loader, square(-50, -50, 100, -12, WHITE)};
+    canvas->setLightParams({400, 0, 120}, WHITE);
+    canvas->setShadowDistance(90);
+    look.glows = false;
+    auto draw = [&](bool hasCard) {
+        canvas->beginFrame(100, 60);
+        lookFrom(0);
+        canvas->drawMesh(wall, model);
+        if (hasCard) {
+            drawCopy(mesh);
+        }
+        finish();
+        return pixels;
+    };
+    const auto without = draw(false);
+    const auto with = draw(true);
+    int        numDark = 0;
+    for (size_t i = 0; i < with.size(); i++) {
+        numDark += with[i].r < without[i].r / 2 ? 1 : 0;
+    }
+    EXPECT_GT(numDark, 30);
+}
+
+TEST_F(CanvasBackendFarPictureTest, OnlyWhatIsInFrontGetsLight)
+{
+    const Image white = pictures([](int) { return WHITE; });
+    StaticMesh  front = card(white, pictures([](int) { return Color(128, 128, 255, 255); }));
+    StaticMesh  back = card(white, pictures([](int) { return Color(128, 128, 255, 0); }));
+    canvas->setLightParams({300, 0, 300}, WHITE);
+    canvas->setShadowDistance(90);
+    look.glows = false;
+    auto brightness = [&](const StaticMesh& mesh) {
+        canvas->beginFrame(100, 60);
+        lookFrom(0);
+        drawCopy(mesh);
+        finish();
+        return int{at(50, 30).r};
+    };
+    EXPECT_GT(brightness(front), 2 * brightness(back));
 }

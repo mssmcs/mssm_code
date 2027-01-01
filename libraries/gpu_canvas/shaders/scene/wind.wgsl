@@ -30,6 +30,10 @@ fn swayed(place: vec3f, instance: Instance) -> vec3f {
     var moved = place + vec3f(away.x, 0.0, away.y);
     moved.y -= dot(away, away) / max(2.0 * height, 1e-6); // it doesn't get longer
 
+    if (instance.sway.w > 0.0) {
+        return moved; // it has no branches, and is too far away for more
+    }
+
     // Branches go up and down, the most at their ends. Leaves also shake.
     let strength = 0.0035 * length(speed) * gust * min(bendiness, 1.0);
     let out = length(place.xz - foot.xz);

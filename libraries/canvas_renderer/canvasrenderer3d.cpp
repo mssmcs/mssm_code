@@ -303,12 +303,8 @@ MeshId CanvasRenderer::versionToDraw(CanvasMesh& mesh, const std::optional<MeshB
     return versionToDraw(mesh, nearest, scale);
 }
 
-std::optional<MeshId> CanvasRenderer::versionToDraw(CanvasMesh& mesh, const CopiesArea& area)
+CanvasRenderer::Range CanvasRenderer::distancesTo(const CopiesArea& area) const
 {
-    if (!mesh.hasSimplerVersions()) {
-        return mesh.id();
-    }
-    updateViewProjection();
     const Vec3d eye = camera.camera;
     float nearest = 0;
     float farthest = 0;
@@ -321,8 +317,18 @@ std::optional<MeshId> CanvasRenderer::versionToDraw(CanvasMesh& mesh, const Copi
     addAxis(eye.x, area.center.x, area.halfSize.x);
     addAxis(eye.y, area.center.y, area.halfSize.y);
     addAxis(eye.z, area.center.z, area.halfSize.z);
-    MeshId version = versionToDraw(mesh, std::sqrt(nearest), area.largestScale);
-    bool   isSame = version == versionToDraw(mesh, std::sqrt(farthest), area.largestScale);
+    return {std::sqrt(nearest), std::sqrt(farthest)};
+}
+
+std::optional<MeshId> CanvasRenderer::versionToDraw(CanvasMesh& mesh, const CopiesArea& area)
+{
+    if (!mesh.hasSimplerVersions()) {
+        return mesh.id();
+    }
+    updateViewProjection();
+    auto [nearest, farthest] = distancesTo(area);
+    MeshId version = versionToDraw(mesh, nearest, area.largestScale);
+    bool   isSame = version == versionToDraw(mesh, farthest, area.largestScale);
     return isSame ? std::optional{version} : std::nullopt;
 }
 
@@ -331,6 +337,24 @@ MeshId CanvasRenderer::versionToDraw(const CanvasMesh& mesh, float distance, flo
 {
     const float maxPixels = static_cast<float>(0.5 / farDetail); // that its surface can move
     return distance > 0 && scale > 0 ? mesh.idWithin(maxPixels * distance / (pixelsPerUnit * scale)) : mesh.id();
+}
+
+bool CanvasRenderer::isFarPicture(const FarPicture& picture, float distance, float scale) const
+{
+    // The pictures are 128 pixels wide, so they would look sharp for longer, but not like something solid
+    constexpr double MostPixels = 64;
+    return picture.radius > 0 && distance * MostPixels > 2 * picture.radius * scale * pixelsPerUnit * farDetail;
+}
+
+bool CanvasRenderer::leavesOutAll(const FarPicture& picture, const CopiesArea& area)
+{
+    if (picture.radius <= 0) {
+        return false;
+    }
+    updateViewProjection();
+    auto [nearest, farthest] = distancesTo(area);
+    return picture.isThis ? area.smallestScale > 0 && !isFarPicture(picture, farthest, area.smallestScale)
+                          : isFarPicture(picture, nearest, area.largestScale);
 }
 
 // ------------------------------------------------------------------ lights
@@ -428,6 +452,7 @@ bool CanvasRenderer::startShadows()
     frame.shadows.distance = static_cast<float>(shadowDistance);
     shadowCamera = camera;
     shadowLight = lightPosition;
+    frame.shadows.lightPosition = Vec3f{lightPosition};
     return true;
 }
 
@@ -996,6 +1021,9 @@ CanvasInstance CanvasRenderer::instanceWith(const MeshLook& look, const CanvasMe
         instance.swayHeight = isPart ? static_cast<float>(look.swayHeight) : 2 * box.halfSize.y;
         instance.sway = instance.swayHeight > 0 ? static_cast<float>(std::min(look.sway, MaxSway)) : 0.0f; // something flat can't bend
     }
+    if (look.farPicture.isThis) {
+        instance.cardRadius = static_cast<float>(look.farPicture.radius);
+    }
     return instance;
 }
 
@@ -1112,6 +1140,9 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
     for (const auto& toDraw : areasToDraw) {
         const auto& area = areas[toDraw.area];
         auto inArea = copies.subspan(toDraw.firstCopy, area.numCopies);
+        if (leavesOutAll(look.farPicture, area)) {
+            continue;
+        }
 
         MeshKind kind{.isOpaque = area.isOpaque && canvasMesh.isOpaque(), .castsShadow = false, .isOccluded = false, .isCutOut = false};
         kind.isCutOut = kind.isOpaque && canvasMesh.isCutOut();
@@ -1131,17 +1162,32 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
         if (!isHidden) {
             kind.isOccluded = kind.isOpaque && !look.glows && updateOcclusion();
         }
-        if (auto version = versionToDraw(canvasMesh, area)) {
-            addCopies(mesh, canvasMesh, *version, inArea, instance, kind, isHidden);
+        const bool canBeFar = look.farPicture.radius > 0;
+        auto sameVersion = canBeFar ? std::nullopt : versionToDraw(canvasMesh, area);
+        if (sameVersion) {
+            addCopies(mesh, canvasMesh, *sameVersion, inArea, instance, kind, isHidden);
             continue;
         }
+        auto versionOf = [&](const MeshCopy& copy) {
+            auto& m = copy.modelMatrix;
+            if (canBeFar) {
+                // The same for all meshes of a model, or a tree could lose only its leaves
+                const float distance = std::hypot(m[3][0] - eye.x, m[3][1] - eye.y, m[3][2] - eye.z);
+                if (isFarPicture(look.farPicture, distance, std::hypot(m[1][0], m[1][1], m[1][2])) != look.farPicture.isThis) {
+                    return NoMesh;
+                }
+            }
+            return versionToDraw(canvasMesh, meshBox, m);
+        };
         // Those with the same version are often next to each other
         size_t numBefore = 0;
-        MeshId version = versionToDraw(canvasMesh, meshBox, inArea.front().modelMatrix);
+        MeshId version = versionOf(inArea.front());
         for (size_t i = 1; i <= inArea.size(); i++) {
-            MeshId next = i < inArea.size() ? versionToDraw(canvasMesh, meshBox, inArea[i].modelMatrix) : NoMesh;
-            if (next != version) {
-                addCopies(mesh, canvasMesh, version, inArea.subspan(numBefore, i - numBefore), instance, kind, isHidden);
+            MeshId next = i < inArea.size() ? versionOf(inArea[i]) : NoMesh;
+            if (next != version || i == inArea.size()) {
+                if (version != NoMesh) {
+                    addCopies(mesh, canvasMesh, version, inArea.subspan(numBefore, i - numBefore), instance, kind, isHidden);
+                }
                 numBefore = i;
                 version = next;
             }

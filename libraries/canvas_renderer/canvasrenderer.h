@@ -195,6 +195,15 @@ private:
     std::optional<MeshId> versionToDraw(CanvasMesh& mesh, const CopiesArea& area); // nothing if its copies need different ones
     MeshId versionToDraw(const CanvasMesh& mesh, float distance, float scale) const;
 
+    // Whether copies are so far away that a flat picture is drawn instead. distance is to them, and scale is the one of
+    // their matrices.
+    bool isFarPicture(const FarPicture& picture, float distance, float scale) const;
+    // Whether none of the copies are drawn with this mesh, because all of them are too near or too far away
+    bool leavesOutAll(const FarPicture& picture, const CopiesArea& area);
+
+    struct Range { float nearest, farthest; };
+    Range distancesTo(const CopiesArea& area) const; // from the camera
+
     // For drawMesh and drawCopies
     struct MeshKind {
         bool isOpaque;

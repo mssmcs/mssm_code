@@ -27,8 +27,10 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
     let flatNormal = direction(vertex.normal);
     var normal = flatNormal;
     var material = vertex.material;
+    var inFront = 0.5;
     if ((settings.flags & 1) != 0) {
         normal = withBumps(flatNormal, vertex.worldPosition, vertex.uv);
+        inFront = textureSample(bumps, textureSampler, vertex.uv).a; // only for a card
     }
     if ((settings.flags & 2) != 0) {
         material.x *= textureSample(roughnessMap, textureSampler, vertex.uv).g;
@@ -50,6 +52,9 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
 
     var surface: Surface;
     surface.position = vertex.worldPosition;
+    if (vertex.cardRadius > 0.0) {
+        surface.position += (2.0 * inFront - 1.0) * vertex.cardRadius * flatNormal;
+    }
     surface.normal = normal;
     surface.toCamera = toCamera;
     surface.color = color.rgb;

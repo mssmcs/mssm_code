@@ -68,7 +68,8 @@ std::vector<GpuVertexBuffer> vertexBuffers(bool hasBones)
     static_assert(offsetof(CanvasInstance, cutOut) == offsetof(CanvasInstance, metal) + sizeof(float));
     instances.values.push_back({Type::Float3, offsetof(CanvasInstance, roughness)});
     static_assert(offsetof(CanvasInstance, sway) == offsetof(CanvasInstance, swayBottom) + 2 * sizeof(float));
-    instances.values.push_back({Type::Float3, offsetof(CanvasInstance, swayBottom)});
+    static_assert(offsetof(CanvasInstance, cardRadius) == offsetof(CanvasInstance, swayBottom) + 3 * sizeof(float));
+    instances.values.push_back({Type::Float4, offsetof(CanvasInstance, swayBottom)});
     return {vertices, instances};
 }
 
@@ -214,6 +215,7 @@ void GpuCanvas3d::upload(const CanvasFrame& frame, uint32_t targetWidth, uint32_
     }
     for (size_t i = frame.draws3d.size(); i < allSettings.size(); i++) {
         mat4x4_dup(allSettings[i].viewProjection, shadows.lightViews[i - frame.draws3d.size()]);
+        copy(allSettings[i].cameraPosition, shadows.lightPosition);
     }
     for (size_t i = 0; i < frame.draws3d.size(); i++) {
         auto& draw = frame.draws3d[i];
