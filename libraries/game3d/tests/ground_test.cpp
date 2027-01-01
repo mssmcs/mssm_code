@@ -1,4 +1,5 @@
 #include "expectnear.h"
+#include "ground.h"
 #include "object3d.h"
 #include "softwarebackend.h"
 #include "stb_image_write.h"
@@ -145,6 +146,77 @@ TEST_F(GroundTest, SaysWhatIsWrongWithALandscape)
     EXPECT_THROW(Model::landscape(loader, 10, 10, flat, WHITE, 1, 0), std::invalid_argument);
     EXPECT_THROW(Model::landscape(loader, 10, 10, [](double x, double) { return std::sqrt(x); }), std::invalid_argument);
     EXPECT_THROW(Model::landscape(loader, 10, 10, "missing.png", 5), std::runtime_error);
+}
+
+// What Model::landscape sends to the back end for a Ground
+class GroundPicturesTest : public GroundTest
+{
+protected:
+    Image grass{loader, 1, 1, GREEN};
+    Image dirt{loader, 1, 1, ORANGE};
+    Image rock{loader, 1, 1, Color(128, 128, 128)};
+
+    void SetUp() override { backend.allowsLayers = true; }
+
+    // How much there is of each added picture at the corner at x and z
+    Vec3d amountsAt(const Ground& ground, double x, double z, double slope = 0)
+    {
+        Model land = Model::landscape(loader, 20, 20, [=](double x, double) { return slope * x; }, ground, 1, 20);
+        for (auto& vertex : backend.meshes.rbegin()->second.vertices) {
+            if (std::abs(vertex.pos.x - x) < 0.01 && std::abs(vertex.pos.z - z) < 0.01) {
+                EXPECT_EQ(vertex.color.w, 1);
+                return {vertex.color.x, vertex.color.y, vertex.color.z};
+            }
+        }
+        ADD_FAILURE() << "no corner there";
+        return {};
+    }
+};
+
+TEST_F(GroundPicturesTest, EachCoversTheOnesBefore)
+{
+    Ground ground(grass);
+    expectNear(amountsAt(ground, 3, 4), {0, 0, 0});
+    ground.addWhere(dirt, [](double x, double) { return x / 10; });
+    expectNear(amountsAt(ground, 4, 2), {0.4, 0, 0});
+    expectNear(amountsAt(ground, -4, 2), {0, 0, 0});
+    ground.addWhere(rock, [](double, double z) { return z / 4; });
+    expectNear(amountsAt(ground, 4, 1), {0.3, 0.25, 0});
+    expectNear(amountsAt(ground, 4, 8), {0, 1, 0});
+    ground.addWhere(grass, [](double x, double) { return x == 4 ? 0.5 : 0; });
+    expectNear(amountsAt(ground, 4, 1), {0.15, 0.125, 0.5});
+}
+
+TEST_F(GroundPicturesTest, CanBeOnSlopes)
+{
+    Ground ground(grass);
+    ground.addOnSlopes(rock, 0.6);
+    expectNear(amountsAt(ground, 0, 0), {0, 0, 0});
+    expectNear(amountsAt(ground, 0, 0, std::tan(0.45)), {0, 0, 0});
+    expectNear(amountsAt(ground, 0, 0, std::tan(0.6)), {0.5, 0, 0});
+    expectNear(amountsAt(ground, 0, 0, -std::tan(0.75)), {1, 0, 0});
+}
+
+TEST_F(GroundPicturesTest, SaysWhatIsWrong)
+{
+    Ground ground(grass);
+    EXPECT_THROW(ground.addWhere(dirt, nullptr), std::invalid_argument);
+    for (int i = 0; i < 3; i++) {
+        ground.addOnSlopes(rock, 0.5);
+    }
+    EXPECT_THROW(ground.addOnSlopes(rock, 0.5), std::invalid_argument);
+
+    Ground wrong(grass);
+    wrong.addWhere(dirt, [](double x, double) { return std::sqrt(x); });
+    EXPECT_THROW(Model::landscape(loader, 20, 20, [](double, double) { return 0.0; }, wrong), std::invalid_argument);
+}
+
+TEST_F(GroundPicturesTest, WorksWithWalls)
+{
+    Ground ground(grass);
+    ground.addOnSlopes(rock, 0.6);
+    walls.addGround(Object3d(Model::landscape(loader, 20, 20, [](double x, double) { return x; }, ground)));
+    EXPECT_NEAR(walls.groundBelow({3, 50, 0}).value(), 3, 1e-5);
 }
 
 TEST_F(GroundTest, StandsOnItWhileWalking)

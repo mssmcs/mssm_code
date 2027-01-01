@@ -19,6 +19,8 @@
 
 namespace mssm {
 
+class Ground;
+
 // Pictures that make a shape look like something real. All of them are optional:
 //
 //     Material bricks{
@@ -102,6 +104,7 @@ class Model
     Vec3d                        sizeOfBox;
 
     Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint);
+    Model(std::unique_ptr<const StaticMesh> mesh, const TriangularMesh<Vertex3dUV>& triangles);
     explicit Model(std::shared_ptr<const Parts> parts, double yaw = 0);
     class LoadingFile;
     static std::shared_ptr<LoadingFile> openFile(Loader3d g, const std::string& file, std::optional<double> longestSide = {},
@@ -141,6 +144,13 @@ public:
     //
     //     Object3d ground(Model::landscape(g, 1000, 1000, "valley.png", 80, GREEN));
     static Model landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Paint& paint = WHITE,
+                           double pictureSize = 1, int squares = DefaultSquares);
+
+    // The same two, but with several pictures that blend into each other, such as grass, dirt and rock.
+    // See ground.h.
+    static Model landscape(Loader3d g, double width, double depth, const HeightFunction& height, const Ground& ground,
+                           double pictureSize = 1, int squares = DefaultSquares);
+    static Model landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Ground& ground,
                            double pictureSize = 1, int squares = DefaultSquares);
 
     // For a shape that you work out yourself. The corners of each triangle have to be

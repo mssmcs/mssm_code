@@ -27,6 +27,7 @@
 #include "firstpersoncamera.h"
 #include "followcamera.h"
 #include "game2d.h"
+#include "ground.h"
 #include "model.h"
 #include "modelcopies.h"
 #include "object3d.h"

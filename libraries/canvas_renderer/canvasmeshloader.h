@@ -36,6 +36,7 @@ private:
     std::vector<BoneBox>         boneBoxes; // empty if it isn't known where bones move the vertices
     bool                         hasOpaqueColors;
     bool                         canBeCutOut; // by the back end
+    bool                         canHaveLayers; // also
 
     // From the one with the most triangles to the one with the fewest. They come from the
     // simplifier a little later than the mesh.
@@ -86,6 +87,7 @@ public:
         return boneCount > 0 ? MeshType::Skinned : texture ? MeshType::Textured : MeshType::Standard;
     }
     const Image* getTexture() const override { return texture ? &*texture : nullptr; }
+    bool hasLayers() const { return canHaveLayers && texture && maps.hasLayers(); }
     const SurfaceMaps& getMaps() const { return maps; }
 };
 

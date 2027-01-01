@@ -306,6 +306,7 @@ public:
     void destroyMesh(MeshId mesh) override;
     bool hasEffects() const override { return true; }
     bool hasCutOuts() const override { return true; }
+    bool hasLayers() const override { return true; }
     CanvasEffect createEffect(const std::string& code, const std::string& name, EffectBlend blend) override;
     void destroyEffect(EffectId effect) override;
     void draw(const CanvasFrame& frame) override;

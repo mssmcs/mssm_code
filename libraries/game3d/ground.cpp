@@ -1,97 +1,58 @@
 #include "ground.h"
 
+#include "surfacemaps.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace mssm {
 
-namespace {
-
-// So that nothing falls through between two triangles that share a side
-constexpr double Overlap = 1e-9;
-
-} // namespace
-
-Ground::Ground(const std::vector<Vec3d>& corners)
+void Ground::add(const Image& picture, std::function<double(const Vertex3dUV&)> amount)
 {
-    std::vector<BoxTree::Corners> boxes;
-    for (size_t i = 0; i + 2 < corners.size(); i += 3) {
-        const Vec3d& a = corners[i];
-        const Vec3d& b = corners[i + 1];
-        const Vec3d& c = corners[i + 2];
-        Vec3d  across = crossProduct(b - a, c - a);
-        double length = across.magnitude();
-        if (length == 0) {
-            continue; // nothing can stand on it or hit it
-        }
-        triangles.push_back({a, b, c, across / length});
-        boxes.push_back({{std::min({a.x, b.x, c.x}), std::min({a.y, b.y, c.y}), std::min({a.z, b.z, c.z})},
-                         {std::max({a.x, b.x, c.x}), std::max({a.y, b.y, c.y}), std::max({a.z, b.z, c.z})}});
+    if (others.size() == MaxLayers) {
+        throw std::invalid_argument("Ground: there can only be " + std::to_string(MaxLayers + 1) + " pictures");
     }
-    tree = BoxTree(boxes);
+    others.push_back({picture, std::move(amount)});
 }
 
-std::optional<Ground::Place> Ground::highest(double x, double z, double maxHeight) const
+void Ground::addWhere(const Image& picture, const std::function<double(double x, double z)>& amount)
 {
-    constexpr double Lowest = -std::numeric_limits<double>::infinity();
-    std::optional<Place> best;
-    tree.visit({{x, Lowest, z}, {x, maxHeight, z}}, [&](uint32_t i) {
-        const auto& [a, b, c, normal] = triangles[i];
-        if (normal.y <= 0) {
-            return;
-        }
-        // How much of each corner there is at x and z, as seen from above. They add up to 1.
-        double area = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
-        double partA = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / area;
-        double partB = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / area;
-        double partC = 1 - partA - partB;
-        if (!(partA >= -Overlap && partB >= -Overlap && partC >= -Overlap)) {
-            return;
-        }
-        double height = partA * a.y + partB * b.y + partC * c.y;
-        if (height > maxHeight) {
-            return;
-        }
-        // Where two of them meet, the flatter one counts, so it's possible to stand right at the
-        // foot of a steep slope
-        bool isSame = best && std::abs(height - best->height) <= moving::Tiny;
-        if (!best || (isSame ? normal.y > best->normal.y : height > best->height)) {
-            best = {height, normal};
-        }
-    });
-    return best;
-}
-
-std::optional<Vec3d> Ground::inTheWay(Vec3d from, Vec3d to) const
-{
-    Vec3d  way = to - from;
-    double length = way.magnitude();
-    if (length == 0) {
-        return std::nullopt;
+    if (!amount) {
+        throw std::invalid_argument("Ground::addWhere needs a function");
     }
-    Vec3d                 direction = way / length;
-    std::optional<double> nearest;
-    Vec3d                 normal;
-    BoxTree::Corners      box{{std::min(from.x, to.x), std::min(from.y, to.y), std::min(from.z, to.z)},
-                              {std::max(from.x, to.x), std::max(from.y, to.y), std::max(from.z, to.z)}};
-    tree.visit(box, [&](uint32_t i) {
-        const Triangle& t = triangles[i];
-        if (dot(direction, t.normal) >= 0) {
-            return; // it's on the way out, not in
-        }
-        auto distance = moving::hitTriangle(from, direction, t.a, t.b, t.c);
-        if (distance && *distance <= length && (!nearest || *distance < *nearest)) {
-            nearest = distance;
-            normal = t.normal;
-        }
-    });
-    return nearest ? std::optional{normal} : std::nullopt;
+    add(picture, [amount](const Vertex3dUV& corner) { return amount(corner.pos.x, corner.pos.z); });
 }
 
-std::optional<double> Ground::hitDistance(Vec3d start, Vec3d direction) const
+void Ground::addOnSlopes(const Image& picture, double steepness)
 {
-    return tree.nearest(start, direction, [&](uint32_t i) { return moving::hitTriangle(start, direction, triangles[i].a, triangles[i].b, triangles[i].c); });
+    constexpr double Blend = 0.2; // from nothing to only this picture, in radians
+    add(picture, [steepness](const Vertex3dUV& corner) {
+        double angle = std::acos(std::clamp(static_cast<double>(corner.normal.y), -1.0, 1.0));
+        return (angle - steepness) / Blend + 0.5;
+    });
+}
+
+void Ground::setAmounts(Triangles& landscape) const
+{
+    for (auto& corner : landscape.vertices) {
+        std::array<double, MaxLayers> amounts{};
+        for (size_t i = 0; i < others.size(); i++) {
+            double amount = others[i].amount(corner);
+            if (std::isnan(amount)) {
+                throw std::invalid_argument("Ground: how much there is of a picture at " + std::to_string(corner.pos.x) + ", " + std::to_string(corner.pos.z) + " isn't a number");
+            }
+            amount = std::clamp(amount, 0.0, 1.0);
+            for (size_t before = 0; before < i; before++) {
+                amounts[before] *= 1 - amount;
+            }
+            amounts[i] = amount;
+        }
+        corner.color = Vec4f{static_cast<float>(amounts[0]), static_cast<float>(amounts[1]), static_cast<float>(amounts[2]), 1.0f};
+    }
 }
 
 } // namespace mssm

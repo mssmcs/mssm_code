@@ -971,6 +971,9 @@ std::optional<size_t> CanvasRenderer::drawFor(const StaticMesh& mesh, const Canv
         auto idOf = [](const std::optional<Image>& map) { return map && map->img ? map->textureIndex() : NoTexture; };
         auto& maps = canvasMesh.getMaps();
         draw->maps = {idOf(maps.bumps), idOf(maps.roughness), idOf(maps.metal)};
+        if (canvasMesh.hasLayers()) {
+            std::ranges::transform(maps.layers, draw->maps.layers.begin(), idOf);
+        }
         meshesInUse.push_back(mesh.internal);
         index = frame.draws3d.size() - 1;
         lastDrawOf[version] = static_cast<uint32_t>(index);

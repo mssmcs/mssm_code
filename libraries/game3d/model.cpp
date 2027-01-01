@@ -1,5 +1,6 @@
 #include "model.h"
 
+#include "ground.h"
 #include "modelfile.h"
 #include "modelshapes.h"
 #include "paths.h"
@@ -48,7 +49,6 @@ struct BoxAround {
 
 Model::Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint)
 {
-    auto made = std::make_shared<Parts>();
     const auto& [color, picture, bumps, roughness, metal, isCutOut] = paint.material;
     std::unique_ptr<const StaticMesh> mesh;
     if (bumps || roughness || metal || isCutOut) {
@@ -62,6 +62,12 @@ Model::Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Pain
     else {
         mesh = std::make_unique<const StaticMesh>(g.meshes, triangles);
     }
+    *this = Model(std::move(mesh), triangles);
+}
+
+Model::Model(std::unique_ptr<const StaticMesh> mesh, const TriangularMesh<Vertex3dUV>& triangles)
+{
+    auto made = std::make_shared<Parts>();
     made->parts.push_back({std::move(mesh), {}, {}});
     for (const auto& vertex : triangles.vertices) {
         made->corners.push_back(vertex.pos);
@@ -116,25 +122,26 @@ Model Model::floor(Loader3d g, double width, double depth, const Paint& paint, d
     return Model(g, floorTriangles(width, depth, pictureSize, paint.material.color), paint);
 }
 
-Model Model::landscape(Loader3d g, double width, double depth, const HeightFunction& height, const Paint& paint, double pictureSize, int squares)
+namespace {
+
+Triangles checkedLandscape(double width, double depth, const HeightFunction& height, Color color, double pictureSize, int squares)
 {
     checkSizes("landscape", {width, depth, pictureSize, static_cast<double>(squares)});
-    Triangles triangles = landscapeTriangles(width, depth, height, paint.material.color, pictureSize, squares);
+    Triangles triangles = landscapeTriangles(width, depth, height, color, pictureSize, squares);
     for (const auto& vertex : triangles.vertices) {
         if (!std::isfinite(vertex.pos.y)) {
             throw std::invalid_argument("Model::landscape: the height at " + std::to_string(vertex.pos.x) + ", " + std::to_string(vertex.pos.z) + " isn't a number");
         }
     }
-    return Model(g, triangles, paint);
+    return triangles;
 }
 
-Model Model::landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Paint& paint, double pictureSize, int squares)
+HeightFunction heightsFrom(const std::string& picture, double width, double depth, double height)
 {
     checkSizes("landscape", {width, depth}); // before it divides by them
-    const GrayPicture gray = readGrayPictureFile(Paths::findAsset(picture));
 
     // The outer pixels are at the edges, and between pixels it goes smoothly from one to the next
-    auto heightAt = [&](double x, double z) {
+    return [=, gray = readGrayPictureFile(Paths::findAsset(picture))](double x, double z) {
         double column = std::clamp(x / width + 0.5, 0.0, 1.0) * (gray.width - 1);
         double row = std::clamp(z / depth + 0.5, 0.0, 1.0) * (gray.height - 1);
         int    left = static_cast<int>(column);
@@ -146,7 +153,35 @@ Model Model::landscape(Loader3d g, double width, double depth, const std::string
         double below = std::lerp(pixel(left, bottom), pixel(right, bottom), column - left);
         return height * std::lerp(above, below, row - top);
     };
-    return landscape(g, width, depth, heightAt, paint, pictureSize, squares);
+}
+
+} // namespace
+
+Model Model::landscape(Loader3d g, double width, double depth, const HeightFunction& height, const Paint& paint, double pictureSize, int squares)
+{
+    return Model(g, checkedLandscape(width, depth, height, paint.material.color, pictureSize, squares), paint);
+}
+
+Model Model::landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Paint& paint, double pictureSize, int squares)
+{
+    return landscape(g, width, depth, heightsFrom(picture, width, depth, height), paint, pictureSize, squares);
+}
+
+Model Model::landscape(Loader3d g, double width, double depth, const HeightFunction& height, const Ground& ground, double pictureSize, int squares)
+{
+    Triangles triangles = checkedLandscape(width, depth, height, WHITE, pictureSize, squares);
+    ground.setAmounts(triangles);
+    SurfaceMaps maps;
+    maps.layers[0] = ground.first; // there is none of it if there are no others, but it hides the repeats
+    for (size_t i = 0; i < ground.others.size(); i++) {
+        maps.layers[i] = ground.others[i].picture;
+    }
+    return Model(std::make_unique<const StaticMesh>(g.meshes, triangles, ground.first, maps), triangles);
+}
+
+Model Model::landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Ground& ground, double pictureSize, int squares)
+{
+    return landscape(g, width, depth, heightsFrom(picture, width, depth, height), ground, pictureSize, squares);
 }
 
 Model Model::fromTriangles(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint)

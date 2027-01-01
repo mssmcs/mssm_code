@@ -3137,3 +3137,134 @@ TEST_F(CanvasBackendHazeTest, WorksForEveryKindOfShape)
         }
     }
 }
+
+class CanvasBackendLayersTest : public CanvasBackendShadowTest
+{
+protected:
+    std::optional<CanvasImageLoader> images;
+    std::optional<CanvasMeshLoader>  loader;
+
+    void SetUp() override
+    {
+        CanvasBackendShadowTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        if (!backend().hasLayers()) {
+            GTEST_SKIP() << "it only shows the first picture";
+        }
+        images.emplace(backend());
+        loader.emplace(backend());
+        canvas->setShadowDistance(0);
+    }
+
+    void TearDown() override
+    {
+        loader.reset();
+        images.reset();
+    }
+
+    Image plain(Color color) { return Image(*images, 1, 1, color); }
+
+    // The middle of a square with this much of each layer
+    Color middleOf(const Image& first, const std::vector<Image>& layers, Vec4f amounts, const MeshLook& look = {.glows = true})
+    {
+        auto mesh = square(-20, -20, 40, 0, WHITE);
+        for (auto& vertex : mesh.vertices) {
+            vertex.color = amounts;
+        }
+        SurfaceMaps maps;
+        std::ranges::copy(layers, maps.layers.begin());
+        StaticMesh ground{*loader, mesh, first, maps};
+        canvas->beginFrame(100, 60);
+        canvas->drawMesh(ground, model, look);
+        finish();
+        return at(50, 30);
+    }
+
+    static void expectColor(Color actual, Color expected, const std::string& what = "")
+    {
+        EXPECT_NEAR(actual.r, expected.r, 3) << what;
+        EXPECT_NEAR(actual.g, expected.g, 3) << what;
+        EXPECT_NEAR(actual.b, expected.b, 3) << what;
+    }
+};
+
+TEST_F(CanvasBackendLayersTest, EachShowsWhereItIs)
+{
+    Image first = plain(RED);
+    std::vector<Image> layers{plain(GREEN), plain(BLUE), plain(Color(200, 200, 0))};
+    expectColor(middleOf(first, layers, Vec4f{0.0f, 0.0f, 0.0f, 1.0f}), RED);
+    expectColor(middleOf(first, layers, Vec4f{1.0f, 0.0f, 0.0f, 1.0f}), GREEN);
+    expectColor(middleOf(first, layers, Vec4f{0.0f, 1.0f, 0.0f, 1.0f}), BLUE);
+    expectColor(middleOf(first, layers, Vec4f{0.0f, 0.0f, 1.0f, 1.0f}), Color(200, 200, 0));
+    expectColor(middleOf(first, {layers[0]}, Vec4f{0.0f, 0.0f, 0.0f, 1.0f}), RED, "the others can be missing");
+}
+
+TEST_F(CanvasBackendLayersTest, TheBrighterOneShowsFirst)
+{
+    expectColor(middleOf(plain(RED), {plain(BLUE)}, Vec4f{0.5f, 0.0f, 0.0f, 1.0f}), Color(128, 0, 128), "equally bright");
+    Image dark = plain(Color(40, 40, 40));
+    Image bright = plain(WHITE);
+    expectColor(middleOf(dark, {bright}, Vec4f{0.5f, 0.0f, 0.0f, 1.0f}), WHITE);
+    expectColor(middleOf(bright, {dark}, Vec4f{0.5f, 0.0f, 0.0f, 1.0f}), WHITE);
+    expectColor(middleOf(bright, {dark}, Vec4f{1.0f, 0.0f, 0.0f, 1.0f}), Color(40, 40, 40), "but not where there is none of it");
+}
+
+TEST_F(CanvasBackendLayersTest, ABrightOneStartsWithoutAnEdge)
+{
+    // Between two dark ones, where neither is much higher than the bright one
+    Image dark = plain(BLACK);
+    expectColor(middleOf(dark, {dark, plain(WHITE)}, Vec4f{0.5f, 0.0f, 0.0f, 1.0f}), BLACK);
+    expectColor(middleOf(dark, {dark, plain(WHITE)}, Vec4f{0.49f, 0.02f, 0.0f, 1.0f}), BLACK);
+}
+
+TEST_F(CanvasBackendLayersTest, TheTintChangesTheColorAndNotTheAmounts)
+{
+    const Color gray(100, 100, 100);
+    expectColor(middleOf(plain(RED), {plain(WHITE)}, Vec4f{1.0f, 0.0f, 0.0f, 1.0f}, {.tint = gray, .glows = true}), gray);
+    expectColor(middleOf(plain(WHITE), {plain(RED)}, Vec4f{0.0f, 0.0f, 0.0f, 1.0f}, {.tint = gray, .glows = true}), gray);
+
+    // And light falls on them as on any other color
+    canvas->setLightParams({0, 0, 1000}, WHITE);
+    const Color lit = middleOf(plain(RED), {plain(WHITE)}, Vec4f{1.0f, 0.0f, 0.0f, 1.0f}, {});
+    EXPECT_GT(lit.r, 200);
+    EXPECT_EQ(lit.r, lit.g);
+}
+
+TEST_F(CanvasBackendLayersTest, APictureIsMixedWithALargerCopyOfItself)
+{
+    // Stripes that are only a few pixels wide. Without the larger copy, all of them would look the same.
+    Image stripes(*images, 8, 8, WHITE, true);
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 4; x++) {
+            stripes.setPixel(x, y, BLACK);
+        }
+    }
+    stripes.updatePixels();
+    auto mesh = square(-20, -20, 40, 0, WHITE);
+    for (auto& vertex : mesh.vertices) {
+        vertex.color = Vec4f{0.0f, 0.0f, 0.0f, 1.0f};
+        vertex.uv = Vec2f{(vertex.pos.x + 20) / 4, (vertex.pos.y + 20) / 4}; // 10 copies
+    }
+    auto howUneven = [&](const SurfaceMaps& maps) {
+        StaticMesh ground{*loader, mesh, stripes, maps};
+        canvas->beginFrame(100, 60);
+        canvas->drawMesh(ground, model, {.glows = true});
+        finish();
+        // The average of each copy of the picture
+        int darkest = 255, brightest = 0;
+        for (int left = 34; left + 8 <= 66; left++) {
+            int sum = 0;
+            for (int x = left; x < left + 8; x++) {
+                sum += at(x, 30).r;
+            }
+            darkest = std::min(darkest, sum / 8);
+            brightest = std::max(brightest, sum / 8);
+        }
+        return brightest - darkest;
+    };
+    SurfaceMaps layered;
+    layered.layers[0] = stripes;
+    EXPECT_GT(howUneven(layered), howUneven({}) + 20);
+}

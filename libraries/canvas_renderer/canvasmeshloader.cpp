@@ -118,6 +118,7 @@ CanvasMesh::CanvasMesh(CanvasBackend& backend, MeshSimplifier& simplifier, const
     }
     hasOpaqueColors = std::ranges::all_of(triMesh.vertices, [](auto& vertex) { return corner(vertex).color.w >= 1; });
     canBeCutOut = backend.hasCutOuts();
+    canHaveLayers = backend.hasLayers();
     const std::vector<uint32_t> indices = isCutOut() ? withoutBacks(triMesh.vertices, triMesh.indices) : triMesh.indices;
     indexCount = static_cast<uint32_t>(indices.size());
     mesh = backend.createMesh(triMesh.vertices, indices);
@@ -201,6 +202,14 @@ std::shared_ptr<StaticMeshInternal> CanvasMeshLoader::createMesh(const Triangula
 {
     if (!texture.img) {
         return createMesh(triMesh);
+    }
+    if (maps.hasLayers() && !backend.hasLayers()) {
+        // Without them, the corners don't have a color
+        auto white = triMesh;
+        for (auto& vertex : white.vertices) {
+            vertex.color = Vec4f{1.0f, 1.0f, 1.0f, vertex.color.w};
+        }
+        return std::make_shared<CanvasMesh>(backend, simplifier, white, texture, maps);
     }
     return std::make_shared<CanvasMesh>(backend, simplifier, triMesh, texture, maps);
 }

@@ -1,40 +1,58 @@
 #ifndef GROUND_H
 #define GROUND_H
 
-#include "boxtree.h"
-#include "vec3d.h"
+#include "image.h"
+#include "modelshapes.h"
 
-#include <optional>
+#include <functional>
 #include <vector>
 
 namespace mssm {
 
-// The triangles of a landscape, for Walls::addGround. Each landscape sorts its own triangles, so
-// another one can come and go without sorting them again.
+// Up to four pictures that blend into each other, for Model::landscape:
+//
+//     Ground ground(Image(g, "grass.jpg"));
+//     ground.addWhere(Image(g, "dirt.jpg"), howMuchDirt);
+//     ground.addOnSlopes(Image(g, "rock.jpg"), 0.6);
+//     Object3d land(Model::landscape(g, 1000, 1000, hills, ground, 2.5));
+//
+// Each picture covers the ones before it. Where two of them meet, the brighter parts show first, so
+// stones stick out of the grass. Each picture is also mixed with a much larger copy of itself, so
+// it's hard to see that it repeats.
+//
+// How much there is of each is only known at the corners of the landscape's squares. For thin
+// paths, give it more squares.
+//
+// For now this only works with WebGPU. With Vulkan, the first picture is everywhere.
 class Ground
 {
-    struct Triangle {
-        Vec3d a, b, c;
-        Vec3d normal; // length 1, or 0 if the triangle has no area
+    struct Layer {
+        Image                                    picture;
+        std::function<double(const Vertex3dUV&)> amount;
     };
-    std::vector<Triangle> triangles;
-    BoxTree               tree;
+    Image              first;
+    std::vector<Layer> others;
 
+    void add(const Image& picture, std::function<double(const Vertex3dUV&)> amount);
+    void setAmounts(Triangles& landscape) const; // in the colors of the corners. See SurfaceMaps::layers.
+    friend class Model;
 public:
-    explicit Ground(const std::vector<Vec3d>& corners); // 3 for each triangle, counterclockwise from its front
+    explicit Ground(const Image& picture) : first{picture} {}
 
-    struct Place {
-        double height;
-        Vec3d  normal;
-    };
+    // The function says how much of the picture there is at x and z, from 0 for nothing to 1 for
+    // only this picture:
+    //
+    //     double howMuchDirt(double x, double z)
+    //     {
+    //         return 2 - abs(x - 10 * sin(z / 20)); // a path that winds
+    //     }
+    //
+    // Less than 0 is the same as 0, and more than 1 is the same as 1.
+    void addWhere(const Image& picture, const std::function<double(double x, double z)>& amount);
 
-    // The highest place at x and z that isn't above maxHeight. Only triangles that face up count.
-    std::optional<Place> highest(double x, double z, double maxHeight) const;
-
-    // The front of a triangle that's in the way from one place to another. Returns its normal.
-    std::optional<Vec3d> inTheWay(Vec3d from, Vec3d to) const;
-
-    std::optional<double> hitDistance(Vec3d start, Vec3d direction) const; // from both sides. The direction has a length of 1.
+    // Where the ground is steeper than this angle, in radians. It's 0 for flat ground, and 0.6 is
+    // about 35 degrees. Around that angle, the picture blends into the others.
+    void addOnSlopes(const Image& picture, double steepness);
 };
 
 } // namespace mssm
