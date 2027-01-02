@@ -12,6 +12,7 @@ mssm_add_gtest(game3d_tests
         shapes3d_test.cpp
         walls_test.cpp
         ground_test.cpp
+        land_test.cpp
         modelfile_test.cpp
         skeleton_test.cpp
         testloader.h

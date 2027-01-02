@@ -89,14 +89,35 @@ std::vector<Cuboid> Walls::near(const Cuboid& box) const
     return result;
 }
 
+template <typename TFound>
+void Walls::visitGrounds(Vec3d from, Vec3d to, const TFound& found) const
+{
+    for (const auto& ground : grounds) {
+        found(*ground);
+    }
+    if (tiles.empty()) {
+        return;
+    }
+    // Between two tiles, both of them count
+    constexpr double Margin = 10 * moving::Tiny;
+    auto number = [&](double value) { return static_cast<int64_t>(std::floor(value / tileSize)); };
+    for (int64_t x = number(std::min(from.x, to.x) - Margin); x <= number(std::max(from.x, to.x) + Margin); x++) {
+        for (int64_t z = number(std::min(from.z, to.z) - Margin); z <= number(std::max(from.z, to.z) + Margin); z++) {
+            if (auto tile = tiles.find({x, z}); tile != tiles.end()) {
+                found(*tile->second);
+            }
+        }
+    }
+}
+
 std::optional<double> Walls::groundBelow(Vec3d pos) const
 {
     std::optional<double> highest;
-    for (const auto& ground : grounds) {
-        if (auto place = ground->highest(pos.x, pos.z, pos.y)) {
+    visitGrounds(pos, pos, [&](const GroundTriangles& ground) {
+        if (auto place = ground.highest(pos.x, pos.z, pos.y)) {
             highest = std::max(place->height, highest.value_or(place->height));
         }
-    }
+    });
     return highest;
 }
 
@@ -135,7 +156,7 @@ Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls)
         from = next + 1;
     }
 
-    if (!walls.grounds.empty()) {
+    if (!walls.grounds.empty() || !walls.tiles.empty()) {
         walls.moveOnGround(box, distance, stopped);
         return stopped;
     }
@@ -186,11 +207,11 @@ void Walls::standOnGround(const Cuboid& before, Cuboid& box, Vec3d step, Sides3d
         Vec3d  from{before.center.x, height, before.center.z};
         Vec3d  to{box.center.x, height, box.center.z};
         std::optional<Vec3d> normal;
-        for (const auto& ground : grounds) {
+        visitGrounds(from, to, [&](const GroundTriangles& ground) {
             if (!normal) {
-                normal = ground->inTheWay(from, to);
+                normal = ground.inTheWay(from, to);
             }
-        }
+        });
         if (!normal) {
             break;
         }
@@ -210,12 +231,12 @@ void Walls::standOnGround(const Cuboid& before, Cuboid& box, Vec3d step, Sides3d
 
     auto below = [&] {
         std::optional<GroundTriangles::Place> highest;
-        for (const auto& ground : grounds) {
-            auto place = ground->highest(box.center.x, box.center.z, higher + mostClimb());
+        visitGrounds(box.center, box.center, [&](const GroundTriangles& ground) {
+            auto place = ground.highest(box.center.x, box.center.z, higher + mostClimb());
             if (place && (!highest || place->height > highest->height)) {
                 highest = place;
             }
-        }
+        });
         return highest;
     };
     auto place = below();
@@ -251,11 +272,17 @@ std::optional<double> hitDistance(const Ray& ray, const Walls& walls)
     walls.sort();
     Vec3d direction = ray.direction / length;
     auto  nearest = walls.tree.nearest(ray.start, direction, [&](uint32_t i) { return hitDistance(ray, walls.walls[i]); });
-    for (const auto& ground : walls.grounds) {
-        auto distance = ground->hitDistance(ray.start, direction);
+    auto look = [&](const GroundTriangles& ground) {
+        auto distance = ground.hitDistance(ray.start, direction);
         if (distance && (!nearest || *distance < *nearest)) {
             nearest = distance;
         }
+    };
+    for (const auto& ground : walls.grounds) {
+        look(*ground);
+    }
+    for (const auto& [place, ground] : walls.tiles) { // one that the ray misses takes very little time
+        look(*ground);
     }
     return nearest;
 }

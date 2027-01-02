@@ -20,6 +20,7 @@
 namespace mssm {
 
 class Ground;
+class Loader3d;
 
 // Pictures that make a shape look like something real. All of them are optional:
 //
@@ -50,7 +51,9 @@ struct Material {
 class Paint
 {
     Material material;
+    std::unique_ptr<const StaticMesh> makeMesh(const Loader3d& g, const TriangularMesh<Vertex3dUV>& triangles) const;
     friend class Model;
+    friend class Land;
 public:
     Paint(Color color) : material{.color = color} {}
     Paint(const Image& picture) : material{.picture = picture} {}
@@ -63,6 +66,8 @@ class Loader3d
     MeshLoader&  meshes;
     ImageLoader& images;
     friend class Model;
+    friend class Paint;
+    friend class Ground;
 public:
     template <typename G>
         requires std::derived_from<G, MeshLoader> && std::derived_from<G, ImageLoader>
@@ -149,7 +154,7 @@ public:
                            double pictureSize = 1, int squares = DefaultSquares);
 
     // The same two, but with several pictures that blend into each other, such as grass, dirt and rock.
-    // See ground.h.
+    // See ground.h. For land that never ends, see land.h.
     static Model landscape(Loader3d g, double width, double depth, const HeightFunction& height, const Ground& ground,
                            double pictureSize = 1, int squares = DefaultSquares);
     static Model landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Ground& ground,

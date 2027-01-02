@@ -5,8 +5,11 @@
 #include "shapes3d.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace mssm {
@@ -33,9 +36,18 @@ class Object3d;
 // because it sorts all boxes by where they are. So it's best to add them before the loop.
 class Walls
 {
-    std::vector<Cuboid>                        walls;   // as they were added
-    std::vector<std::shared_ptr<const GroundTriangles>> grounds; // each of them is sorted already
-    mutable BoxTree                            tree;    // of the walls. It's made when it's needed.
+    using GroundPtr = std::shared_ptr<const GroundTriangles>; // it's sorted already
+
+    std::vector<Cuboid>    walls;   // as they were added
+    std::vector<GroundPtr> grounds; // from addGround
+    mutable BoxTree        tree;    // of the walls. It's made when it's needed.
+
+    // Square ground next to each other, which a Land adds and removes. The corner of {0, 0} is at 0, 0.
+    std::map<std::pair<int64_t, int64_t>, GroundPtr> tiles;
+    double                                           tileSize{1};
+
+    template <typename TFound>
+    void visitGrounds(Vec3d from, Vec3d to, const TFound& found) const; // those below and above the way
 
     void add(const std::vector<Cuboid>& more);
     void sort() const;
@@ -44,6 +56,7 @@ class Walls
 
     std::vector<Cuboid> aroundItsWay(const Cuboid& box, Vec3d distance) const;
 
+    friend class Land;
     friend Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls);
     friend std::optional<double> hitDistance(const Ray& ray, const Walls& walls);
 
@@ -77,7 +90,7 @@ public:
     //     }
     std::optional<double> groundBelow(Vec3d pos) const;
 
-    void clear(); // removes all of them, and the ground
+    void clear(); // removes all of them, and the ground. Only the ground of a Land stays.
 
     size_t size() const { return walls.size(); } // the number of boxes
 
