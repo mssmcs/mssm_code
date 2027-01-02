@@ -204,7 +204,8 @@ int main(int argc, char** argv)
     StaticMesh bigBox(g, boxTriangles({3, 3, 3}, WHITE));
     StaticMesh texturedBox(g, boxTriangles({3, 3, 3}, WHITE), checkers);
 
-    g.setCameraParams({0, 0, 60}, {0, 0, 0}, {0, 1, 0}, 0.1, 2000);
+    auto resetCamera = [&] { g.setCameraParams({0, 0, 60}, {0, 0, 0}, {0, 1, 0}, 0.1, 2000); };
+    resetCamera();
     const Vec3d lightPosition{100, 100, 200}; // outside of the part with shadows
     g.setLightParams(lightPosition, WHITE);
 
@@ -325,6 +326,19 @@ int main(int argc, char** argv)
     ground.addOnSlopes(grain(GREY, BLACK), 0.15);
     Object3d paintedHills(Model::landscape(g, 400, 400, hills, grain(GREEN, Color(40, 90, 30)), 5), {0, -12, 0});
     Object3d blendedHills(Model::landscape(g, 400, 400, hills, ground, 5), {0, -12, 0});
+
+    // Tiles of hills in every direction, to 1,000 away. When it moves, new ones are made all the time.
+    Land land(g, [&](double x, double z) { return hills(x, z) - 12; }, ground, {.pictureSize = 5});
+    do {
+        land.update({0, 0, 0});
+    } while (land.numLoading() > 0);
+    double landPlace = 0;
+    auto   drawLand = [&] {
+        g.setCameraParams({landPlace, 0, 0}, {landPlace, 0, -1}, {0, 1, 0}, 0.1, 1200);
+        land.update({landPlace, 0, 0});
+        land.draw(g);
+    };
+
     Image sky(g, 2048, 1024, Color(120, 170, 230), true);
     for (int y = 512; y < 1024; y++) {
         for (int x = 0; x < 2048; x++) {
@@ -425,6 +439,8 @@ int main(int argc, char** argv)
         {"3,000 trees with haze", [&] { g.setHaze(150, 30); trees.draw(g); g.setHaze(0); }},
         {"hills with a picture", [&] { paintedHills.draw(g); }},
         {"hills with four pictures", [&] { blendedHills.draw(g); }},
+        {"endless land", [&] { drawLand(); }},
+        {"endless land, flying over it", [&] { landPlace += 2.5; drawLand(); }}, // 150 m in 60 frames
         {"a wall", [&] { drawWall(); }},
         {"a wall, ambient occlusion", [&] { withOcclusion([&] { drawWall(); }); }},
         {"a wall with halos if it's bright", [&] { g.setBrightGlow(1); drawWall(); g.setBrightGlow(0); }},
@@ -477,7 +493,7 @@ int main(int argc, char** argv)
             g.text({40, 594}, 14, "Hold the space bar to see a picture with one of each kind of thing", GREY);
             for (size_t i = 0; i < results.size(); i++) {
                 // Text isn't all the same width, so each column has its own place
-                double y = 28 + 13.2 * i;
+                double y = 28 + 12 * i;
                 if (i == 0) {
                     g.text({40, y}, 18, results[i], YELLOW);
                     continue;
@@ -513,6 +529,7 @@ int main(int argc, char** argv)
             continue;
         }
         g.clearSky();
+        resetCamera();
         scenes[scene].draw();
         frame++;
     }

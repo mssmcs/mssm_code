@@ -48,22 +48,23 @@ struct BoxAround {
 
 } // namespace
 
-Model::Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint)
+std::unique_ptr<const StaticMesh> Paint::makeMesh(const Loader3d& g, const TriangularMesh<Vertex3dUV>& triangles) const
 {
-    const auto& [color, picture, bumps, roughness, metal, isCutOut] = paint.material;
-    std::unique_ptr<const StaticMesh> mesh;
+    const auto& [color, picture, bumps, roughness, metal, isCutOut] = material;
     if (bumps || roughness || metal || isCutOut) {
         // Meshes with these always have a picture too
-        mesh = std::make_unique<const StaticMesh>(g.meshes, triangles, picture ? *picture : Image(g.images, 1, 1, WHITE),
+        return std::make_unique<const StaticMesh>(g.meshes, triangles, picture ? *picture : Image(g.images, 1, 1, WHITE),
                                                   SurfaceMaps{bumps, roughness, metal, isCutOut ? 0.5 : 0});
     }
-    else if (picture) {
-        mesh = std::make_unique<const StaticMesh>(g.meshes, triangles, *picture);
+    if (picture) {
+        return std::make_unique<const StaticMesh>(g.meshes, triangles, *picture);
     }
-    else {
-        mesh = std::make_unique<const StaticMesh>(g.meshes, triangles);
-    }
-    *this = Model(std::move(mesh), triangles);
+    return std::make_unique<const StaticMesh>(g.meshes, triangles);
+}
+
+Model::Model(Loader3d g, const TriangularMesh<Vertex3dUV>& triangles, const Paint& paint)
+    : Model(paint.makeMesh(g, triangles), triangles)
+{
 }
 
 Model::Model(std::unique_ptr<const StaticMesh> mesh, const TriangularMesh<Vertex3dUV>& triangles)
@@ -173,12 +174,7 @@ Model Model::landscape(Loader3d g, double width, double depth, const HeightFunct
 {
     Triangles triangles = checkedLandscape(width, depth, height, WHITE, pictureSize, squares);
     ground.setAmounts(triangles);
-    SurfaceMaps maps;
-    maps.layers[0] = ground.first; // there is none of it if there are no others, but it hides the repeats
-    for (size_t i = 0; i < ground.others.size(); i++) {
-        maps.layers[i] = ground.others[i].picture;
-    }
-    return Model(std::make_unique<const StaticMesh>(g.meshes, triangles, ground.first, maps), triangles);
+    return Model(ground.makeMesh(g, triangles), triangles);
 }
 
 Model Model::landscape(Loader3d g, double width, double depth, const std::string& picture, double height, const Ground& ground, double pictureSize, int squares)

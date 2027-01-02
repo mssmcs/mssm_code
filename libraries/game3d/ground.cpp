@@ -1,5 +1,6 @@
 #include "ground.h"
 
+#include "model.h"
 #include "surfacemaps.h"
 
 #include <algorithm>
@@ -53,6 +54,16 @@ void Ground::setAmounts(Triangles& landscape) const
         }
         corner.color = Vec4f{static_cast<float>(amounts[0]), static_cast<float>(amounts[1]), static_cast<float>(amounts[2]), 1.0f};
     }
+}
+
+std::unique_ptr<const StaticMesh> Ground::makeMesh(const Loader3d& g, const Triangles& landscape) const
+{
+    SurfaceMaps maps;
+    maps.layers[0] = first; // there is none of it if there are no others, but it hides the repeats
+    for (size_t i = 0; i < others.size(); i++) {
+        maps.layers[i] = others[i].picture;
+    }
+    return std::make_unique<const StaticMesh>(g.meshes, landscape, first, maps);
 }
 
 } // namespace mssm

@@ -3,13 +3,17 @@
 
 #include "image.h"
 #include "modelshapes.h"
+#include "staticmesh.h"
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace mssm {
 
-// Up to four pictures that blend into each other, for Model::landscape:
+class Loader3d;
+
+// Up to four pictures that blend into each other, for Model::landscape and Land:
 //
 //     Ground ground(Image(g, "grass.jpg"));
 //     ground.addWhere(Image(g, "dirt.jpg"), howMuchDirt);
@@ -33,7 +37,9 @@ class Ground
 
     void add(const Image& picture, std::function<double(const Vertex3dUV&)> amount);
     void setAmounts(Triangles& landscape) const; // in the colors of the corners. See SurfaceMaps::layers.
+    std::unique_ptr<const StaticMesh> makeMesh(const Loader3d& g, const Triangles& landscape) const;
     friend class Model;
+    friend class Land;
 public:
     explicit Ground(const Image& picture) : first{picture} {}
 

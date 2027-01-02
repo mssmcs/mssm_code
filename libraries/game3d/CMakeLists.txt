@@ -22,6 +22,7 @@ boxtree.h boxtree.cpp
 ground.h ground.cpp
 groundtriangles.h groundtriangles.cpp
 walls.h walls.cpp
+land.h land.cpp
 orbitcamera.h orbitcamera.cpp
 followcamera.h followcamera.cpp
 firstpersoncamera.h firstpersoncamera.cpp

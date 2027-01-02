@@ -599,6 +599,44 @@ At a distance of 100, half of what you see is haze. The second number makes it t
 
 The haze has the color of the [sky](#a-sky-around-everything) behind it, or of the background if there's no sky. Far things then fade away smoothly, and it's harder to see where the world ends. `g.setHaze(0)` turns it off.
 
+### Land without an end
+
+With a height function like `hills`, the ground can go on forever. `Land` makes it in square tiles around the player while the game goes on, and removes those that are far behind. Use this in place of the `ground`, before the `walls`:
+
+```cpp
+Land land(g, hills, pictures, {.pictureSize = 3});
+```
+
+Like a landscape, it also takes a color or an `Image` instead of `pictures`. Land brings its own `walls`, so take out the old ones and add the crates to these:
+
+```cpp
+for (const Object3d& crate : crates) {
+    land.walls().add(crate.box());
+}
+```
+
+In the loop, tell it where the player is, just before the player moves. Then the ground is always there in time:
+
+```cpp
+land.update(player.pos);
+standing = player.update(seconds, land.walls()).bottom; // moves, but not into walls
+```
+
+And draw it with `land.draw(g)` in place of `ground.draw(g)`. The camera has to see far enough, so add this before `g.setCameraParams(camera)`:
+
+```cpp
+camera.far = 1200;
+```
+
+- **The height function can only use `x`, `z` and constants.** Other threads call it while your program does something else, so variables that change would mix things up. That's why random numbers from `g` don't work either. The `endless_hills` example shows how to get heights that look random.
+- **The land is there up to a distance of 1,000.** You can change that: `{.pictureSize = 3, .distance = 500}`. Less is faster. Haze hides where it ends.
+- **Far away there's no ground yet.** If you have animals that walk around by themselves, only move them where `land.isReady(animal.pos)` is true. Otherwise they fall.
+- **The nearest tiles come first.** At the start you can see the others appear for a second or two. `land.numLoading()` says how many are missing, for a [loading screen](#show-a-loading-screen).
+
+In the `endless_hills` example you can walk or fly as far as you like, over hills and mountains with snow.
+
+![Green hills in front of steep mountains with snow](images/land3d.png)
+
 ## Things that fall and roll
 
 So far the crates only stop the player. With the `physics3d` library they can be pushed, fall over and roll down hills. In your project's `CMakeLists.txt`, change the `set(LIBRARIES ...)` line to this, and add `#include "physics3d.h"` to the program:

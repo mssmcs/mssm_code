@@ -28,6 +28,7 @@
 #include "followcamera.h"
 #include "game2d.h"
 #include "ground.h"
+#include "land.h"
 #include "model.h"
 #include "modelcopies.h"
 #include "object3d.h"
