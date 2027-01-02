@@ -77,6 +77,13 @@ class ModelCopies
     Cuboid             wholeModel() const;
     friend class World3d;
 
+    // For Land, which keeps the copies of each tile, and draws those of all tiles together
+    void addSorted(const ModelCopies& others);
+    void clearSorted(); // but keeps the memory, because almost the same number comes back
+    void drawSorted(Canvas3d& g) const;
+    friend class Land;
+    friend class LandTile;
+
 public:
     // How easily the wind bends all of them: 1 is like a tree, and 5 like grass. 0 stays still. It can change at any
     // time. Copies of an object with a sway of its own keep that. See setWind in canvas3d.h.

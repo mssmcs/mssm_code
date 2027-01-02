@@ -42,12 +42,31 @@ class Walls
     std::vector<GroundPtr> grounds; // from addGround
     mutable BoxTree        tree;    // of the walls. It's made when it's needed.
 
-    // Square ground next to each other, which a Land adds and removes. The corner of {0, 0} is at 0, 0.
-    std::map<std::pair<int64_t, int64_t>, GroundPtr> tiles;
-    double                                           tileSize{1};
+    // Squares next to each other, which a Land adds and removes. The corner of {0, 0} is at 0, 0.
+    struct Tile {
+        GroundPtr           ground;
+        std::vector<Cuboid> walls; // their centers can be a bit outside of the square
+        BoxTree             tree;  // of these walls
+    };
+    using TilePlace = std::pair<int64_t, int64_t>;
+    std::map<TilePlace, Tile> tiles;
+    double                    tileSize{1};
+    double                    tileReach{0}; // how far any of their walls reach out of their square
+    void setTileWalls(TilePlace place, const std::vector<Cuboid>& boxes);
+
+    // The order of all walls: first those that were added here, and then those of each tile
+    struct WallNumber {
+        std::optional<TilePlace> tile; // without one comes first
+        uint32_t                 number;
+        auto operator<=>(const WallNumber&) const = default;
+    };
 
     template <typename TFound>
+    void visitTiles(Vec3d low, Vec3d high, double reach, const TFound& found) const; // calls found with the place and the Tile
+    template <typename TFound>
     void visitGrounds(Vec3d from, Vec3d to, const TFound& found) const; // those below and above the way
+    template <typename TFound>
+    void visitWalls(const BoxTree::Corners& box, const TFound& found) const; // calls found with a WallNumber and the wall. Call sort first.
 
     void add(const std::vector<Cuboid>& more);
     void sort() const;
@@ -90,9 +109,9 @@ public:
     //     }
     std::optional<double> groundBelow(Vec3d pos) const;
 
-    void clear(); // removes all of them, and the ground. Only the ground of a Land stays.
+    void clear(); // removes all of them, and the ground. Only the ground and the trees of a Land stay.
 
-    size_t size() const { return walls.size(); } // the number of boxes
+    size_t size() const { return walls.size(); } // the number of boxes, without those of a Land
 
     std::vector<Cuboid> near(const Cuboid& box) const; // those that touch it, in the order they were added
 };
