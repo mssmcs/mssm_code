@@ -93,6 +93,7 @@ bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
     canvas->setGlowAllowed(settings().glow);
     canvas->setOcclusionAllowed(settings().ambientOcclusion);
     canvas->setFarDetail(static_cast<int>(settings().farDetail) / 100.0);
+    canvas->setShowDetail(settings().showDetail);
     canvas->beginFrame(width(), height(), elapsedSeconds());
 
     // The size in pixels, which is larger than width() and height() on some high resolution screens
@@ -115,10 +116,15 @@ bool WebGpuWindow::beginDrawing(bool /*wasResized*/)
 void WebGpuWindow::endDrawing(bool /*isClosing*/)
 {
     frameTimes.finish(FrameTimes::Program);
-    if (settings().showFrameTimes) {
+    if (settings().showFrameTimes || settings().showDetail) {
         canvas->resetClip();
         canvas->resetViewport();
+    }
+    if (settings().showFrameTimes) {
         drawFrameTimes(*canvas, frameTimes);
+    }
+    if (settings().showDetail) {
+        drawDetailLegend(*canvas);
     }
     canvas->endFrame();
     frameTimes.finish(FrameTimes::Engine);

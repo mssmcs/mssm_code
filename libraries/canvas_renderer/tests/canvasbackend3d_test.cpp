@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "canvasbackendtest.h"
+#include "softwarebackend.h"
 #include "testshapes.h"
 #include "canvasimageloader.h"
 #include "canvasmeshloader.h"
@@ -49,16 +50,16 @@ protected:
     }
 
     // Faces the camera
-    static TriangularMesh<Vertex3dUV> square(double left, double bottom, double size, double z, Color color)
+    static TriangularMesh<Vertex3dUV> square(double left, double bottom, double size, double z, Color color, float numPictures = 2)
     {
         TriangularMesh<Vertex3dUV> mesh;
         Vec3d normal{0, 0, 1};
         auto add = [&](double x, double y, float u, float v) {
             mesh.vertices.push_back(Vertex3dUV{Vec3d{x, y, z}, normal, color, Vec2f{u, v}});
         };
-        add(left, bottom, 0, 2);
-        add(left + size, bottom, 2, 2);
-        add(left + size, bottom + size, 2, 0);
+        add(left, bottom, 0, numPictures);
+        add(left + size, bottom, numPictures, numPictures);
+        add(left + size, bottom + size, numPictures, 0);
         add(left, bottom + size, 0, 0);
         mesh.indices = {0, 1, 2, 0, 2, 3};
         return mesh;
@@ -74,6 +75,65 @@ protected:
         writer->finish();
     }
 };
+
+TEST_F(CanvasBackend3dTest, MeshesAndTheirShadowsMoveToTheNextShape)
+{
+    // A canvas without a GPU makes the frame. Only the square has a next shape, 12 to the right.
+    SoftwareBackend  software;
+    CanvasMeshLoader loader{software};
+    const auto       wall = square(-50, -50, 100, 0, WHITE);
+    const auto       small = square(-5, -5, 10, 4, RED);
+    StaticMesh       wallMesh{loader, wall};
+    StaticMesh       smallMesh{loader, small};
+    canvas = std::make_unique<CanvasRenderer>(software);
+    canvas->beginFrame(100, 60);
+    setCamera();
+    canvas->setLightParams({-40, 0, 20}, WHITE);
+    canvas->setShadowDistance(60);
+    canvas->drawMesh(wallMesh, model);
+    canvas->drawMesh(smallMesh, model);
+    canvas->endFrame();
+    CanvasFrame frame = software.frame;
+    ASSERT_EQ(frame.draws3d.size(), 2u);
+    ASSERT_FALSE(frame.shadows.casters.empty());
+
+    const MeshId wallId = backend().createMesh(wall.vertices, wall.indices);
+    const MeshId smallId = backend().createMesh(small.vertices, small.indices);
+    auto         next = small.vertices;
+    for (auto& vertex : next) {
+        vertex.pos.x += 12;
+    }
+    backend().setNextShape(smallId, next);
+    const MeshId firstOfSoftware = frame.draws3d[0].mesh;
+    for (auto& drawn : frame.draws3d) {
+        drawn.mesh = drawn.mesh == firstOfSoftware ? wallId : smallId;
+    }
+    for (auto& caster : frame.shadows.casters) {
+        caster.mesh = caster.mesh == firstOfSoftware ? wallId : smallId;
+    }
+    for (float part : {0.0f, 0.5f, 1.0f}) {
+        for (auto& instance : frame.instances) {
+            instance.toNextShape = part;
+        }
+        pixels = screen->draw(100, 60, [&] { backend().draw(frame); });
+        int left = 100, shadowEnd = 0;
+        for (int x = 0; x < 100; x++) {
+            if (at(x, 30).r > 2 * at(x, 30).g + 20) {
+                left = std::min(left, x);
+            }
+            else if (at(x, 30).r < 40) {
+                shadowEnd = x + 1;
+            }
+        }
+        EXPECT_NEAR(left, 41.7 + 20 * part, 1) << part;
+        EXPECT_NEAR(shadowEnd, 66.2 + 15 * part, 3) << part;
+        EXPECT_GT(at(1, 30).r, 40); // the wall stays
+        EXPECT_GT(at(98, 30).r, 40);
+    }
+    backend().destroyMesh(wallId);
+    backend().destroyMesh(smallId);
+    canvas.reset(); // before its back end
+}
 
 TEST_F(CanvasBackend3dTest, DrawsMeshInTheRightPlace)
 {
@@ -3415,4 +3475,244 @@ TEST_F(CanvasBackendWindTest, LeavesAlsoShake)
     EXPECT_EQ(pictureOf(leaf), pictureOf(plain));
     canvas->setWind({60, 0, 0});
     EXPECT_NE(pictureOf(leaf), pictureOf(plain));
+}
+
+// ------------------------------------------------------------ flat pictures
+
+class CanvasBackendFarPictureTest : public CanvasBackend3dTest
+{
+protected:
+    static constexpr int   Size = 16; // of all pictures together
+    static constexpr float Radius = 10;
+
+    std::unique_ptr<CanvasImageLoader> images;
+    std::unique_ptr<CanvasMeshLoader>  loader;
+    MeshLook look{.glows = true, .glowAmount = 0, .farPicture = {.radius = Radius, .isThis = true}};
+
+    void SetUp() override
+    {
+        CanvasBackend3dTest::SetUp();
+        if (!IsSkipped()) {
+            if (!backend().hasCutOuts()) {
+                GTEST_SKIP() << "it has no cut-outs yet";
+            }
+            images = std::make_unique<CanvasImageLoader>(backend());
+            loader = std::make_unique<CanvasMeshLoader>(backend());
+        }
+    }
+    void TearDown() override
+    {
+        loader.reset();
+        images.reset();
+        CanvasBackend3dTest::TearDown();
+    }
+
+    // colorOf says what color each of the 16 pictures is
+    Image pictures(const std::function<Color(int)>& colorOf)
+    {
+        std::vector<Color> colors;
+        for (int y = 0; y < Size; y++) {
+            for (int x = 0; x < Size; x++) {
+                colors.push_back(colorOf(y / 4 * 4 + x / 4));
+            }
+        }
+        return {*images, Size, Size, colors, true};
+    }
+
+    StaticMesh card(const Image& colors, std::optional<Image> bumps = {})
+    {
+        return {*loader, square(-Radius, -Radius, 2 * Radius, 0, WHITE, 1), colors, SurfaceMaps{.bumps = bumps, .cutOut = 0.5}};
+    }
+
+    void lookFrom(double angle)
+    {
+        CameraParams camera;
+        camera.camera = {10 * std::sin(angle), 0, 10 * std::cos(angle)};
+        camera.fov = 2 * std::atan(3.0);
+        camera.near = 1;
+        camera.far = 100;
+        canvas->setCameraParams(camera);
+    }
+
+    void drawCopy(const StaticMesh& mesh)
+    {
+        MeshCopy copy;
+        mat4x4_dup(copy.modelMatrix, model);
+        const CopiesArea area{.numCopies = 1, .center = {0, 0, 0}, .halfSize = {2 * Radius, 2 * Radius, 2 * Radius}, .largestScale = 1};
+        canvas->drawCopies(mesh, std::span{&copy, 1}, std::span{&area, 1}, look);
+    }
+};
+
+TEST_F(CanvasBackendFarPictureTest, TurnsToTheCameraAndShowsThatSide)
+{
+    auto colorOf = [](int number) { return Color(15 * number, 255 - 15 * number, 100); };
+    StaticMesh mesh = card(pictures(colorOf));
+    auto expectSide = [&](int number) {
+        for (int x : {42, 50, 57}) {
+            EXPECT_NEAR(at(x, 30).r, colorOf(number).r, 2) << number;
+            EXPECT_NEAR(at(x, 30).g, colorOf(number).g, 2) << number;
+        }
+        EXPECT_EQ(at(38, 30), at(0, 0));
+        EXPECT_EQ(at(62, 30), at(0, 0));
+    };
+    for (int number = 0; number < 16; number++) {
+        for (double nextTo : {-0.15, 0.0, 0.15}) {
+            canvas->beginFrame(100, 60);
+            lookFrom(number * std::numbers::pi / 8 + nextTo);
+            drawCopy(mesh);
+            finish();
+            expectSide(number);
+        }
+    }
+
+    // It's the same if the copy is turned the other way
+    canvas->beginFrame(100, 60);
+    lookFrom(0);
+    mat4x4 still;
+    mat4x4_dup(still, model);
+    mat4x4_rotate_Y(model, still, static_cast<float>(std::numbers::pi / 2));
+    drawCopy(mesh);
+    finish();
+    expectSide(12);
+}
+
+TEST_F(CanvasBackendFarPictureTest, ShadowIsFromThePictureThatTheLightSees)
+{
+    // The light comes from the right, and only that picture isn't empty
+    StaticMesh mesh = card(pictures([](int number) { return number == 3 ? WHITE : Color(0, 0, 0, 0); }));
+    StaticMesh wall{*loader, square(-50, -50, 100, -12, WHITE)};
+    canvas->setLightParams({400, 0, 120}, WHITE);
+    canvas->setShadowDistance(90);
+    look.glows = false;
+    auto draw = [&](bool hasCard) {
+        canvas->beginFrame(100, 60);
+        lookFrom(0);
+        canvas->drawMesh(wall, model);
+        if (hasCard) {
+            drawCopy(mesh);
+        }
+        finish();
+        return pixels;
+    };
+    const auto without = draw(false);
+    const auto with = draw(true);
+    int        numDark = 0;
+    for (size_t i = 0; i < with.size(); i++) {
+        numDark += with[i].r < without[i].r / 2 ? 1 : 0;
+    }
+    EXPECT_GT(numDark, 30);
+}
+
+TEST_F(CanvasBackendFarPictureTest, OnlyWhatIsInFrontGetsLight)
+{
+    const Image white = pictures([](int) { return WHITE; });
+    StaticMesh  front = card(white, pictures([](int) { return Color(128, 128, 255, 255); }));
+    StaticMesh  back = card(white, pictures([](int) { return Color(128, 128, 255, 0); }));
+    canvas->setLightParams({300, 0, 300}, WHITE);
+    canvas->setShadowDistance(90);
+    look.glows = false;
+    auto brightness = [&](const StaticMesh& mesh) {
+        canvas->beginFrame(100, 60);
+        lookFrom(0);
+        drawCopy(mesh);
+        finish();
+        return int{at(50, 30).r};
+    };
+    EXPECT_GT(brightness(front), 2 * brightness(back));
+}
+
+TEST_F(CanvasBackendFarPictureTest, FadesInWithoutAGap)
+{
+    StaticMesh solid{*loader, square(-Radius, -Radius, 2 * Radius, 0, RED)};
+    StaticMesh mesh = card(pictures([](int) { return BLUE; }));
+    for (bool isSmooth : {true, false}) {
+        canvas->setSmoothEdges(isSmooth);
+        double before = 0;
+        for (double detail : {4.65, 4.25, 3.9}) { // as if they were 93, 85 and 78 pixels wide
+            canvas->setFarDetail(detail);
+            canvas->beginFrame(100, 60);
+            lookFrom(0);
+            for (bool isThis : {false, true}) {
+                look.farPicture.isThis = isThis;
+                drawCopy(isThis ? mesh : solid);
+            }
+            finish();
+            double blue = 0;
+            for (int y = 22; y < 38; y++) {
+                for (int x = 42; x < 58; x++) {
+                    EXPECT_GE(at(x, y).r + at(x, y).b, 250);
+                    EXPECT_EQ(at(x, y).g, 0);
+                    blue += at(x, y).b / 255.0 / (16 * 16);
+                }
+            }
+            const double part = (1 / (20 * detail) - 1.0 / 96) / (1.0 / 76 - 1.0 / 96);
+            EXPECT_NEAR(blue, part, 0.06) << isSmooth;
+            EXPECT_GT(blue, before);
+            before = blue;
+        }
+    }
+}
+
+// Its own shadow in the map is flat, and would make everything behind its middle dark
+TEST_F(CanvasBackendFarPictureTest, GetsDarkerWithTheWayThroughIt)
+{
+    StaticMesh mesh = card(pictures([](int) { return WHITE; }), pictures([](int) { return Color(128, 128, 255, 128); }));
+    canvas->setLightParams({400, 0, 120}, WHITE); // from the right
+    canvas->setShadowDistance(90);
+    look.glows = false;
+    canvas->beginFrame(100, 60);
+    lookFrom(0);
+    drawCopy(mesh);
+    finish();
+    EXPECT_GT(at(58, 30).r, 2 * at(42, 30).r);
+    for (int x = 42; x < 58; x++) {
+        EXPECT_GE(at(x + 1, 30).r + 1, at(x, 30).r) << x;
+        EXPECT_LT(at(x + 1, 30).r - at(x, 30).r, 40) << x; // without a line
+    }
+
+    // Something else between it and the light still makes it dark
+    StaticMesh wall{*loader, square(-25, -25, 50, 0, WHITE)};
+    const int  without = at(55, 30).r;
+    mat4x4     turned;
+    mat4x4_translate(turned, 30, 0, 9);
+    mat4x4_rotate_Y(turned, turned, 1.28f);
+    canvas->beginFrame(100, 60);
+    lookFrom(0);
+    canvas->drawMesh(wall, turned);
+    drawCopy(mesh);
+    finish();
+    EXPECT_LT(at(55, 30).r, without / 2);
+}
+
+TEST_F(CanvasBackendFarPictureTest, MarkerIsAboveItAndBehindWhatIsInFront)
+{
+    StaticMesh  mesh = card(pictures([](int) { return BLUE; }));
+    StaticMesh  wall{*loader, square(-20, -20, 40, 5, RED, 1)};
+    const Color yellow = DetailMarkers::colorOf(DetailMarkers::FarPicture);
+    auto        numYellow = [&](bool isShown, bool hasWall) {
+        canvas->setShowDetail(isShown);
+        canvas->beginFrame(100, 60);
+        canvas->setHaze(3); // it doesn't change the marker's color
+        lookFrom(0);
+        drawCopy(mesh);
+        if (hasWall) {
+            canvas->drawMesh(wall, model);
+        }
+        canvas->rect({0, 0}, 49, 60, GREEN, GREEN); // what is drawn later covers its left half
+        finish();
+        int number = 0;
+        for (int y = 0; y < 30; y++) {
+            for (int x = 0; x < 100; x++) {
+                if (at(x, y) == yellow) {
+                    EXPECT_GE(x, 49);
+                    EXPECT_LT(y, 21); // the card's top is at 20
+                    number++;
+                }
+            }
+        }
+        return number;
+    };
+    EXPECT_EQ(numYellow(false, false), 0);
+    EXPECT_GT(numYellow(true, false), 5);
+    EXPECT_EQ(numYellow(true, true), 0);
 }

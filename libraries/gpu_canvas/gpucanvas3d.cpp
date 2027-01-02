@@ -42,7 +42,8 @@ void copy(float (&to)[3], const Vec3f& from)
     to[2] = from.z;
 }
 
-// How the vertices of 3D shapes are laid out, and the instances, which come second
+// How the vertices of 3D shapes are laid out, the instances, which come second, and the vertices again in their next
+// shape. A mesh without one uses its own vertices there.
 std::vector<GpuVertexBuffer> vertexBuffers(bool hasBones)
 {
     using Type = GpuVertexValue::Type;
@@ -62,14 +63,18 @@ std::vector<GpuVertexBuffer> vertexBuffers(bool hasBones)
     }
     instances.values.push_back({Type::Color, offsetof(CanvasInstance, tint)});
     static_assert(offsetof(CanvasInstance, halo) == offsetof(CanvasInstance, glows) + sizeof(float));
-    instances.values.push_back({Type::Float2, offsetof(CanvasInstance, glows)});
+    static_assert(offsetof(CanvasInstance, fade) == offsetof(CanvasInstance, glows) + 2 * sizeof(float));
+    instances.values.push_back({Type::Float3, offsetof(CanvasInstance, glows)});
     instances.values.push_back({Type::Uint, offsetof(CanvasInstance, firstBone)});
     static_assert(offsetof(CanvasInstance, metal) == offsetof(CanvasInstance, roughness) + sizeof(float));
     static_assert(offsetof(CanvasInstance, cutOut) == offsetof(CanvasInstance, metal) + sizeof(float));
-    instances.values.push_back({Type::Float3, offsetof(CanvasInstance, roughness)});
+    static_assert(offsetof(CanvasInstance, toNextShape) == offsetof(CanvasInstance, cutOut) + sizeof(float));
+    instances.values.push_back({Type::Float4, offsetof(CanvasInstance, roughness)});
     static_assert(offsetof(CanvasInstance, sway) == offsetof(CanvasInstance, swayBottom) + 2 * sizeof(float));
-    instances.values.push_back({Type::Float3, offsetof(CanvasInstance, swayBottom)});
-    return {vertices, instances};
+    static_assert(offsetof(CanvasInstance, cardRadius) == offsetof(CanvasInstance, swayBottom) + 3 * sizeof(float));
+    instances.values.push_back({Type::Float4, offsetof(CanvasInstance, swayBottom)});
+    const GpuVertexBuffer next{.vertexSize = vertices.vertexSize, .values = {{Type::Float3, offsetof(Vertex3dUV, pos)}}, .firstLocation = 15};
+    return {vertices, instances, next};
 }
 
 } // namespace
@@ -116,13 +121,15 @@ std::unique_ptr<GpuPipeline> GpuCanvas3d::createPipeline(Shape shape, bool hasBo
 {
     const bool isLines = shape == Shape::Lines;
     const bool isHalo = shape == Shape::Halo || shape == Shape::CutOutHalo;
-    const bool isCutOut = shape == Shape::CutOut;
+    const bool isFading = shape == Shape::Fading && numSamples > 1; // otherwise the other functions leave out whole pixels
+    const bool isCutOut = shape == Shape::CutOut || shape == Shape::Fading;
     const bool isBright = kind == TargetKind::WithBright;
 
     GpuPipelineInfo info{
         .shader = shader.get(),
         .vertexFunction = isLines ? "lineVertexMain" : hasBones ? "skinnedVertexMain" : "vertexMain",
         .fragmentFunction = isLines ? "lineMain" : isHalo ? "haloMain"
+                            : isFading ? (isBright ? "brightFadingMain" : "fadingMain")
                             : isCutOut ? (isBright ? "brightCutOutMain" : "cutOutMain")
                             : (isBright ? "brightTriangleMain" : "triangleMain"),
         .layouts = {settingsLayout.get(), &textures.getTextureLayout(), &textures.getMapsLayout(), &textures.getSkyLayout()},
@@ -132,7 +139,7 @@ std::unique_ptr<GpuPipeline> GpuCanvas3d::createPipeline(Shape shape, bool hasBo
         .numSamples = numSamples,
         .isLines = isLines,
         .hidesBack = shape == Shape::Triangles || shape == Shape::Halo,
-        .alphaIsCoverage = isCutOut && numSamples > 1,
+        .alphaIsCoverage = isCutOut && !isFading && numSamples > 1,
     };
     if (isCutOut) {
         // Its alpha only says how much of the pixel it covers
@@ -214,6 +221,7 @@ void GpuCanvas3d::upload(const CanvasFrame& frame, uint32_t targetWidth, uint32_
     }
     for (size_t i = frame.draws3d.size(); i < allSettings.size(); i++) {
         mat4x4_dup(allSettings[i].viewProjection, shadows.lightViews[i - frame.draws3d.size()]);
+        copy(allSettings[i].cameraPosition, shadows.lightPosition);
     }
     for (size_t i = 0; i < frame.draws3d.size(); i++) {
         auto& draw = frame.draws3d[i];
@@ -272,10 +280,12 @@ void GpuCanvas3d::drawCopies(GpuPass& pass, const GpuMeshes::Mesh* mesh, const T
     const GpuRange copies{draw.firstInstance, draw.instanceCount};
     if (!mesh) {
         pass.setVertices(0, vertices.get());
+        pass.setVertices(2, vertices.get());
         pass.draw({draw.firstVertex, draw.vertexCount}, copies);
     }
     else {
         pass.setVertices(0, *mesh->vertices);
+        pass.setVertices(2, mesh->nextShape ? *mesh->nextShape : *mesh->vertices);
         pass.setIndices(*mesh->indices);
         pass.drawIndexed(mesh->indexCount, copies);
     }
@@ -335,7 +345,7 @@ void GpuCanvas3d::draw(GpuPass& pass, const CanvasFrame& frame, size_t index, Ta
 {
     auto& draw = frame.draws3d[index];
     auto* mesh = meshes.find(draw.mesh);
-    const Shape shape = draw.isCutOut ? (isHalo ? Shape::CutOutHalo : Shape::CutOut)
+    const Shape shape = draw.isCutOut ? (isHalo ? Shape::CutOutHalo : draw.isFading ? Shape::Fading : Shape::CutOut)
                         : isHalo ? Shape::Halo : draw.isLines ? Shape::Lines : Shape::Triangles;
     pass.setPipeline(pipelineFor(shape, mesh && mesh->hasBones, kind));
     pass.setBindings(0, *settingsBindings, index * sizeof(Settings3d));

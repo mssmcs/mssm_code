@@ -19,8 +19,8 @@ namespace mssm {
 class GpuCanvas3d {
 private:
     // What a pipeline draws. The last ones only draw depths.
-    enum class Shape { Triangles, Lines, CutOut, Halo, CutOutHalo, Caster, CutOutCaster, Occluder, CutOutOccluder };
-    static constexpr size_t NumShapes = 9;
+    enum class Shape { Triangles, Lines, CutOut, Fading, Halo, CutOutHalo, Caster, CutOutCaster, Occluder, CutOutOccluder };
+    static constexpr size_t NumShapes = 10;
     static bool isOnlyDepth(Shape shape) { return shape >= Shape::Caster; }
 
     GpuDevice&       gpu;

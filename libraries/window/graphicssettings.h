@@ -43,6 +43,7 @@ struct GraphicsSettings
     FarDetail farDetail{FarDetail::Normal};     // of models with many triangles
 
     bool showFrameTimes{false}; // a bar that shows what takes how long. See drawTimeStats.
+    bool showDetail{false};     // a marker above each 3D model that says how much detail it has now. See FarDetail.
 
     bool operator==(const GraphicsSettings&) const = default;
 

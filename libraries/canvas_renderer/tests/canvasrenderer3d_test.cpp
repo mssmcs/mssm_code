@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -1358,6 +1359,47 @@ TEST(MeshSimplifierTest, TreesGetFewerButLargerLeaves)
     }
 }
 
+// Each version turns into the next one without a jump, because what isn't in the next one has no size at the end
+TEST(MeshSimplifierTest, LeavesChangeSmoothly)
+{
+    auto tree = treeTriangles(2000);
+    auto versions = simplifyLeaves(tree.vertices, tree.indices);
+    ASSERT_EQ(versions.size(), 4u);
+    const std::vector<Vertex3dUV>* before = &tree.vertices;
+    for (auto& version : versions) {
+        ASSERT_EQ(version.versionBefore.size(), before->size());
+        std::set<std::array<float, 3>> places;
+        for (auto& vertex : version.vertices) {
+            places.insert({vertex.pos.x, vertex.pos.y, vertex.pos.z});
+        }
+        size_t numLeaves = 0, numLeft = 0;
+        for (size_t i = 0; i < before->size(); i += 4) { // every leaf has four
+            const auto* corners = &version.versionBefore[i];
+            if (i == 0) {
+                for (size_t j = 0; j < 4; j++) {
+                    EXPECT_EQ((Vec3d{corners[j].pos} - Vec3d{(*before)[i + j].pos}).magnitude(), 0); // the trunk stays
+                }
+                continue;
+            }
+            numLeaves++;
+            const bool isLeft = (Vec3d{corners[2].pos} - Vec3d{corners[0].pos}).magnitude() > 0.1;
+            numLeft += isLeft ? 1 : 0;
+            for (size_t j = 0; j < 4; j++) {
+                if (isLeft) {
+                    EXPECT_TRUE(places.contains({corners[j].pos.x, corners[j].pos.y, corners[j].pos.z}));
+                }
+                else {
+                    EXPECT_LT((Vec3d{corners[j].pos} - Vec3d{corners[0].pos}).magnitude(), 1e-4);
+                }
+                EXPECT_LT((Vec3d{corners[j].pos} - Vec3d{(*before)[i + j].pos}).magnitude(), 1.5); // it doesn't fly around
+            }
+        }
+        EXPECT_EQ(4 + numLeft * 4, version.vertices.size());
+        EXPECT_LT(numLeft, numLeaves);
+        before = &version.vertices;
+    }
+}
+
 TEST(MeshSimplifierTest, CutOutsWithoutManyLeavesAreLikeOthers)
 {
     auto ball = ballTriangles(10, WHITE);
@@ -2219,4 +2261,176 @@ TEST_F(CanvasRendererShadowTest, OnlyTheFirstCameraAndLightHaveThem)
     EXPECT_TRUE(draws[2].hasShadows);
     EXPECT_FALSE(draws[3].hasShadows);
     EXPECT_EQ(castersIn(2).size(), 2u);
+}
+
+TEST_F(CanvasRendererVersionsTest, LeavesAreOnTheirWayToTheNextVersion)
+{
+    backend.allowsCutOuts = true;
+    CanvasImageLoader images{backend};
+    Image             leaf{images, 1, 1, WHITE, true};
+    StaticMesh        leaves{loader, treeTriangles(2000), leaf, SurfaceMaps{.cutOut = 0.5}};
+    StaticMesh        ball{loader, ballTriangles(1, WHITE)};
+    loader.finishSimplifying();
+    canvas->setFarDetail(8); // so the first change is not right in front of the tree
+    for (bool isCopy : {false, true}) {
+        MeshId previous = 0;
+        float  before = 0;
+        int    numChanges = 0;
+        for (float distance = 8; distance < 1000; distance *= 1.01f) {
+            look();
+            mat4x4_translate(model, 0, 0, -distance);
+            if (isCopy) {
+                MeshCopy copy;
+                mat4x4_dup(copy.modelMatrix, model);
+                const CopiesArea area{.numCopies = 1, .center = {0, 3.5f, -distance}, .halfSize = {2.2f, 3.6f, 2.2f}, .largestScale = 1};
+                canvas->drawCopies(leaves, std::span{&copy, 1}, std::span{&area, 1}, {});
+            }
+            else {
+                canvas->drawMesh(leaves, model);
+            }
+            auto& draws = finish();
+            ASSERT_EQ(draws.size(), 1u);
+            const float now = backend.frame.instances.at(draws[0].firstInstance).toNextShape;
+            if (previous != 0 && draws[0].mesh != previous) {
+                EXPECT_GT(before, 0.9f) << distance;
+                EXPECT_LT(now, 0.1f) << distance;
+                numChanges++;
+            }
+            else {
+                EXPECT_GE(now, before) << distance;
+            }
+            previous = draws[0].mesh;
+            before = now;
+        }
+        EXPECT_EQ(numChanges, 4);
+        EXPECT_EQ(before, 0); // the last one has no next one
+    }
+    for (float distance : {3.0f, 30.0f, 300.0f}) {
+        look();
+        mat4x4_translate(model, 0, 0, -distance);
+        canvas->drawMesh(ball, model);
+        auto& draws = finish();
+        EXPECT_EQ(backend.frame.instances.at(draws[0].firstInstance).toNextShape, 0);
+    }
+}
+
+TEST_F(CanvasRendererVersionsTest, FarCopiesAreDrawnAsFlatPictures)
+{
+    backend.allowsCutOuts = true;
+    StaticMesh tree{loader, ballTriangles(1, WHITE, 8)};
+    StaticMesh card{loader, ballTriangles(1, WHITE, 6)};
+    const MeshId ids[] = {1, 2};
+    ASSERT_NE(numTriangles(ids[0]), numTriangles(ids[1]));
+
+    // In one area or in several, every copy is drawn once
+    for (size_t inArea : {1, 5, 40}) {
+        std::vector<MeshCopy>   copies;
+        std::vector<CopiesArea> areas;
+        for (int i = 0; i < 40; i++) {
+            const float scale = i % 2 == 0 ? 1.0f : 2.0f;
+            const float z = -2.0f * static_cast<float>(i) - 3;
+            MeshCopy    copy;
+            mat4x4_translate(copy.modelMatrix, 0, 0, z);
+            mat4x4_scale_aniso(copy.modelMatrix, copy.modelMatrix, scale, scale, scale);
+            copies.push_back(copy);
+            if (i % inArea == 0) {
+                areas.push_back({.numCopies = inArea, .center = {0, 0, z - static_cast<float>(inArea - 1)},
+                                 .halfSize = {2, 2, static_cast<float>(inArea + 1)}, .largestScale = inArea > 1 ? 2 : scale, .smallestScale = inArea > 1 ? 1 : scale});
+            }
+        }
+        for (double detail : {1.0, 0.5}) {
+            canvas->setFarDetail(detail);
+            look();
+            for (bool isCard : {false, true}) {
+                canvas->drawCopies(isCard ? card : tree, copies, areas, {.farPicture = {.radius = 5, .isThis = isCard}});
+            }
+            finish();
+            // It's 10 wide, and 100 pixels wide at a distance of 10. The picture starts at 96 pixels, and is
+            // the only one left at 76. Between them, both are drawn, and share the pixels.
+            std::map<float, float> shown[2];
+            for (auto& draw : backend.frame.draws3d) {
+                const bool isCard = draw.mesh == ids[1];
+                for (uint32_t i = 0; i < draw.instanceCount; i++) {
+                    auto& instance = backend.frame.instances.at(draw.firstInstance + i);
+                    EXPECT_EQ(instance.cardRadius, isCard ? 5.0f : 0.0f);
+                    EXPECT_EQ(draw.isFading, instance.fade != 0);
+                    EXPECT_EQ(draw.isCutOut, instance.fade != 0); // both of them are solid
+                    EXPECT_TRUE(isCard ? instance.fade <= 0 : instance.fade >= 0);
+                    EXPECT_TRUE(shown[isCard ? 1 : 0].emplace(instance.model[3][2], isCard ? 1 + instance.fade : 1 - instance.fade).second);
+                }
+            }
+            int numFading = 0;
+            for (auto& copy : copies) {
+                const float z = copy.modelMatrix[3][2];
+                const double pixels = 10 * 100 * copy.modelMatrix[0][0] * detail / -z;
+                const double part = std::clamp((1 / pixels - 1.0 / 96) / (1.0 / 76 - 1.0 / 96), 0.0, 1.0);
+                EXPECT_EQ(shown[0].contains(z), part < 1) << z;
+                EXPECT_EQ(shown[1].contains(z), part > 0) << z;
+                if (part > 0 && part < 1) {
+                    EXPECT_NEAR(shown[0][z], 1 - part, 1e-3);
+                    EXPECT_NEAR(shown[1][z], part, 1e-3);
+                    numFading++;
+                }
+            }
+            EXPECT_GT(numFading, 0);
+        }
+    }
+}
+
+TEST_F(CanvasRendererVersionsTest, MarkersShowTheVersionOfEachMesh)
+{
+    StaticMesh ball{loader, ballTriangles(1, WHITE)};
+    StaticMesh simple{loader, ballTriangles(1, WHITE, 6)}; // it has no other versions
+    loader.finishSimplifying();
+
+    // The colors of all markers. The black behind them isn't one.
+    auto markers = [&](auto drawAll) {
+        look();
+        drawAll();
+        finish();
+        std::vector<Color> colors;
+        for (auto& draw : backend.frame.draws3d) {
+            EXPECT_TRUE(draw.mesh != NoMesh || !draw.hasShadows);
+            for (uint32_t i = 0; draw.mesh == NoMesh && i < draw.vertexCount; i += 6) {
+                auto& c = backend.frame.vertices3d.at(draw.firstVertex + i).color;
+                Color color(static_cast<int>(std::lround(c.x * 255)), static_cast<int>(std::lround(c.y * 255)), static_cast<int>(std::lround(c.z * 255)));
+                if (color != BLACK) {
+                    colors.push_back(color);
+                }
+            }
+        }
+        return colors;
+    };
+    auto drawAt = [&](const StaticMesh& mesh, float distance) {
+        mat4x4_translate(model, 0, 0, -distance);
+        canvas->drawMesh(mesh, model);
+    };
+    const Color full = DetailMarkers::colorOf(0);
+    EXPECT_TRUE(markers([&] { drawAt(ball, 2); }).empty()) << "they are off at first";
+
+    canvas->setShowDetail(true);
+    EXPECT_EQ(markers([&] { drawAt(ball, 2); }), std::vector{full});
+    EXPECT_TRUE(markers([&] { drawAt(simple, 2); }).empty());
+    EXPECT_EQ(markers([&] { drawAt(ball, 2); drawAt(ball, 2); }), (std::vector{full, full})) << "two parts of a model";
+
+    // Farther and farther away, the numbers only get larger
+    std::vector<Color> seen;
+    for (float distance = 2; distance < 5000; distance *= 1.3f) {
+        auto colors = markers([&] { drawAt(ball, distance); });
+        ASSERT_EQ(colors.size(), 1u);
+        if (seen.empty() || seen.back() != colors[0]) {
+            seen.push_back(colors[0]);
+        }
+    }
+    ASSERT_GT(seen.size(), 2u);
+    for (size_t i = 0; i < seen.size(); i++) {
+        EXPECT_EQ(seen[i], DetailMarkers::colorOf(static_cast<int>(i)));
+    }
+
+    // With another camera later in the frame, both have theirs
+    EXPECT_EQ(markers([&] {
+        drawAt(ball, 2);
+        canvas->setCameraParams({0, 0, 1}, {0, 0, -1}, {0, 1, 0}, 0.1, 100);
+        drawAt(ball, 2);
+    }).size(), 2u);
 }

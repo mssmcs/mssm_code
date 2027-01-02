@@ -121,7 +121,7 @@ SimplerMesh simplifyRoughlyTo(float maxError, const std::vector<Vertex3dUV>& ver
 }
 
 // Another version means another draw, so it has to be worth it
-void addIfSimpler(std::vector<SimplerMesh>& versions, SimplerMesh version, size_t numInFull)
+bool addIfSimpler(std::vector<SimplerMesh>& versions, SimplerMesh version, size_t numInFull)
 {
     size_t numBefore = versions.empty() ? numInFull : versions.back().indices.size();
     if (!version.indices.empty() && version.indices.size() <= numBefore * 3 / 4) {
@@ -129,7 +129,9 @@ void addIfSimpler(std::vector<SimplerMesh>& versions, SimplerMesh version, size_
             version.error = std::max(version.error, versions.back().error);
         }
         versions.push_back(std::move(version));
+        return true;
     }
+    return false;
 }
 
 } // namespace
@@ -206,43 +208,69 @@ std::vector<SimplerMesh> simplifyLeaves(const std::vector<Vertex3dUV>& vertices,
     // always the same, and each version has some of those from the version before.
     auto isLeft = [&](uint32_t piece, float part) { return static_cast<float>(leafNumber[piece] * 2654435761u >> 8) < part * 0x1000000; };
 
+    // Leaves that are left get larger around their middle, by how many are gone. They move inward if they
+    // would stick out of the box around the mesh.
+    auto placeIn = [&](uint32_t piece, float part, const Vec3f& pos) {
+        const float larger = std::pow(part, -0.45f); // almost as much area as before
+        const auto& box = boxes[piece];
+        auto        grown = [&](int axis, float place) {
+            float half = (box.high[axis] - box.low[axis]) / 2 * larger;
+            float low = whole.low[axis] + half;
+            float high = whole.high[axis] - half;
+            float center = low < high ? std::clamp(box.center(axis), low, high) : whole.center(axis);
+            return center + (place - box.center(axis)) * larger;
+        };
+        return Vec3f{grown(0, pos.x), grown(1, pos.y), grown(2, pos.z)};
+    };
+    auto middleOf = [&](uint32_t piece) { return Vec3f{boxes[piece].center(0), boxes[piece].center(1), boxes[piece].center(2)}; };
+
+    // Of the version before, and where each of its vertices is in the full mesh
+    std::vector<Vertex3dUV> verticesBefore = vertices;
+    std::vector<uint32_t>   indicesBefore(vertices.size());
+    std::iota(indicesBefore.begin(), indicesBefore.end(), 0);
+    float                   partBefore = 1;
+
     std::vector<SimplerMesh> versions;
     for (const auto& [part, error] : Steps) {
         SimplerMesh version;
         version.error = error * leafSize;
 
         std::vector<uint32_t> newIndex(vertices.size(), UINT32_MAX);
-        auto add = [&](uint32_t index, const auto& place) {
+        std::vector<uint32_t> oldIndices;
+        auto add = [&](uint32_t index, const Vec3f& pos) {
             if (newIndex[index] == UINT32_MAX) {
                 newIndex[index] = static_cast<uint32_t>(version.vertices.size());
                 version.vertices.push_back(vertices[index]);
-                version.vertices.back().pos = place(vertices[index].pos);
+                version.vertices.back().pos = pos;
+                oldIndices.push_back(index);
             }
             version.indices.push_back(newIndex[index]);
         };
         if (!others.empty()) {
             for (uint32_t index : simplifyTo(version.error / sizeOf(vertices), meshopt_SimplifyPrune, vertices, others).indices) {
-                add(index, [](const Vec3f& pos) { return pos; });
+                add(index, vertices[index].pos);
             }
         }
-        const float larger = std::pow(part, -0.45f); // almost as much area as before
         for (uint32_t index : leaves) {
             uint32_t piece = pieces.of(index);
-            if (!isLeft(piece, part)) {
-                continue;
+            if (isLeft(piece, part)) {
+                add(index, placeIn(piece, part, vertices[index].pos));
             }
-            // It moves inward if it would stick out of the box around the mesh
-            auto grown = [&](int axis, float place) {
-                const auto& box = boxes[piece];
-                float half = (box.high[axis] - box.low[axis]) / 2 * larger;
-                float low = whole.low[axis] + half;
-                float high = whole.high[axis] - half;
-                float center = low < high ? std::clamp(box.center(axis), low, high) : whole.center(axis);
-                return center + (place - box.center(axis)) * larger;
-            };
-            add(index, [&](const Vec3f& pos) { return Vec3f{grown(0, pos.x), grown(1, pos.y), grown(2, pos.z)}; });
         }
-        addIfSimpler(versions, std::move(version), indices.size());
+
+        version.versionBefore = verticesBefore;
+        for (size_t i = 0; i < verticesBefore.size(); i++) {
+            const uint32_t index = indicesBefore[i];
+            const uint32_t piece = pieces.of(index);
+            if (isLeaf(boxes[piece])) {
+                version.versionBefore[i].pos = isLeft(piece, part) ? placeIn(piece, part, vertices[index].pos) : placeIn(piece, partBefore, middleOf(piece));
+            }
+        }
+        if (addIfSimpler(versions, std::move(version), indices.size())) {
+            verticesBefore = versions.back().vertices;
+            indicesBefore = std::move(oldIndices);
+            partBefore = part;
+        }
     }
     return versions;
 }

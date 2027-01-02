@@ -54,14 +54,18 @@ fn toEdgeOfView(view: i32, position: vec3f) -> f32 {
     return select(-1.0, 1.0 - max(abs(inLight.x), abs(inLight.y)) / inLight.w, inLight.w > 0.0);
 }
 
+// Shadows fade out where they end
+fn shadowStrength(position: vec3f) -> f32 {
+    let farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
+    return clamp((1.0 - farAway) * 10.0, 0.0, 1.0);
+}
+
 // How much of the light reaches a point, from 0 to 1.
 fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
     if (settings.shadowDistance <= 0.0) {
         return 1.0;
     }
-    // Shadows fade out where they end
-    let farAway = length(position - settings.cameraPosition) / settings.shadowDistance;
-    var strength = clamp((1.0 - farAway) * 10.0, 0.0, 1.0);
+    var strength = shadowStrength(position);
     if (strength <= 0.0) {
         return 1.0;
     }
@@ -86,4 +90,24 @@ fn lightAt(position: vec3f, normal: vec3f, toLight: vec3f) -> f32 {
         }
     }
     return mix(1.0, light, strength);
+}
+
+// The same for a point of a tree that is drawn as a flat picture. Its own shadow in the map is flat too, so that
+// would make a hard line across the middle of the tree. Instead, this gets darker with the way that the light goes
+// through the crown. fromMiddle is where the point is, compared to the card's radius.
+fn lightAtCard(position: vec3f, fromMiddle: vec3f, radius: f32, normal: vec3f, toLight: vec3f) -> f32 {
+    if (settings.shadowDistance <= 0.0) {
+        return 1.0;
+    }
+    const Crown = 0.8; // how large it is, compared to the card
+    let level = max(length(toLight.xz), 0.2);
+    let toward = dot(fromMiddle.xz, toLight.xz) / level;
+    let aside = dot(fromMiddle.xz, fromMiddle.xz) - toward * toward;
+    let way = max(sqrt(max(Crown * Crown - aside, 0.0)) - toward, 0.0);
+    let own = mix(1.0, exp(-1.0 * way), shadowStrength(position));
+
+    // What else is in the way, from where the light comes into the tree. The tree itself can still be there in 3D.
+    let edge = sqrt(max(1.0 - aside, 0.0));
+    let outside = position + (max(edge - toward, 0.0) + 0.05) * radius / level * toLight;
+    return own * lightAt(outside, normal, toLight);
 }

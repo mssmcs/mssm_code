@@ -30,15 +30,23 @@ public:
     // Of the last complete frame, in milliseconds
     double ms(Part part) const { return complete[part]; }
 
+    // How long a whole frame takes on average, in milliseconds. It changes twice per second, so that people
+    // can read it, and is 0 until then.
+    double averageMs() const { return average; }
+
 private:
     std::array<double, NumParts> complete{};
     std::array<double, NumParts> current{};
+    double average{0};
+    double sumOfFrames{0}; // since the average changed
+    int    numFrames{0};
     Clock::time_point last;
     bool hasStarted{false};
 };
 
 // Draws a bar at the top left with a color for each part: red, green, blue, yellow, cyan and
 // orange. 20 pixels are a millisecond. The yellow box is as wide as a frame at 60 frames per second.
+// The average and the number of frames per second are below it.
 void drawFrameTimes(Canvas2d& canvas, const FrameTimes& times);
 
 } // namespace mssm

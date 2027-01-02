@@ -122,6 +122,7 @@ void ModelCopies::sort()
                     scale += m[0][axis] * m[0][axis]; // the same in every direction
                 }
                 area.largestScale = std::max(area.largestScale, std::sqrt(scale));
+                area.smallestScale = area.smallestScale > 0 ? std::min(area.smallestScale, std::sqrt(scale)) : std::sqrt(scale);
             }
             area.center = Vec3f{(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2};
             area.halfSize = Vec3f{(high[0] - low[0]) / 2, (high[1] - low[1]) / 2, (high[2] - low[2]) / 2};
@@ -197,11 +198,18 @@ void ModelCopies::draw(Canvas3d& g)
         sort();
     }
     for (const auto& [look, same] : looks) {
-        for (const auto& part : model.parts->parts) {
+        auto draw = [&](const Model::Part& part, bool isFarPicture) {
             MeshLook meshLook{.glows = look.glows, .glowAmount = look.glowAmount, .roughness = look.roughness ? look.roughness : part.roughness,
                               .metal = look.metal ? look.metal : part.metal, .bones = model.parts->bones, .sway = look.sway > 0 ? look.sway : sway,
-                              .swayBottom = center.y - halfSize.y, .swayHeight = 2 * halfSize.y};
+                              .swayBottom = center.y - halfSize.y, .swayHeight = 2 * halfSize.y,
+                              .farPicture = {.radius = model.parts->farPictureRadius, .isThis = isFarPicture}};
             g.drawCopies(*part.mesh, same.copies, same.areas, meshLook);
+        };
+        for (const auto& part : model.parts->parts) {
+            draw(part, false);
+        }
+        if (model.parts->farPicture) {
+            draw(*model.parts->farPicture, true);
         }
     }
 }

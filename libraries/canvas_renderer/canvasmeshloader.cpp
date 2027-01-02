@@ -147,11 +147,17 @@ CanvasMesh::~CanvasMesh()
 void CanvasMesh::takeSimplerVersions()
 {
     if (auto backend = weakBackend.lock()) {
+        MeshId before = mesh;
         for (auto& version : simplifying->versions()) {
             // Bones can bend it where it has fewer triangles, which isn't in the error
             float error = boneCount > 0 ? 2 * version.error : version.error;
             MeshId id = version.vertices.empty() ? backend->createSimplerMesh(mesh, version.indices) : backend->createMesh(version.vertices, version.indices);
-            simplerVersions.push_back({id, error});
+            const bool isSmooth = !version.versionBefore.empty();
+            if (isSmooth) {
+                backend->setNextShape(before, version.versionBefore);
+            }
+            simplerVersions.push_back({id, error, isSmooth});
+            before = id;
         }
     }
     simplifying.reset();
@@ -167,6 +173,28 @@ MeshId CanvasMesh::idWithin(float maxError) const
         best = version.mesh;
     }
     return best;
+}
+
+float CanvasMesh::toNextShape(MeshId version, float maxError) const
+{
+    const auto next = static_cast<size_t>(versionNumber(version));
+    if (next >= simplerVersions.size() || !simplerVersions[next].isSmooth) {
+        return 0;
+    }
+    // It starts at half of the distance at which the next version takes over
+    const float end = simplerVersions[next].error;
+    const float start = std::max(end / 2, next > 0 ? simplerVersions[next - 1].error : 0);
+    return end > start ? std::clamp((maxError - start) / (end - start), 0.0f, 1.0f) : 0.0f;
+}
+
+int CanvasMesh::versionNumber(MeshId version) const
+{
+    for (size_t i = 0; i < simplerVersions.size(); i++) {
+        if (simplerVersions[i].mesh == version) {
+            return static_cast<int>(i) + 1;
+        }
+    }
+    return 0;
 }
 
 std::optional<MeshBox> CanvasMesh::boxWith(std::span<const BoneMatrix> bones) const

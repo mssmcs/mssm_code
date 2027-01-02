@@ -16,6 +16,11 @@ fn paintAt(vertex: Vertex) -> vec4f {
     return vertex.color * textureSample(image, textureSampler, vertex.uv);
 }
 
+// Some of the light on the back of a leaf comes through
+fn throughLeaf(surface: Surface, toLight: vec3f) -> vec3f {
+    return 0.35 * max(-dot(surface.normal, toLight), 0.0) * surface.color;
+}
+
 struct Pixel {
     light: vec3f,
     alpha: f32,
@@ -27,8 +32,10 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
     let flatNormal = direction(vertex.normal);
     var normal = flatNormal;
     var material = vertex.material;
+    var inFront = 0.5;
     if ((settings.flags & 1) != 0) {
         normal = withBumps(flatNormal, vertex.worldPosition, vertex.uv);
+        inFront = textureSample(bumps, textureSampler, vertex.uv).a; // only for a card
     }
     if ((settings.flags & 2) != 0) {
         material.x *= textureSample(roughnessMap, textureSampler, vertex.uv).g;
@@ -50,6 +57,12 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
 
     var surface: Surface;
     surface.position = vertex.worldPosition;
+    var fromMiddle = vec3f(0.0); // only for a card
+    if (vertex.cardRadius > 0.0) {
+        surface.position += (2.0 * inFront - 1.0) * vertex.cardRadius * flatNormal;
+        let toRight = direction(cross(vec3f(0.0, 1.0, 0.0), flatNormal));
+        fromMiddle = (2.0 * fract(vertex.uv.x * 4.0) - 1.0) * toRight + (2.0 * inFront - 1.0) * flatNormal; // 4 as in cards.wgsl
+    }
     surface.normal = normal;
     surface.toCamera = toCamera;
     surface.color = color.rgb;
@@ -63,12 +76,14 @@ fn trianglePixel(vertex: Vertex) -> Pixel {
 
     let toLight = direction(settings.lightPosition - surface.position);
     var direct = reflected(surface, toLight);
-    if (any(direct > vec3f(0.0))) {
+    if (vertex.cardRadius > 0.0) {
+        direct = max(direct, throughLeaf(surface, toLight)) * lightAtCard(surface.position, fromMiddle, vertex.cardRadius, flatNormal, toLight);
+    }
+    else if (any(direct > vec3f(0.0))) {
         direct *= lightAt(surface.position, flatNormal, toLight);
     }
     else if (vertex.material.z > 0.0) {
-        // Some of the light on the back of a leaf comes through
-        direct = 0.35 * max(-dot(normal, toLight), 0.0) * surface.color * lightAt(surface.position, -flatNormal, toLight);
+        direct = throughLeaf(surface, toLight) * lightAt(surface.position, -flatNormal, toLight);
     }
     var ambient = 0.1 * surface.color;
     var skyLight = vec3f(0.0); // the program's light doesn't change this
@@ -152,6 +167,22 @@ fn brightCutOutMain(vertex: Vertex) -> TwoColors {
     let alpha = cutPixel(pixel, vertex);
     let bright = brightPart(pixel, vertex.worldPosition);
     return TwoColors(vec4f(shown(pixel, vertex.worldPosition).rgb, alpha), vec4f(bright, 1.0));
+}
+
+// These run for each sample of a pixel, which takes longer, but only a few trees fade at the same time
+@fragment
+fn fadingMain(vertex: Vertex, @builtin(sample_index) number: u32) -> @location(0) vec4f {
+    let pixel = trianglePixel(seenSide(vertex));
+    fadingSample(pixel, vertex, number);
+    return vec4f(shown(pixel, vertex.worldPosition).rgb, 1.0);
+}
+
+@fragment
+fn brightFadingMain(vertex: Vertex, @builtin(sample_index) number: u32) -> TwoColors {
+    let pixel = trianglePixel(seenSide(vertex));
+    fadingSample(pixel, vertex, number);
+    let bright = brightPart(pixel, vertex.worldPosition);
+    return TwoColors(vec4f(shown(pixel, vertex.worldPosition).rgb, 1.0), vec4f(bright, 1.0));
 }
 
 // Draws what the halos are made from. Dark colors have much weaker ones, because they don't look

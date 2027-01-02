@@ -126,19 +126,29 @@ struct CanvasInstance {
     Color    tint{WHITE};  // the color is multiplied by this
     float    glows{0};     // 1 if light doesn't change the color, otherwise 0
     float    halo{0};      // from 0 for none to 1 for the strongest in the frame. See CanvasFrame::glow.
+    // For a smooth change between two cut-outs at the same place. Above 0, this part of the pixels isn't drawn. Below
+    // 0, the others aren't. So something with 0.3 and something with -0.7 share the pixels without a gap.
+    float    fade{0};
     uint32_t firstBone{0}; // of a mesh with bones: index into CanvasFrame::bones
 
     // From 0 to 1. A negative roughness means that it has no material.
     float roughness{-1};
     float metal{0};
 
-    // For a cut-out, what is less opaque than this in the texture isn't there. See CanvasDraw3d::isCutOut.
+    // For a cut-out, what is less opaque than this in the texture isn't there. Below 0 for something solid that fades. See CanvasDraw3d::isCutOut.
     float cutOut{0};
+
+    // How far its vertices are on their way to the mesh's next shape, from 0 to 1. See CanvasBackend::setNextShape.
+    float toNextShape{0};
 
     // How the wind moves it. Its foot is at this y in the mesh's coordinates, and it's this high above that.
     float swayBottom{0};
     float swayHeight{0};
     float sway{0}; // how easily it bends, or 0 if it stays still
+
+    // Not 0 for a card with flat pictures, which turns to the camera. It's half of the card's width, in the mesh's
+    // coordinates. See FarPicture in canvas3d.h.
+    float cardRadius{0};
 };
 
 // The same for everything in a frame. Only what has a sway moves.
@@ -259,6 +269,7 @@ struct CanvasDraw3d {
     // Each point is either there or not, by how opaque the texture is there, compared to the instance's
     // cutOut. Both sides of the triangles show, and some light comes through from behind.
     bool       isCutOut{false};
+    bool       isFading{false}; // only for a cut-out: whether its instances have a fade
 
     // The picture of everything around the scene. See Canvas3d::setSky.
     TextureId  sky{NoTexture};
@@ -333,6 +344,7 @@ struct CanvasShadows {
     // From the world's coordinates to a view, like CanvasDraw3d::viewProjection. But the depths
     // go from 1 (near) to 0 (far), because small numbers are the most precise ones.
     mat4x4 lightViews[6];
+    Vec3f  lightPosition;
 
     std::vector<CanvasCaster> casters; // those of the first view, then those of the next one
 
@@ -461,6 +473,9 @@ public:
     {
         throw std::logic_error("This graphics back end can't draw simpler meshes");
     }
+    // Gives a mesh a second place for each of its vertices. CanvasInstance::toNextShape moves them there in a
+    // straight line. Only the pos of these vertices counts. Without this, they stay where they are.
+    virtual void setNextShape(MeshId /*mesh*/, const std::vector<Vertex3dUV>& /*vertices*/) {}
     virtual void destroyMesh(MeshId /*mesh*/) {}
 
     // Whether it can draw what has CanvasDraw3d::isCutOut. Without it, there are none, and pictures that

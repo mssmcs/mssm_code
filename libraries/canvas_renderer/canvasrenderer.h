@@ -12,6 +12,7 @@
 #include "canvas3d.h"
 #include "canvasbackend.h"
 #include "canvasmeshloader.h"
+#include "detailmarkers.h"
 #include "image.h"
 #include "staticmesh.h"
 #include "textrenderer.h"
@@ -112,7 +113,7 @@ private:
     // Copies of a mesh join its last draw, even if other shapes came after that. Depth decides
     // what is in front, so the order only matters for see-through shapes. Those that cast a
     // shadow or have ambient occlusion are in different draws than those that don't.
-    std::unordered_map<MeshId, uint32_t> lastDraws[2];  // index into CanvasFrame::draws3d
+    std::unordered_map<MeshId, uint32_t> lastDraws[4];  // index into CanvasFrame::draws3d
     std::vector<bool>           drawsCast;              // whether each draw casts a shadow
     std::vector<const MeshBox*> drawBoxes;              // the box of each draw's mesh. See casterBoxes.
     std::vector<uint32_t>       instanceDraws;          // which draw each instance belongs to
@@ -134,6 +135,9 @@ private:
     double farDetail{1};
     float  pixelsPerUnit{0}; // how many pixels something 1 unit large has, 1 unit away
     bool   viewChanged{true};
+
+    bool          showsDetail{false};
+    DetailMarkers detailMarkers; // for what is drawn with the current camera
 
     CanvasRect fullCanvas() const { return {0, 0, frame.width, frame.height}; }
 
@@ -194,6 +198,21 @@ private:
     MeshId versionToDraw(CanvasMesh& mesh, const std::optional<MeshBox>& box, const mat4x4& model);
     std::optional<MeshId> versionToDraw(CanvasMesh& mesh, const CopiesArea& area); // nothing if its copies need different ones
     MeshId versionToDraw(const CanvasMesh& mesh, float distance, float scale) const;
+    // How far a mesh's surface can move without looking different, in the mesh's own units
+    float maxErrorAt(float distance, float scale) const;
+    struct Nearest { float distance, scale; };
+    Nearest nearestPoint(const MeshBox& box, const mat4x4& model) const; // to the camera, and the largest scale
+    float toNextShape(const CanvasMesh& mesh, MeshId version, const mat4x4& model); // for CanvasInstance
+
+    // Whether copies are so far away that a flat picture is drawn instead. distance is to them, and scale is the one of
+    // their matrices.
+    // For those at the change, it's how much of the flat picture there is, and otherwise 0 or 1.
+    float farPicturePart(const FarPicture& picture, float distance, float scale) const;
+    // Whether none of the copies are drawn with this mesh, because all of them are too near or too far away
+    bool leavesOutAll(const FarPicture& picture, const CopiesArea& area);
+
+    struct Range { float nearest, farthest; };
+    Range distancesTo(const CopiesArea& area) const; // from the camera
 
     // For drawMesh and drawCopies
     struct MeshKind {
@@ -201,14 +220,19 @@ private:
         bool castsShadow;
         bool isOccluded;
         bool isCutOut; // only if it's opaque
+        bool isFading{false}; // see CanvasInstance::fade. It's also a cut-out then.
     };
     CanvasInstance instanceWith(const MeshLook& look, const CanvasMesh& mesh) const;
     void moveWind(double seconds); // without its place and bones
     // Returns which draw copies of this version can join, or nothing if everything is clipped
     std::optional<size_t> drawFor(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const MeshKind& kind);
     // The instance has all that they have in common
-    void addCopies(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
-                   CanvasInstance instance, const MeshKind& kind, bool isHidden);
+    void addCopies(const StaticMesh& mesh, CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
+                   CanvasInstance instance, MeshKind kind, bool isHidden);
+
+    // If the program shows them, and the mesh has more than one version
+    void addDetailMarker(CanvasMesh& mesh, MeshId version, const CanvasInstance& instance);
+    void drawDetailMarkers(); // call it before the camera changes
 
     class TriangleWriter;
 
@@ -237,6 +261,8 @@ public:
     void setGlowAllowed(bool allowed) { hasGlow = allowed; } // without it, nothing has a halo
     void setOcclusionAllowed(bool allowed); // without it, there is no ambient occlusion
     void setFarDetail(double amount) { farDetail = amount; } // with 0.5, models get their simpler versions twice as near
+
+    void setShowDetail(bool isShown) { showsDetail = isShown; } // with a marker above each model. See DetailMarkers.
 
     // Canvas2d interface
     bool isDrawable() override { return frame.width > 0 && frame.height > 0; }

@@ -51,6 +51,17 @@ public:
 };
 
 
+// For drawCopies, and for something with a flat picture that is drawn instead of it far away. The picture has a mesh of
+// its own. Pass the same radius for that one and for all of the meshes that it replaces.
+//
+// That mesh is a card whose texture and bumps have pictures from 16 sides. ModelCopies makes them for trees.
+struct FarPicture {
+    static constexpr int PicturesInRow = 4;
+
+    double radius{0}; // half of the card's width, in the mesh's coordinates. 0 if there is no picture.
+    bool   isThis{false}; // whether the mesh is the card
+};
+
 // How to change the look of a mesh each time it's drawn
 struct MeshLook {
     Color tint{WHITE};  // the mesh's colors are multiplied by this
@@ -74,6 +85,8 @@ struct MeshLook {
     // of it. Otherwise a crown would bend as if it stood on the ground.
     double swayBottom{0};
     double swayHeight{0}; // 0 is for the mesh's own
+
+    FarPicture farPicture{};
 };
 
 // One of many copies of a mesh, for drawCopies
@@ -88,6 +101,7 @@ struct CopiesArea {
     Vec3f  center;          // of a box in the world that all of them fit in
     Vec3f  halfSize;
     float  largestScale{0}; // that any of their matrices has, in any direction
+    float  smallestScale{0}; // it isn't used if it's 0
     bool   isOpaque{true};  // whether the alpha of every tint is 255
 };
 

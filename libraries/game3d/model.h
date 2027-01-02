@@ -92,6 +92,8 @@ class Model
     };
     struct Parts {
         std::vector<Part>                              parts; // one for each picture and material
+        std::optional<Part>                            farPicture; // see flatpictures.h. ModelCopies draws it instead of the parts.
+        double                                         farPictureRadius{0};
         std::vector<Vec3f>                             corners;
         std::vector<uint32_t>                          triangles; // 3 indices of corners for each
         std::shared_ptr<const Skeleton>                skeleton; // empty if the model has no animations
