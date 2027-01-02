@@ -20,6 +20,7 @@ class Object3d
     Model    model;
     Animator animator;
     friend class ModelCopies;
+    friend class LandTile;
     friend class Walls;
     friend class World3d;
 

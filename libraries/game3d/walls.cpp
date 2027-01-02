@@ -74,19 +74,57 @@ void Walls::sort() const
 std::vector<Cuboid> Walls::near(const Cuboid& box) const
 {
     sort();
-    std::vector<uint32_t> found;
-    tree.visit(cornersOf(box), [&](uint32_t i) {
-        if (touches(box, walls[i])) {
-            found.push_back(i);
+    std::vector<std::pair<WallNumber, const Cuboid*>> found;
+    visitWalls(cornersOf(box), [&](const WallNumber& number, const Cuboid& wall) {
+        if (touches(box, wall)) {
+            found.emplace_back(number, &wall);
         }
     });
-    std::ranges::sort(found);
+    std::ranges::sort(found, {}, [](const auto& wall) { return wall.first; });
 
     std::vector<Cuboid> result;
-    for (uint32_t i : found) {
-        result.push_back(walls[i]);
+    for (const auto& [number, wall] : found) {
+        result.push_back(*wall);
     }
     return result;
+}
+
+void Walls::setTileWalls(TilePlace place, const std::vector<Cuboid>& boxes)
+{
+    Tile&                         tile = tiles[place];
+    const Vec3d                   low{static_cast<double>(place.first) * tileSize, 0, static_cast<double>(place.second) * tileSize};
+    std::vector<BoxTree::Corners> corners;
+    for (const Cuboid& box : boxes) {
+        const auto& around = corners.emplace_back(cornersOf(box));
+        tileReach = std::max({tileReach, low.x - around.low.x, low.z - around.low.z, around.high.x - low.x - tileSize, around.high.z - low.z - tileSize});
+    }
+    tile.walls = boxes;
+    tile.tree = corners.empty() ? BoxTree{} : BoxTree(corners);
+}
+
+template <typename TFound>
+void Walls::visitTiles(Vec3d low, Vec3d high, double reach, const TFound& found) const
+{
+    if (tiles.empty()) {
+        return;
+    }
+    auto number = [&](double value) { return static_cast<int64_t>(std::floor(value / tileSize)); };
+    for (int64_t x = number(low.x - reach); x <= number(high.x + reach); x++) {
+        for (int64_t z = number(low.z - reach); z <= number(high.z + reach); z++) {
+            if (auto tile = tiles.find({x, z}); tile != tiles.end()) {
+                found(tile->first, tile->second);
+            }
+        }
+    }
+}
+
+template <typename TFound>
+void Walls::visitWalls(const BoxTree::Corners& box, const TFound& found) const
+{
+    tree.visit(box, [&](uint32_t i) { found(WallNumber{std::nullopt, i}, walls[i]); });
+    visitTiles(box.low, box.high, tileReach, [&](TilePlace place, const Tile& tile) {
+        tile.tree.visit(box, [&](uint32_t i) { found(WallNumber{place, i}, tile.walls[i]); });
+    });
 }
 
 template <typename TFound>
@@ -95,19 +133,14 @@ void Walls::visitGrounds(Vec3d from, Vec3d to, const TFound& found) const
     for (const auto& ground : grounds) {
         found(*ground);
     }
-    if (tiles.empty()) {
-        return;
-    }
     // Between two tiles, both of them count
-    constexpr double Margin = 10 * moving::Tiny;
-    auto number = [&](double value) { return static_cast<int64_t>(std::floor(value / tileSize)); };
-    for (int64_t x = number(std::min(from.x, to.x) - Margin); x <= number(std::max(from.x, to.x) + Margin); x++) {
-        for (int64_t z = number(std::min(from.z, to.z) - Margin); z <= number(std::max(from.z, to.z) + Margin); z++) {
-            if (auto tile = tiles.find({x, z}); tile != tiles.end()) {
-                found(*tile->second);
-            }
+    const Vec3d low{std::min(from.x, to.x), 0, std::min(from.z, to.z)};
+    const Vec3d high{std::max(from.x, to.x), 0, std::max(from.z, to.z)};
+    visitTiles(low, high, 10 * moving::Tiny, [&](TilePlace, const Tile& tile) {
+        if (tile.ground) {
+            found(*tile.ground);
         }
-    }
+    });
 }
 
 std::optional<double> Walls::groundBelow(Vec3d pos) const
@@ -130,7 +163,7 @@ std::vector<Cuboid> Walls::aroundItsWay(const Cuboid& box, Vec3d distance) const
         way.high.*axis += std::max(distance.*axis, 0.0) + Margin;
     }
     std::vector<Cuboid> found;
-    tree.visit(way, [&](uint32_t i) { found.push_back(walls[i]); });
+    visitWalls(way, [&](const WallNumber&, const Cuboid& wall) { found.push_back(wall); });
     return found;
 }
 
@@ -141,19 +174,21 @@ Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls)
 
     // Out of the walls that it starts in, in the order they were added. It's somewhere else after
     // each of them, so it can be in others then.
-    uint32_t from = 0;
+    std::optional<Walls::WallNumber> last;
     while (true) {
-        auto next = static_cast<uint32_t>(walls.size());
-        walls.tree.visit(cornersOf(box), [&](uint32_t i) {
-            if (i >= from && i < next && moving::isInside(box, walls.walls[i])) {
-                next = i;
+        std::optional<Walls::WallNumber> next;
+        const Cuboid*                    nextWall = nullptr;
+        walls.visitWalls(cornersOf(box), [&](const Walls::WallNumber& number, const Cuboid& wall) {
+            if ((!last || number > *last) && (!next || number < *next) && moving::isInside(box, wall)) {
+                next = number;
+                nextWall = &wall;
             }
         });
-        if (next == walls.size()) {
+        if (!next) {
             break;
         }
-        moving::pushOutOf(walls.walls[next], box, stopped);
-        from = next + 1;
+        moving::pushOutOf(*nextWall, box, stopped);
+        last = next;
     }
 
     if (!walls.grounds.empty() || !walls.tiles.empty()) {
@@ -281,8 +316,14 @@ std::optional<double> hitDistance(const Ray& ray, const Walls& walls)
     for (const auto& ground : walls.grounds) {
         look(*ground);
     }
-    for (const auto& [place, ground] : walls.tiles) { // one that the ray misses takes very little time
-        look(*ground);
+    for (const auto& [place, tile] : walls.tiles) { // one that the ray misses takes very little time
+        if (tile.ground) {
+            look(*tile.ground);
+        }
+        auto distance = tile.tree.nearest(ray.start, direction, [&](uint32_t i) { return hitDistance(ray, tile.walls[i]); });
+        if (distance && (!nearest || *distance < *nearest)) {
+            nearest = distance;
+        }
     }
     return nearest;
 }

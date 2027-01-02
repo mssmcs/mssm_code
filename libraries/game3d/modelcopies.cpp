@@ -192,11 +192,35 @@ Cuboid ModelCopies::wholeModel() const
     return {Rotation::yawPitchRoll(model.yaw, 0) * center, model.size()};
 }
 
+void ModelCopies::addSorted(const ModelCopies& others)
+{
+    for (const auto& [look, same] : others.looks) {
+        auto& all = looks[look];
+        all.copies.insert(all.copies.end(), same.copies.begin(), same.copies.end());
+        all.areas.insert(all.areas.end(), same.areas.begin(), same.areas.end());
+    }
+    numCopies += others.numCopies;
+}
+
+void ModelCopies::clearSorted()
+{
+    for (auto& [look, same] : looks) {
+        same.copies.clear();
+        same.areas.clear();
+    }
+    numCopies = 0;
+}
+
 void ModelCopies::draw(Canvas3d& g)
 {
     if (!isSorted) {
         sort();
     }
+    drawSorted(g);
+}
+
+void ModelCopies::drawSorted(Canvas3d& g) const
+{
     for (const auto& [look, same] : looks) {
         auto draw = [&](const Model::Part& part, bool isFarPicture) {
             MeshLook meshLook{.glows = look.glows, .glowAmount = look.glowAmount, .roughness = look.roughness ? look.roughness : part.roughness,

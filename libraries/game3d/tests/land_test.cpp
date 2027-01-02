@@ -15,8 +15,11 @@
 #include <map>
 #include <memory>
 #include <numbers>
+#include <random>
+#include <set>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 using namespace mssm;
@@ -286,4 +289,183 @@ TEST_F(LandTest, CanBeReplacedWhileItIsMade)
     }
     makeAll(land, {500, 0, 0});
     EXPECT_NEAR(land.walls().groundBelow({500, 100, 0}).value(), hills(500, 0), 1e-5);
+}
+
+// ------------------------------------------------------- things on the tiles
+
+class LandThingsTest : public LandTest
+{
+protected:
+    Model tree = Model::box(loader, {2, 6, 2});
+
+    size_t numTrees(const Land& land, Vec3d below = {0, 0, 0}) { return placesOfTrees(land, below).size(); }
+
+    std::set<std::tuple<float, float, float>> placesOfTrees(const Land& land, Vec3d below = {0, 0, 0})
+    {
+        drawn(land, below);
+        std::set<std::tuple<float, float, float>> found;
+        for (const auto& draw : backend.frame.draws3d) {
+            if (backend.meshes.at(draw.mesh).indices.size() == 36) {
+                for (uint32_t i = 0; i < draw.instanceCount; i++) {
+                    const auto& place = backend.frame.instances.at(draw.firstInstance + i).model[3];
+                    found.insert({place[0], place[1], place[2]});
+                }
+            }
+        }
+        return found;
+    }
+};
+
+TEST_F(LandThingsTest, StandOnTheGroundOfEachTile)
+{
+    Land land(loader, hills, GREEN, small);
+    int  numCalls = 0;
+    land.onNewTile([&](LandTile& tile) {
+        numCalls++;
+        EXPECT_EQ(tile.size(), 32);
+        for (int i = 0; i < 5; i++) {
+            Vec3d place = tile.randomPlace();
+            EXPECT_LE(std::abs(place.x - tile.center().x), 16);
+            EXPECT_LE(std::abs(place.z - tile.center().z), 16);
+            tile.add(tree, place, {.scale = 0.5});
+        }
+    });
+    makeAll(land, {0, 0, 0});
+    auto trees = placesOfTrees(land);
+    EXPECT_EQ(trees.size(), 5u * static_cast<size_t>(numCalls));
+    EXPECT_GT(numCalls, 30);
+    for (auto [x, y, z] : trees) {
+        EXPECT_NEAR(y - 1.5, land.walls().groundBelow({x, 99, z}).value(), 1e-3); // half of its height above it
+    }
+}
+
+TEST_F(LandThingsTest, AreTheSameWhenThePlayerComesBack)
+{
+    auto planted = [&](Land& land) {
+        land.onNewTile([&](LandTile& tile) { tile.add(tree, tile.randomPlace()); });
+        land.onNewTile([&](LandTile& tile) { tile.add(tree, tile.randomPlace()); }, 50);
+    };
+    Land land(loader, hills, GREEN, small);
+    planted(land);
+    makeAll(land, {0, 0, 0});
+    auto before = placesOfTrees(land);
+    makeAll(land, {5000, 0, 0});
+    EXPECT_GT(numTrees(land, {5000, 0, 0}), 30u);
+    makeAll(land, {0, 0, 0});
+    EXPECT_EQ(placesOfTrees(land), before); // and the second function didn't get the same places as the first one
+
+    Land again(loader, hills, GREEN, small);
+    planted(again);
+    makeAll(again, {0, 0, 0});
+    EXPECT_EQ(placesOfTrees(again), before);
+}
+
+TEST_F(LandThingsTest, CanBeOnlyNearThePlayer)
+{
+    Land land(loader, hills, GREEN, small);
+    makeAll(land, {16, 0, 16});
+    land.onNewTile([&](LandTile& tile) { tile.add(tree, tile.center()); }, 40); // tiles that are there already count too
+    EXPECT_EQ(numTrees(land), 0u);
+    makeAll(land, {16, 0, 16});
+    size_t numNear = numTrees(land);
+    EXPECT_GE(numNear, 9u); // the next tile begins 16 away, and the one after it 48 away
+    EXPECT_LE(numNear, 21u);
+
+    for (int i = 0; i < 20; i++) { // far enough that the first ones disappear, but not their ground
+        makeAll(land, {16.0 + i * 5, 0, 16});
+    }
+    auto trees = placesOfTrees(land);
+    EXPECT_TRUE(land.isReady({16, 0, 16}));
+    EXPECT_FALSE(std::ranges::any_of(trees, [](auto& tree) { return std::get<0>(tree) < 16; }));
+    EXPECT_LE(trees.size(), 35u);
+}
+
+TEST_F(LandThingsTest, TrunksStopThePlayerAndRays)
+{
+    Land land(loader, [](double, double) { return 0.0; }, GREEN, small);
+    land.onNewTile([&](LandTile& tile) {
+        // On the border, so that half of it is in the next tile. The trunk is turned by a quarter.
+        tile.add(tree, tile.center() + Vec3d{16, 0, 0}, {.turn = std::numbers::pi / 2, .trunk = Cuboid{{0, -2, 0}, {2, 2, 1}}});
+    });
+    land.walls().add({{-10, 1, 0}, {1, 2, 1}});
+    makeAll(land, {16, 0, 16});
+    EXPECT_EQ(land.walls().size(), 1u);
+    EXPECT_EQ(land.walls().near({{32, 1, 16}, {0.1, 0.1, 0.1}}).size(), 1u);
+
+    for (double side : {-1, 1}) {
+        Cuboid player{{32 + side * 5, 1, 16}, {1, 2, 1}};
+        Sides3d stopped = move(player, {-side * 20, 0, 0}, land.walls());
+        EXPECT_TRUE(side < 0 ? stopped.right : stopped.left);
+        EXPECT_NEAR(player.center.x, 32 + side, 1e-3); // half of the trunk, and half of the player
+        EXPECT_NEAR(hitDistance(Ray{{32 + side * 5, 1, 16}, {-side, 0, 0}}, land.walls()).value(), 4.5, 1e-6);
+    }
+    Cuboid inside{{32.4, 1, 16}, {1, 2, 1}}; // it's pushed out
+    move(inside, {0, 0, 0}, land.walls());
+    EXPECT_NEAR(std::abs(inside.center.x - 32), 1, 1e-3);
+
+    land.walls().clear();
+    EXPECT_TRUE(land.walls().near({{-10, 1, 0}, {1, 1, 1}}).empty());
+    EXPECT_FALSE(land.walls().near({{32, 1, 16}, {1, 1, 1}}).empty());
+
+    makeAll(land, {3000, 0, 16}); // they're gone with their tile
+    EXPECT_TRUE(land.walls().near({{32, 1, 16}, {1, 1, 1}}).empty());
+}
+
+// The same walls in a land and in a Walls stop things in the same way
+TEST_F(LandThingsTest, StopThingsLikeOtherWalls)
+{
+    Land  land(loader, [](double, double) { return 0.0; }, GREEN, small);
+    Walls others;
+    others.addGround(Object3d(Model::floor(loader, 400, 400)));
+    land.onNewTile([&](LandTile& tile) {
+        for (int i = 0; i < 30; i++) {
+            Object3d object(tree, tile.randomPlace());
+            object.scale = tile.randomDouble(0.2, 1);
+            const Cuboid whole{{0, 0, 0}, tree.size()};
+            tile.add(object, whole);
+            others.add({object.pos, tree.size() * object.scale});
+        }
+    });
+    makeAll(land, {0, 0, 0});
+    std::mt19937 random{3};
+    auto any = [&](double most) { return std::uniform_real_distribution(-most, most)(random); };
+    for (int i = 0; i < 2000; i++) {
+        Cuboid box{{any(60), 2.5 + any(1.5), any(60)}, {0.5, 1, 0.5}};
+        if (!others.near(box).empty()) {
+            continue; // it would be pushed out in another order
+        }
+        Cuboid      same = box;
+        const Vec3d way{any(8), any(3), any(8)};
+        move(box, way, others);
+        move(same, way, land.walls());
+        ASSERT_NEAR(box.center.x, same.center.x, 1e-4);
+        ASSERT_NEAR(box.center.y, same.center.y, 1e-4);
+        ASSERT_NEAR(box.center.z, same.center.z, 1e-4);
+        ASSERT_NEAR(hitDistance(Ray{box.center, {way.x, -4, way.z}}, others).value(), hitDistance(Ray{box.center, {way.x, -4, way.z}}, land.walls()).value(), 1e-3);
+    }
+}
+
+TEST_F(LandThingsTest, SayWhatIsWrong)
+{
+    Land land(loader, hills, GREEN, small);
+    EXPECT_THROW(land.onNewTile(nullptr), std::invalid_argument);
+    EXPECT_THROW(land.onNewTile([](LandTile&) {}, 0), std::invalid_argument);
+    land.onNewTile([&](LandTile& tile) { tile.add(tree, {1000, 0, 0}); });
+    EXPECT_THROW(land.update({0, 0, 0}), std::invalid_argument);
+}
+
+TEST_F(LandThingsTest, RandomNumbersStayInTheirRange)
+{
+    Land land(loader, hills, GREEN, small);
+    std::set<int> numbers;
+    land.onNewTile([&](LandTile& tile) {
+        for (int i = 0; i < 100; i++) {
+            double number = tile.randomDouble(-2, 3);
+            EXPECT_GE(number, -2);
+            EXPECT_LT(number, 3);
+            numbers.insert(tile.randomInt(-1, 2));
+        }
+    });
+    land.update({0, 0, 0});
+    EXPECT_EQ(numbers, (std::set{-1, 0, 1, 2}));
 }

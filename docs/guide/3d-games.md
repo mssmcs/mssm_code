@@ -637,6 +637,34 @@ In the `endless_hills` example you can walk or fly as far as you like, over hill
 
 ![Green hills in front of steep mountains with snow](images/land3d.png)
 
+### Trees on land without an end
+
+Trees have to come and go with the land. `onNewTile` takes a function that puts things on each new tile, which is a square of 64 by 64. What it adds disappears together with the tile. This goes before the loop, in place of the `oaks`:
+
+```cpp
+Model oak = Model::load(g, "oak.glb");
+land.onNewTile([&](LandTile& tile) {
+    for (int i = 0; i < 20; i++) {
+        Vec3d place = tile.randomPlace(); // somewhere on its ground
+        if (howMuchDirt(place.x, place.z) < -1) {
+            tile.add(oak, place, {.turn = tile.randomDouble(0, 6.28),
+                                  .scale = tile.randomDouble(0.7, 1.3),
+                                  .sway = 1,
+                                  .trunk = Cuboid{{0, -4, 0}, {0.5, 4, 0.5}}});
+        }
+    }
+});
+```
+
+`land.draw(g)` draws the trees too, and `land.walls()` has their trunks.
+
+- **Everything after the place is optional.** The `turn` is in radians, and `sway` is for the [wind](#wind). There's also `tint` and `roughness`. The `trunk` is the part that stops the player: its center, as seen from the middle of the tree, and its size.
+- **Use the random numbers of the tile,** not those of `g`. They're always the same for the same tile. When the player walks away and comes back, every tree is where it was.
+- **Small things don't have to be everywhere.** With a distance after the function, they're only on the tiles near the player: `land.onNewTile(addFlowers, 200)`. You can have several functions.
+- **A tile forgets what happened on it.** A tree that you leave out because the player cut it down has to be left out again the next time, so remember that in your program.
+
+The `forest` example does all of this, so you can walk in any direction for as long as you like.
+
 ## Things that fall and roll
 
 So far the crates only stop the player. With the `physics3d` library they can be pushed, fall over and roll down hills. In your project's `CMakeLists.txt`, change the `set(LIBRARIES ...)` line to this, and add `#include "physics3d.h"` to the program:
