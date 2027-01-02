@@ -2316,6 +2316,7 @@ TEST_F(CanvasRendererVersionsTest, LeavesAreOnTheirWayToTheNextVersion)
 
 TEST_F(CanvasRendererVersionsTest, FarCopiesAreDrawnAsFlatPictures)
 {
+    backend.allowsCutOuts = true;
     StaticMesh tree{loader, ballTriangles(1, WHITE, 8)};
     StaticMesh card{loader, ballTriangles(1, WHITE, 6)};
     const MeshId ids[] = {1, 2};
@@ -2344,18 +2345,34 @@ TEST_F(CanvasRendererVersionsTest, FarCopiesAreDrawnAsFlatPictures)
                 canvas->drawCopies(isCard ? card : tree, copies, areas, {.farPicture = {.radius = 5, .isThis = isCard}});
             }
             finish();
-            size_t numDrawn = 0;
+            // It's 10 wide, and 100 pixels wide at a distance of 10. The picture starts at 96 pixels, and is
+            // the only one left at 76. Between them, both are drawn, and share the pixels.
+            std::map<float, float> shown[2];
             for (auto& draw : backend.frame.draws3d) {
+                const bool isCard = draw.mesh == ids[1];
                 for (uint32_t i = 0; i < draw.instanceCount; i++) {
                     auto& instance = backend.frame.instances.at(draw.firstInstance + i);
-                    // It's 10 wide, and 100 pixels wide at a distance of 10. The picture starts at 96 pixels.
-                    const bool isFar = -instance.model[3][2] * 96 > 10 * 100 * instance.model[0][0] * detail;
-                    EXPECT_EQ(draw.mesh, ids[isFar ? 1 : 0]) << instance.model[3][2];
-                    EXPECT_EQ(instance.cardRadius, isFar ? 5.0f : 0.0f);
-                    numDrawn++;
+                    EXPECT_EQ(instance.cardRadius, isCard ? 5.0f : 0.0f);
+                    EXPECT_EQ(draw.isFading, instance.fade != 0);
+                    EXPECT_EQ(draw.isCutOut, instance.fade != 0); // both of them are solid
+                    EXPECT_TRUE(isCard ? instance.fade <= 0 : instance.fade >= 0);
+                    EXPECT_TRUE(shown[isCard ? 1 : 0].emplace(instance.model[3][2], isCard ? 1 + instance.fade : 1 - instance.fade).second);
                 }
             }
-            EXPECT_EQ(numDrawn, copies.size());
+            int numFading = 0;
+            for (auto& copy : copies) {
+                const float z = copy.modelMatrix[3][2];
+                const double pixels = 10 * 100 * copy.modelMatrix[0][0] * detail / -z;
+                const double part = std::clamp((1 / pixels - 1.0 / 96) / (1.0 / 76 - 1.0 / 96), 0.0, 1.0);
+                EXPECT_EQ(shown[0].contains(z), part < 1) << z;
+                EXPECT_EQ(shown[1].contains(z), part > 0) << z;
+                if (part > 0 && part < 1) {
+                    EXPECT_NEAR(shown[0][z], 1 - part, 1e-3);
+                    EXPECT_NEAR(shown[1][z], part, 1e-3);
+                    numFading++;
+                }
+            }
+            EXPECT_GT(numFading, 0);
         }
     }
 }

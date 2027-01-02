@@ -106,7 +106,8 @@ fn lightAtCard(position: vec3f, fromMiddle: vec3f, radius: f32, normal: vec3f, t
     let way = max(sqrt(max(Crown * Crown - aside, 0.0)) - toward, 0.0);
     let own = mix(1.0, exp(-1.0 * way), shadowStrength(position));
 
-    // What else is in the way, from just in front of the card that makes this tree's shadow
-    let outside = position + (max(-toward, 0.0) + 0.05) * radius / level * toLight;
+    // What else is in the way, from where the light comes into the tree. The tree itself can still be there in 3D.
+    let edge = sqrt(max(1.0 - aside, 0.0));
+    let outside = position + (max(edge - toward, 0.0) + 0.05) * radius / level * toLight;
     return own * lightAt(outside, normal, toLight);
 }

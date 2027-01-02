@@ -356,11 +356,19 @@ float CanvasRenderer::toNextShape(const CanvasMesh& mesh, MeshId version, const 
     return mesh.toNextShape(version, maxErrorAt(distance, scale));
 }
 
-bool CanvasRenderer::isFarPicture(const FarPicture& picture, float distance, float scale) const
+float CanvasRenderer::farPicturePart(const FarPicture& picture, float distance, float scale) const
 {
-    // The pictures are 128 pixels wide, so they would look sharp for longer, but not like something solid
+    // The pictures are 128 pixels wide, so they would look sharp for longer, but not like something solid. Between
+    // these two widths, some pixels show the mesh and the others show the picture.
     constexpr double MostPixels = 96;
-    return picture.radius > 0 && distance * MostPixels > 2 * picture.radius * scale * pixelsPerUnit * farDetail;
+    constexpr double PixelsAtEnd = 76;
+    if (picture.radius <= 0) {
+        return 0;
+    }
+    const double distanceAtOnePixel = 2 * picture.radius * scale * pixelsPerUnit * farDetail;
+    const double start = distanceAtOnePixel / MostPixels;
+    const double end = distanceAtOnePixel / PixelsAtEnd;
+    return static_cast<float>(std::clamp((distance - start) / (end - start), 0.0, 1.0));
 }
 
 bool CanvasRenderer::leavesOutAll(const FarPicture& picture, const CopiesArea& area)
@@ -370,8 +378,8 @@ bool CanvasRenderer::leavesOutAll(const FarPicture& picture, const CopiesArea& a
     }
     updateViewProjection();
     auto [nearest, farthest] = distancesTo(area);
-    return picture.isThis ? area.smallestScale > 0 && !isFarPicture(picture, farthest, area.smallestScale)
-                          : isFarPicture(picture, nearest, area.largestScale);
+    return picture.isThis ? area.smallestScale > 0 && farPicturePart(picture, farthest, area.smallestScale) <= 0
+                          : farPicturePart(picture, nearest, area.largestScale) >= 1;
 }
 
 // ------------------------------------------------------------------ lights
@@ -1050,7 +1058,7 @@ std::optional<size_t> CanvasRenderer::drawFor(const StaticMesh& mesh, const Canv
 {
     // Every copy can join the last draw. An opaque one can also join an earlier draw, unless
     // it would have to pass a see-through shape.
-    auto& lastDrawOf = lastDraws[kind.castsShadow || kind.isOccluded ? 1 : 0];
+    auto& lastDrawOf = lastDraws[(kind.castsShadow || kind.isOccluded ? 1 : 0) + (kind.isFading ? 2 : 0)];
     auto last = lastDrawOf.find(version);
     size_t index = last == lastDrawOf.end() ? frame.draws3d.size() : last->second;
     bool canJoin = index < frame.draws3d.size() && index >= firstWithSettings3d
@@ -1064,6 +1072,7 @@ std::optional<size_t> CanvasRenderer::drawFor(const StaticMesh& mesh, const Canv
         draw->mesh = version;
         draw->hasOcclusion = kind.isOccluded;
         draw->isCutOut = kind.isCutOut;
+        draw->isFading = kind.isFading;
         if (auto* texture = canvasMesh.getTexture()) {
             draw->texture = texture->textureIndex();
         }
@@ -1192,25 +1201,30 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
             addCopies(mesh, canvasMesh, *sameVersion, inArea, instance, kind, isHidden);
             continue;
         }
-        auto versionOf = [&](const MeshCopy& copy) {
+        // Which one to draw, and its fade if that isn't the same for all copies in a draw
+        auto versionOf = [&](const MeshCopy& copy) -> std::pair<MeshId, float> {
             auto& m = copy.modelMatrix;
+            float fade = 0;
             if (canBeFar) {
                 // The same for all meshes of a model, or a tree could lose only its leaves
                 const float distance = std::hypot(m[3][0] - eye.x, m[3][1] - eye.y, m[3][2] - eye.z);
-                if (isFarPicture(look.farPicture, distance, std::hypot(m[1][0], m[1][1], m[1][2])) != look.farPicture.isThis) {
-                    return NoMesh;
+                const float part = farPicturePart(look.farPicture, distance, std::hypot(m[1][0], m[1][1], m[1][2]));
+                if (part == (look.farPicture.isThis ? 0.0f : 1.0f)) {
+                    return {NoMesh, 0.0f};
                 }
+                fade = look.farPicture.isThis ? part - 1 : part;
             }
-            return versionToDraw(canvasMesh, meshBox, m);
+            return {versionToDraw(canvasMesh, meshBox, m), kind.isOpaque && backend.hasCutOuts() ? fade : 0.0f};
         };
         // Those with the same version are often next to each other
         size_t numBefore = 0;
-        MeshId version = versionOf(inArea.front());
+        auto version = versionOf(inArea.front());
         for (size_t i = 1; i <= inArea.size(); i++) {
-            MeshId next = i < inArea.size() ? versionOf(inArea[i]) : NoMesh;
+            auto next = i < inArea.size() ? versionOf(inArea[i]) : std::pair{NoMesh, 0.0f};
             if (next != version || i == inArea.size()) {
-                if (version != NoMesh) {
-                    addCopies(mesh, canvasMesh, version, inArea.subspan(numBefore, i - numBefore), instance, kind, isHidden);
+                if (version.first != NoMesh) {
+                    instance.fade = version.second;
+                    addCopies(mesh, canvasMesh, version.first, inArea.subspan(numBefore, i - numBefore), instance, kind, isHidden);
                 }
                 numBefore = i;
                 version = next;
@@ -1220,8 +1234,15 @@ void CanvasRenderer::drawCopies(const StaticMesh& mesh, std::span<const MeshCopy
 }
 
 void CanvasRenderer::addCopies(const StaticMesh& mesh, CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
-                               CanvasInstance instance, const MeshKind& kind, bool isHidden)
+                               CanvasInstance instance, MeshKind kind, bool isHidden)
 {
+    if (instance.fade != 0) {
+        kind.isFading = true;
+        if (!kind.isCutOut) { // solid, such as the trunk of a tree
+            kind.isCutOut = true;
+            instance.cutOut = -1;
+        }
+    }
     std::vector<CanvasInstance>* instances = &frame.instances;
     if (isHidden) {
         instances = &hiddenCopies(mesh, canvasMesh, version);
@@ -1254,7 +1275,8 @@ void CanvasRenderer::addCopies(const StaticMesh& mesh, CanvasMesh& canvasMesh, M
 void CanvasRenderer::addDetailMarker(CanvasMesh& mesh, MeshId version, const CanvasInstance& instance)
 {
     const bool isFarPicture = instance.cardRadius > 0;
-    if (showsDetail && (isFarPicture || mesh.hasSimplerVersions())) {
+    const bool isMoreThanHalf = isFarPicture ? instance.fade >= -0.5f : instance.fade < 0.5f;
+    if (showsDetail && isMoreThanHalf && (isFarPicture || mesh.hasSimplerVersions())) {
         detailMarkers.add(mesh.getBox(), instance.model, isFarPicture ? DetailMarkers::FarPicture : mesh.versionNumber(version));
     }
 }

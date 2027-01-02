@@ -63,7 +63,8 @@ std::vector<GpuVertexBuffer> vertexBuffers(bool hasBones)
     }
     instances.values.push_back({Type::Color, offsetof(CanvasInstance, tint)});
     static_assert(offsetof(CanvasInstance, halo) == offsetof(CanvasInstance, glows) + sizeof(float));
-    instances.values.push_back({Type::Float2, offsetof(CanvasInstance, glows)});
+    static_assert(offsetof(CanvasInstance, fade) == offsetof(CanvasInstance, glows) + 2 * sizeof(float));
+    instances.values.push_back({Type::Float3, offsetof(CanvasInstance, glows)});
     instances.values.push_back({Type::Uint, offsetof(CanvasInstance, firstBone)});
     static_assert(offsetof(CanvasInstance, metal) == offsetof(CanvasInstance, roughness) + sizeof(float));
     static_assert(offsetof(CanvasInstance, cutOut) == offsetof(CanvasInstance, metal) + sizeof(float));
@@ -120,13 +121,15 @@ std::unique_ptr<GpuPipeline> GpuCanvas3d::createPipeline(Shape shape, bool hasBo
 {
     const bool isLines = shape == Shape::Lines;
     const bool isHalo = shape == Shape::Halo || shape == Shape::CutOutHalo;
-    const bool isCutOut = shape == Shape::CutOut;
+    const bool isFading = shape == Shape::Fading && numSamples > 1; // otherwise the other functions leave out whole pixels
+    const bool isCutOut = shape == Shape::CutOut || shape == Shape::Fading;
     const bool isBright = kind == TargetKind::WithBright;
 
     GpuPipelineInfo info{
         .shader = shader.get(),
         .vertexFunction = isLines ? "lineVertexMain" : hasBones ? "skinnedVertexMain" : "vertexMain",
         .fragmentFunction = isLines ? "lineMain" : isHalo ? "haloMain"
+                            : isFading ? (isBright ? "brightFadingMain" : "fadingMain")
                             : isCutOut ? (isBright ? "brightCutOutMain" : "cutOutMain")
                             : (isBright ? "brightTriangleMain" : "triangleMain"),
         .layouts = {settingsLayout.get(), &textures.getTextureLayout(), &textures.getMapsLayout(), &textures.getSkyLayout()},
@@ -136,7 +139,7 @@ std::unique_ptr<GpuPipeline> GpuCanvas3d::createPipeline(Shape shape, bool hasBo
         .numSamples = numSamples,
         .isLines = isLines,
         .hidesBack = shape == Shape::Triangles || shape == Shape::Halo,
-        .alphaIsCoverage = isCutOut && numSamples > 1,
+        .alphaIsCoverage = isCutOut && !isFading && numSamples > 1,
     };
     if (isCutOut) {
         // Its alpha only says how much of the pixel it covers
@@ -342,7 +345,7 @@ void GpuCanvas3d::draw(GpuPass& pass, const CanvasFrame& frame, size_t index, Ta
 {
     auto& draw = frame.draws3d[index];
     auto* mesh = meshes.find(draw.mesh);
-    const Shape shape = draw.isCutOut ? (isHalo ? Shape::CutOutHalo : Shape::CutOut)
+    const Shape shape = draw.isCutOut ? (isHalo ? Shape::CutOutHalo : draw.isFading ? Shape::Fading : Shape::CutOut)
                         : isHalo ? Shape::Halo : draw.isLines ? Shape::Lines : Shape::Triangles;
     pass.setPipeline(pipelineFor(shape, mesh && mesh->hasBones, kind));
     pass.setBindings(0, *settingsBindings, index * sizeof(Settings3d));

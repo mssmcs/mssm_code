@@ -122,6 +122,7 @@ VkDevice VulkDevice::createLogicalDevice(VkPhysicalDevice physicalDevice, VkSurf
     deviceFeatures.samplerAnisotropy = VK_TRUE;  // TODO: only need this if we're using the feature (textures)
 
     deviceFeatures.independentBlend = VK_TRUE;   // to draw to two pictures, but some shapes only to one
+    deviceFeatures.sampleRateShading = VK_TRUE;  // to leave out some of a pixel's samples, for trees that fade
 
     VkPhysicalDeviceVulkan12Features features12{};
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -232,7 +233,7 @@ bool VulkDevice::isDeviceSuitable(VkPhysicalDevice device, VkSurfaceKHR surface,
     bool nonUniformIndexingSupported = supportedFeatures12.shaderSampledImageArrayNonUniformIndexing;
 
 
-    return indices.isComplete(surface != VK_NULL_HANDLE) && extensionsSupported && deviceFeatures.samplerAnisotropy && deviceFeatures.independentBlend && nonUniformIndexingSupported;
+    return indices.isComplete(surface != VK_NULL_HANDLE) && extensionsSupported && deviceFeatures.samplerAnisotropy && deviceFeatures.independentBlend && deviceFeatures.sampleRateShading && nonUniformIndexingSupported;
 
 
 

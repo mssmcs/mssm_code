@@ -15,7 +15,7 @@ struct Instance {
     @location(8) model2: vec4f,
     @location(9) model3: vec4f,
     @location(10) tint: vec4f,
-    @location(11) glows: vec2f, // glows and halo
+    @location(11) glows: vec3f, // glows, halo and fade
     @location(12) firstBone: u32, // of a mesh with bones
     @location(13) material: vec4f, // roughness, metal, cutOut and toNextShape
     @location(14) sway: vec4f, // bottom, height and how easily it bends. The last is cardRadius.
@@ -82,16 +82,17 @@ struct CutOutVertex {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
     @location(1) @interpolate(flat) cutOut: f32,
+    @location(2) @interpolate(flat) fade: f32,
 }
 
 @vertex
 fn cutOutShadowVertexMain(input: VertexInput, instance: Instance) -> CutOutVertex {
-    return CutOutVertex(placeIn(modelMatrix(instance), input, instance), uvOf(input, instance), instance.material.z);
+    return CutOutVertex(placeIn(modelMatrix(instance), input, instance), uvOf(input, instance), instance.material.z, instance.glows.z);
 }
 
 @vertex
 fn skinnedCutOutShadowVertexMain(input: VertexInput, instance: Instance, @location(4) boneNumbers: vec4u, @location(5) weights: vec4f) -> CutOutVertex {
-    return CutOutVertex(placeIn(bentMatrix(instance, boneNumbers, weights), input, instance), uvOf(input, instance), instance.material.z);
+    return CutOutVertex(placeIn(bentMatrix(instance, boneNumbers, weights), input, instance), uvOf(input, instance), instance.material.z, instance.glows.z);
 }
 
 // Lines are a tiny bit closer, so they show on top of the surfaces they are drawn on

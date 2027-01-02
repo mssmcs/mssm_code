@@ -3621,6 +3621,38 @@ TEST_F(CanvasBackendFarPictureTest, OnlyWhatIsInFrontGetsLight)
     EXPECT_GT(brightness(front), 2 * brightness(back));
 }
 
+TEST_F(CanvasBackendFarPictureTest, FadesInWithoutAGap)
+{
+    StaticMesh solid{*loader, square(-Radius, -Radius, 2 * Radius, 0, RED)};
+    StaticMesh mesh = card(pictures([](int) { return BLUE; }));
+    for (bool isSmooth : {true, false}) {
+        canvas->setSmoothEdges(isSmooth);
+        double before = 0;
+        for (double detail : {4.65, 4.25, 3.9}) { // as if they were 93, 85 and 78 pixels wide
+            canvas->setFarDetail(detail);
+            canvas->beginFrame(100, 60);
+            lookFrom(0);
+            for (bool isThis : {false, true}) {
+                look.farPicture.isThis = isThis;
+                drawCopy(isThis ? mesh : solid);
+            }
+            finish();
+            double blue = 0;
+            for (int y = 22; y < 38; y++) {
+                for (int x = 42; x < 58; x++) {
+                    EXPECT_GE(at(x, y).r + at(x, y).b, 250);
+                    EXPECT_EQ(at(x, y).g, 0);
+                    blue += at(x, y).b / 255.0 / (16 * 16);
+                }
+            }
+            const double part = (1 / (20 * detail) - 1.0 / 96) / (1.0 / 76 - 1.0 / 96);
+            EXPECT_NEAR(blue, part, 0.06) << isSmooth;
+            EXPECT_GT(blue, before);
+            before = blue;
+        }
+    }
+}
+
 // Its own shadow in the map is flat, and would make everything behind its middle dark
 TEST_F(CanvasBackendFarPictureTest, GetsDarkerWithTheWayThroughIt)
 {

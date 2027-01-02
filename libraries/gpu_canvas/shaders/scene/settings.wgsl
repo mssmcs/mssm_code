@@ -54,7 +54,7 @@ struct Vertex {
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
     @location(3) color: vec4f,
-    @location(4) @interpolate(flat) glows: vec2f, // 1 if light doesn't change the color, and how strong the halo is
+    @location(4) @interpolate(flat) glows: vec3f, // 1 if light doesn't change the color, how strong the halo is, and fade as in CanvasInstance
     @location(5) @interpolate(flat) material: vec3f, // roughness, metal and cutOut, as in CanvasInstance
     @location(6) layers: vec3f, // how much there is of each, if there are any
     @location(7) @interpolate(flat) cardRadius: f32, // 0 for everything that isn't a card with flat pictures

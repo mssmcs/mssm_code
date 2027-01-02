@@ -126,13 +126,16 @@ struct CanvasInstance {
     Color    tint{WHITE};  // the color is multiplied by this
     float    glows{0};     // 1 if light doesn't change the color, otherwise 0
     float    halo{0};      // from 0 for none to 1 for the strongest in the frame. See CanvasFrame::glow.
+    // For a smooth change between two cut-outs at the same place. Above 0, this part of the pixels isn't drawn. Below
+    // 0, the others aren't. So something with 0.3 and something with -0.7 share the pixels without a gap.
+    float    fade{0};
     uint32_t firstBone{0}; // of a mesh with bones: index into CanvasFrame::bones
 
     // From 0 to 1. A negative roughness means that it has no material.
     float roughness{-1};
     float metal{0};
 
-    // For a cut-out, what is less opaque than this in the texture isn't there. See CanvasDraw3d::isCutOut.
+    // For a cut-out, what is less opaque than this in the texture isn't there. Below 0 for something solid that fades. See CanvasDraw3d::isCutOut.
     float cutOut{0};
 
     // How far its vertices are on their way to the mesh's next shape, from 0 to 1. See CanvasBackend::setNextShape.
@@ -266,6 +269,7 @@ struct CanvasDraw3d {
     // Each point is either there or not, by how opaque the texture is there, compared to the instance's
     // cutOut. Both sides of the triangles show, and some light comes through from behind.
     bool       isCutOut{false};
+    bool       isFading{false}; // only for a cut-out: whether its instances have a fade
 
     // The picture of everything around the scene. See Canvas3d::setSky.
     TextureId  sky{NoTexture};

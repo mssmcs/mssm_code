@@ -113,7 +113,7 @@ private:
     // Copies of a mesh join its last draw, even if other shapes came after that. Depth decides
     // what is in front, so the order only matters for see-through shapes. Those that cast a
     // shadow or have ambient occlusion are in different draws than those that don't.
-    std::unordered_map<MeshId, uint32_t> lastDraws[2];  // index into CanvasFrame::draws3d
+    std::unordered_map<MeshId, uint32_t> lastDraws[4];  // index into CanvasFrame::draws3d
     std::vector<bool>           drawsCast;              // whether each draw casts a shadow
     std::vector<const MeshBox*> drawBoxes;              // the box of each draw's mesh. See casterBoxes.
     std::vector<uint32_t>       instanceDraws;          // which draw each instance belongs to
@@ -206,7 +206,8 @@ private:
 
     // Whether copies are so far away that a flat picture is drawn instead. distance is to them, and scale is the one of
     // their matrices.
-    bool isFarPicture(const FarPicture& picture, float distance, float scale) const;
+    // For those at the change, it's how much of the flat picture there is, and otherwise 0 or 1.
+    float farPicturePart(const FarPicture& picture, float distance, float scale) const;
     // Whether none of the copies are drawn with this mesh, because all of them are too near or too far away
     bool leavesOutAll(const FarPicture& picture, const CopiesArea& area);
 
@@ -219,6 +220,7 @@ private:
         bool castsShadow;
         bool isOccluded;
         bool isCutOut; // only if it's opaque
+        bool isFading{false}; // see CanvasInstance::fade. It's also a cut-out then.
     };
     CanvasInstance instanceWith(const MeshLook& look, const CanvasMesh& mesh) const;
     void moveWind(double seconds); // without its place and bones
@@ -226,7 +228,7 @@ private:
     std::optional<size_t> drawFor(const StaticMesh& mesh, const CanvasMesh& canvasMesh, MeshId version, const MeshKind& kind);
     // The instance has all that they have in common
     void addCopies(const StaticMesh& mesh, CanvasMesh& canvasMesh, MeshId version, std::span<const MeshCopy> copies,
-                   CanvasInstance instance, const MeshKind& kind, bool isHidden);
+                   CanvasInstance instance, MeshKind kind, bool isHidden);
 
     // If the program shows them, and the mesh has more than one version
     void addDetailMarker(CanvasMesh& mesh, MeshId version, const CanvasInstance& instance);

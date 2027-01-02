@@ -169,6 +169,22 @@ fn brightCutOutMain(vertex: Vertex) -> TwoColors {
     return TwoColors(vec4f(shown(pixel, vertex.worldPosition).rgb, alpha), vec4f(bright, 1.0));
 }
 
+// These run for each sample of a pixel, which takes longer, but only a few trees fade at the same time
+@fragment
+fn fadingMain(vertex: Vertex, @builtin(sample_index) number: u32) -> @location(0) vec4f {
+    let pixel = trianglePixel(seenSide(vertex));
+    fadingSample(pixel, vertex, number);
+    return vec4f(shown(pixel, vertex.worldPosition).rgb, 1.0);
+}
+
+@fragment
+fn brightFadingMain(vertex: Vertex, @builtin(sample_index) number: u32) -> TwoColors {
+    let pixel = trianglePixel(seenSide(vertex));
+    fadingSample(pixel, vertex, number);
+    let bright = brightPart(pixel, vertex.worldPosition);
+    return TwoColors(vec4f(shown(pixel, vertex.worldPosition).rgb, 1.0), vec4f(bright, 1.0));
+}
+
 // Draws what the halos are made from. Dark colors have much weaker ones, because they don't look
 // like a light. The alpha says how much of a pixel is something with a halo.
 @fragment
