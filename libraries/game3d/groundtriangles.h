@@ -19,6 +19,7 @@ class GroundTriangles
     };
     std::vector<Triangle> triangles;
     BoxTree               tree;
+    friend class SolidLand;
 
 public:
     explicit GroundTriangles(const std::vector<Vec3d>& corners); // 3 for each triangle, counterclockwise from its front

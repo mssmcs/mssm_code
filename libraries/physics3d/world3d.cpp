@@ -1,6 +1,7 @@
 #include "world3d.h"
 
 #include "physics3dinternal.h"
+#include "solidland.h"
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
@@ -91,6 +92,7 @@ PhysicsWorld3d::PhysicsWorld3d(Vec3d gravity)
 
 PhysicsWorld3d::~PhysicsWorld3d()
 {
+    land.reset(); // it has bodies here
     if (!walls.empty()) {
         bodies().RemoveBodies(walls.data(), static_cast<int>(walls.size()));
         bodies().DestroyBodies(walls.data(), static_cast<int>(walls.size()));
@@ -129,7 +131,7 @@ void PhysicsWorld3d::OnContactAdded(const JPH::Body& a, const JPH::Body& b, cons
     }
 }
 
-JPH::ValidateResult PhysicsWorld3d::OnContactValidate(const JPH::Body& a, const JPH::Body& b, JPH::RVec3Arg, const JPH::CollideShapeResult&)
+JPH::ValidateResult PhysicsWorld3d::OnContactValidate(const JPH::Body& a, const JPH::Body& b, JPH::RVec3Arg base, const JPH::CollideShapeResult& result)
 {
     // For Jolt, the body inside a player is like a wall. That's right for a ball, which bounces off,
     // but a heavy barrel shouldn't stop. The player notices it and gets out of its way.
@@ -142,16 +144,23 @@ JPH::ValidateResult PhysicsWorld3d::OnContactValidate(const JPH::Body& a, const 
             }
         }
     }
+    if (land && b.IsStatic()) { // Jolt makes sure that it's never a
+        const JPH::Vec3 away = -result.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero());
+        return land->isSideOfTile(b, result.mSubShapeID2, base + result.mContactPointOn2, away) ? JPH::ValidateResult::RejectContact
+                                                                                                 : JPH::ValidateResult::AcceptContact;
+    }
     return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
 }
 
 PhysicsBody3d::PhysicsBody3d(std::shared_ptr<PhysicsWorld3d> world, JPH::BodyID id) : world{std::move(world)}, id{id}
 {
     this->world->bodies().SetUserData(id, reinterpret_cast<JPH::uint64>(this));
+    this->world->ours.push_back(this);
 }
 
 PhysicsBody3d::~PhysicsBody3d()
 {
+    std::erase(world->ours, this);
     world->wakeAround(id);
     world->bodies().RemoveBody(id);
     world->bodies().DestroyBody(id);
@@ -265,7 +274,7 @@ void addToWalls(PhysicsWorld3d& world, const std::vector<Wall>& walls)
     ids.reserve(walls.size());
     try {
         for (const Wall& wall : walls) {
-            ids.push_back(create(world, settingsFor(wall.shape, wall.pos, wall.rotation, JPH::EMotionType::Static)));
+            ids.push_back(world.createWall(wall.shape, wall.pos, wall.rotation));
         }
     }
     catch (...) {
@@ -280,6 +289,11 @@ void addToWalls(PhysicsWorld3d& world, const std::vector<Wall>& walls)
 }
 
 } // namespace
+
+JPH::BodyID PhysicsWorld3d::createWall(const JPH::Shape* shape, Vec3d pos, const Rotation& rotation)
+{
+    return create(*this, settingsFor(shape, pos, rotation, JPH::EMotionType::Static));
+}
 
 World3d::World3d(Vec3d gravity) : world{std::make_shared<PhysicsWorld3d>(gravity)}
 {
@@ -424,6 +438,12 @@ void World3d::addGround(const Object3d& ground)
     world->grounds.addGround(ground);
 }
 
+void World3d::addLand(const Land& land)
+{
+    world->wakeAll();
+    world->land = std::make_unique<SolidLand>(*world, land.ground);
+}
+
 void World3d::clearWalls()
 {
     if (world->walls.empty()) {
@@ -440,7 +460,13 @@ void World3d::clearWalls()
 std::optional<double> World3d::groundBelow(Vec3d pos) const
 {
     checkNumbers(pos, "The place for World3d::groundBelow");
-    return world->grounds.groundBelow(pos);
+    auto height = world->grounds.groundBelow(pos);
+    if (world->land) {
+        if (auto onLand = world->land->walls().groundBelow(pos); onLand && (!height || *onLand > *height)) {
+            height = onLand;
+        }
+    }
+    return height;
 }
 
 void World3d::update(double seconds)
@@ -457,11 +483,14 @@ void World3d::update(double seconds)
     if (seconds == 0) {
         return;
     }
+    if (world->land) {
+        world->land->update(seconds);
+    }
     // Long steps are less exact. This is one step for each frame at 60 frames per second, even
     // if some frames are a bit longer.
     int steps = static_cast<int>(std::ceil(seconds * 48));
     for (PhysicsPlayer3d* player : world->players) {
-        for (int i = 0; i < steps; i++) {
+        for (int i = 0; i < steps && !player->isWaiting; i++) {
             player->update(static_cast<float>(seconds / steps));
         }
     }
@@ -485,9 +514,12 @@ Body3d World3d::bodyAt(const Ray& ray) const
     if (length == 0) {
         return {};
     }
-    constexpr double   Farthest = 10000;
+    double farthest = 10000;
+    if (world->land) { // only a part of it is solid, but it always hides what's behind it
+        farthest = std::min(farthest, hitDistance(ray, world->land->walls()).value_or(farthest) + 0.01);
+    }
     JPH::RayCastResult hit;
-    if (!world->system.GetNarrowPhaseQueryNoLock().CastRay({toJolt(ray.start), toJolt(ray.direction * (Farthest / length))}, hit, {}, NotPlayers{})) {
+    if (!world->system.GetNarrowPhaseQueryNoLock().CastRay({toJolt(ray.start), toJolt(ray.direction * (farthest / length))}, hit, {}, NotPlayers{})) {
         return {};
     }
     PhysicsBody3d* found = PhysicsBody3d::of(*world->system.GetBodyLockInterfaceNoLock().TryGetBody(hit.mBodyID));

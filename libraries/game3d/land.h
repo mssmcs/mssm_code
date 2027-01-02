@@ -108,13 +108,14 @@ class Land
     using Place = std::pair<int64_t, int64_t>; // the column and row of a tile. The corner of {0, 0} is at 0, 0.
     struct Recipe;
     class Tile;
+    friend class World3d;
 
     std::shared_ptr<const Recipe>          recipe; // the tiles that are being made use it too
     std::map<Place, std::shared_ptr<Tile>> tiles;  // also those that aren't ready yet
     std::vector<Place>                     making; // those of them that aren't ready yet
     std::vector<Place>                     missing; // the nearest one is last
     std::optional<Vec3d>                   planned; // where the player was when missing was made
-    Walls                                  ground;
+    std::shared_ptr<Walls>                 ground{std::make_shared<Walls>()}; // World3d has it too
     std::unique_ptr<BackgroundLoader>      loader; // its own, because it has to stop before the height function is gone
 
     // What onNewTile got
@@ -175,8 +176,8 @@ public:
     // The ground and the trunks of the tiles that are ready. It works wherever Walls do: in move, hitDistance and
     // groundBelow. You can add boxes too, and they stay. Further away there may be no ground yet, so
     // only move animals where isReady is true.
-    Walls&       walls() { return ground; }
-    const Walls& walls() const { return ground; }
+    Walls&       walls() { return *ground; }
+    const Walls& walls() const { return *ground; }
     bool         isReady(Vec3d pos) const;
 
     // How many tiles are still on their way, for a loading screen:

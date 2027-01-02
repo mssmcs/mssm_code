@@ -1,6 +1,7 @@
 #include "player3d.h"
 
 #include "physics3dinternal.h"
+#include "solidland.h"
 
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -186,6 +187,12 @@ bool PhysicsPlayer3d::climbStep(JPH::Vec3 wanted, JPH::Vec3 before, float second
     return character->WalkStairs(seconds, stepHeight * JPH::Vec3::sAxisY(), std::max(Shortest, missing) * toStep, Ahead * toStep, JPH::Vec3::sZero(),
                           world->system.GetDefaultBroadPhaseLayerFilter(layers::Players), world->system.GetDefaultLayerFilter(layers::Players), {}, {},
                           world->memory);
+}
+
+bool PhysicsPlayer3d::OnContactValidate(const JPH::CharacterVirtual*, const JPH::CharacterContact& contact)
+{
+    const JPH::Body* body = world->system.GetBodyLockInterfaceNoLock().TryGetBody(contact.mBodyB);
+    return !world->land || !body || !world->land->isSideOfTile(*body, contact.mSubShapeIDB, contact.mPosition, contact.mContactNormal);
 }
 
 void PhysicsPlayer3d::OnContactSolve(const JPH::CharacterVirtual*, const JPH::BodyID&, const JPH::SubShapeID&, JPH::RVec3Arg, JPH::Vec3Arg normal,

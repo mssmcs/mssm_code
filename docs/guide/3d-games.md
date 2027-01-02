@@ -715,6 +715,29 @@ When should you use which? `Walls` are easier for a game where things only stop 
 
 In the `barrel_hill` example, barrels roll down a hill into a wall of crates, and you can walk around among them.
 
+### Barrels on land without an end
+
+A [`Land`](#land-without-an-end) can be solid in a world too. Add it once, in place of `world.addGround(ground)`:
+
+```cpp
+World3d world;
+world.addLand(land);
+```
+
+In the loop, first make the land around the player, and then move everything on it:
+
+```cpp
+land.update(walker.pos());
+world.update(seconds);
+```
+
+- **The trunks are solid too.** `addLand` knows about every `trunk` from `onNewTile`, and about tiles that come and go later.
+- **Only the land near a body or a player is solid.** So a large land doesn't make the physics slower, but a thousand barrels all over the place do.
+- **Things wait where the land ends.** A barrel that rolls too far away from the player stops there. When the player comes back, it rolls on.
+- **Other walls are separate.** For a house on the land, use `world.addWall`.
+
+In the `barrel_throw` example, you can throw barrels down the hills.
+
 ## Other cameras
 
 | Camera | What it's for |

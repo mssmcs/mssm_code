@@ -2,6 +2,7 @@ mssm_add_gtest(physics3d_tests
     SERIAL
     SOURCES
         world3d_test.cpp
+        land3d_test.cpp
         player3d_test.cpp
         ${LIBRARY_ABSOLUTE_PATH}/game3d/tests/testloader.h
         ${LIBRARY_ABSOLUTE_PATH}/game3d/tests/expectnear.h

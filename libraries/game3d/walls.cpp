@@ -99,6 +99,7 @@ void Walls::setTileWalls(TilePlace place, const std::vector<Cuboid>& boxes)
         tileReach = std::max({tileReach, low.x - around.low.x, low.z - around.low.z, around.high.x - low.x - tileSize, around.high.z - low.z - tileSize});
     }
     tile.walls = boxes;
+    tile.changes++;
     tile.tree = corners.empty() ? BoxTree{} : BoxTree(corners);
 }
 
