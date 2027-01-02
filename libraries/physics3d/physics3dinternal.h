@@ -61,7 +61,9 @@ struct Layers : LayerPairs {
     JPH::ObjectVsBroadPhaseLayerFilterTable broadPairs{broad, layers::Count, pairs, layers::Count};
 };
 
+struct PhysicsBody3d;
 struct PhysicsPlayer3d;
+class SolidLand;
 
 struct PhysicsWorld3d : JPH::ContactListener {
     JoltSetup                         setup; // before the rest
@@ -71,6 +73,8 @@ struct PhysicsWorld3d : JPH::ContactListener {
     JPH::PhysicsSystem                system;
     std::vector<JPH::BodyID>          walls;
     std::vector<PhysicsPlayer3d*>     players; // each one adds and removes itself
+    std::vector<PhysicsBody3d*>       ours;    // all others that can move, also
+    std::unique_ptr<SolidLand>        land;    // empty if there is none
     Walls                             grounds; // for how high they are. Jolt has them too, but its rays can go through an edge.
     bool                              hasNewWalls{false};
     int                               updates{0};
@@ -84,6 +88,9 @@ struct PhysicsWorld3d : JPH::ContactListener {
 
     void wakeAround(const JPH::BodyID& id); // what stood on it can fall now
     void wakeAll();
+
+    // Makes something that never moves, but doesn't add it yet
+    JPH::BodyID createWall(const JPH::Shape* shape, Vec3d pos, const Rotation& rotation = {});
 
     // Everything within a distance of a body, with the direction to it
     template <typename Function>
@@ -101,6 +108,11 @@ struct PhysicsBody3d : std::enable_shared_from_this<PhysicsBody3d> {
     JPH::BodyID                     id;
     double                          hitSpeed{0};
     int                             hitUpdate{-1}; // the update when that was
+
+    // It stays where it is until there is land below it, and then goes on with these
+    bool      isWaiting{false};
+    JPH::Vec3 velocityBefore{JPH::Vec3::sZero()};
+    JPH::Vec3 spinBefore{JPH::Vec3::sZero()};
 
     PhysicsBody3d(std::shared_ptr<PhysicsWorld3d> world, JPH::BodyID id);
     ~PhysicsBody3d();
@@ -126,6 +138,7 @@ struct PhysicsPlayer3d : JPH::CharacterContactListener {
     std::optional<float>             jump;                        // the speed, if it should jump in the next update
     bool                             isLaunched{false};
     bool                             isOnEdge{false}; // of a step, on the way up or down
+    bool                             isWaiting{false}; // until there is land below it
 
     PhysicsPlayer3d(std::shared_ptr<PhysicsWorld3d> world, const JPH::CharacterVirtualSettings& settings, Vec3d pos);
     ~PhysicsPlayer3d() override;
@@ -137,6 +150,9 @@ struct PhysicsPlayer3d : JPH::CharacterContactListener {
     void update(float seconds);
     bool climbStep(JPH::Vec3 wanted, JPH::Vec3 before, float seconds);
     bool isAboveFloor() const;
+
+    // Jolt asks this for everything that the character touches
+    bool OnContactValidate(const JPH::CharacterVirtual* character, const JPH::CharacterContact& contact) override;
 
     // Jolt calls this before it moves along something that's in the way
     void OnContactSolve(const JPH::CharacterVirtual* character, const JPH::BodyID& body, const JPH::SubShapeID& part, JPH::RVec3Arg place,

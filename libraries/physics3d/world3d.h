@@ -2,6 +2,7 @@
 #define WORLD3D_H
 
 #include "body3d.h"
+#include "land.h"
 #include "modelcopies.h"
 #include "object3d.h"
 #include "player3d.h"
@@ -66,10 +67,24 @@ public:
     // stops things.
     void addGround(const Object3d& ground);
 
-    void clearWalls(); // removes all of them, and the ground
+    // Land that never ends, with the trunks of its trees and the boxes of LandTile::add. Only the part near
+    // the bodies and players is solid. That's worked out in update, so the land can change all the time:
+    //
+    //     world.addLand(land);
+    //     ...
+    //     while (g.draw()) {
+    //         land.update(player.pos());
+    //         world.update(g.elapsedSeconds());
+    //
+    // Where the land isn't made yet, or not anymore, bodies and players wait. They go on when the land is
+    // there. A world can only have one. What you add to land.walls() yourself doesn't count here, so
+    // use addWall for that.
+    void addLand(const Land& land);
+
+    void clearWalls(); // removes all of them, and the ground. The land stays.
 
     // How high the ground is below a place, or empty if there is none. This is only about
-    // addGround, not about walls. With a high y, it's the highest ground.
+    // addGround and addLand, not about walls. With a high y, it's the highest ground.
     std::optional<double> groundBelow(Vec3d pos) const;
 
     // Moves everything. seconds is the time since the last frame, from g.elapsedSeconds().

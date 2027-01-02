@@ -212,7 +212,7 @@ bool Land::Tile::send(int64_t& bytesLeft)
 
 Land::Land(std::shared_ptr<const Recipe> recipe) : recipe{std::move(recipe)}, loader{std::make_unique<BackgroundLoader>()}
 {
-    ground.tileSize = this->recipe->size();
+    ground->tileSize = this->recipe->size();
 }
 
 Land::Land(Loader3d g, const HeightFunction& height, const Paint& paint, const LandSettings& settings)
@@ -283,7 +283,7 @@ void Land::plan(Vec3d pos)
     // A bit further than where they're made, so that going back and forth doesn't make them again
     const double tooFar = recipe->settings.distance + recipe->size();
     std::erase_if(making, [&](Place place) { return distanceTo(place, pos) > tooFar; });
-    std::erase_if(ground.tiles, [&](const auto& tile) { return distanceTo(tile.first, pos) > tooFar; });
+    std::erase_if(ground->tiles, [&](const auto& tile) { return distanceTo(tile.first, pos) > tooFar; });
     if (std::erase_if(tiles, [&](const auto& tile) { return distanceTo(tile.first, pos) > tooFar; }) > 0) {
         thingsChanged = true;
     }
@@ -335,7 +335,7 @@ void Land::takeFinished()
         if (!tile->isDone()) {
             return false;
         }
-        ground.tiles[place].ground = tile->ground;
+        ground->tiles[place].ground = tile->ground;
         canPlant = true;
         return true;
     });
@@ -371,7 +371,7 @@ void Land::plantNear(Vec3d pos)
         auto operator<=>(const Waiting&) const = default;
     };
     std::vector<Waiting> waiting;
-    for (const auto& [place, tile] : ground.tiles) {
+    for (const auto& [place, tile] : ground->tiles) {
         const double distance = distanceTo(place, pos);
         const auto&  things = tiles.at(place)->things;
         for (size_t i = 0; i < planters.size(); i++) {
@@ -394,7 +394,7 @@ void Land::plant(Place place, size_t planter)
 {
     Tile&          tile = *tiles.at(place);
     const uint64_t seed = mix(mix(mix(static_cast<uint64_t>(place.first)) + static_cast<uint64_t>(place.second)) + planter);
-    LandTile       toFill(models, ground, tile.center, recipe->size(), seed);
+    LandTile       toFill(models, *ground, tile.center, recipe->size(), seed);
     planters[planter].plant(toFill);
 
     for (auto& [number, copies] : toFill.things.copies) {
@@ -414,7 +414,7 @@ void Land::setTrunks(Place place)
             trunks.insert(trunks.end(), things->trunks.begin(), things->trunks.end());
         }
     }
-    ground.setTileWalls(place, trunks);
+    ground->setTileWalls(place, trunks);
 }
 
 // One ModelCopies for all tiles is much faster to draw than one for each
@@ -484,7 +484,7 @@ void Land::draw(Canvas3d& g) const
 bool Land::isReady(Vec3d pos) const
 {
     const auto number = [&](double value) { return static_cast<int64_t>(std::floor(value / recipe->size())); };
-    return std::isfinite(pos.x) && std::isfinite(pos.z) && ground.tiles.contains({number(pos.x), number(pos.z)});
+    return std::isfinite(pos.x) && std::isfinite(pos.z) && ground->tiles.contains({number(pos.x), number(pos.z)});
 }
 
 } // namespace mssm

@@ -391,7 +391,7 @@ while (g.draw()) {
 
 A `Model` is a `box`, `sphere`, `cylinder`, `cone`, `torus`, `floor` or `landscape`, or `fromTriangles` for a shape of your own. Each takes a color or an `Image`. Many objects can share one model, and each has its own `pos`, `velocity`, `rotation`, `scale` and `tint`. Set `glows` for something that shines by itself. A model with many triangles gets simpler versions of itself in the background, which are drawn wherever it's so small on the screen that they look the same.
 
-`Land` is a landscape that never ends. It's made in tiles around the player, in other threads, and its `walls()` are the ground to walk on. `onNewTile` puts trees and other things on it. See `endless_hills` and `forest` in the examples repo.
+`Land` is a landscape that never ends. It's made in tiles around the player, in other threads, and its `walls()` are the ground to walk on. `onNewTile` puts trees and other things on it. In a `World3d`, `addLand` makes it solid, so that things roll on it. See `endless_hills`, `forest` and `barrel_throw` in the examples repo.
 
 `ModelCopies` draws thousands of copies of a model that don't move, such as a forest, much faster than an `Object3d` for each. See `forest` in the examples repo.
 

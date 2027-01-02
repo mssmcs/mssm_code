@@ -47,6 +47,7 @@ class Walls
         GroundPtr           ground;
         std::vector<Cuboid> walls; // their centers can be a bit outside of the square
         BoxTree             tree;  // of these walls
+        int                 changes{0}; // how often the walls were set
     };
     using TilePlace = std::pair<int64_t, int64_t>;
     std::map<TilePlace, Tile> tiles;
@@ -76,6 +77,7 @@ class Walls
     std::vector<Cuboid> aroundItsWay(const Cuboid& box, Vec3d distance) const;
 
     friend class Land;
+    friend class SolidLand;
     friend Sides3d move(Cuboid& box, Vec3d distance, const Walls& walls);
     friend std::optional<double> hitDistance(const Ray& ray, const Walls& walls);
 
